@@ -1,11 +1,11 @@
 {
   "zip": "export.zip",
-  "latestEnd": "2026-11-20T08:00:00Z",
-  "latestLocal": "2026-11-20 09:00:00 +0100",
-  "previousLocal": "2026-11-18 13:00:00 +0100",
+  "latestEnd": "2026-11-22T07:00:00Z",
+  "latestLocal": "2026-11-22 08:00:00 +0100",
+  "previousLocal": "2026-11-20 09:00:00 +0100",
   "buildKey": "6ad12c01147df554",
-  "buildId": "2532ebe13553",
-  "syncedAt": "2026-11-20T08:14:14",
+  "buildId": "c83e5f8a6d60",
+  "syncedAt": "2026-11-22T07:55:24",
   "records": {
     "Peak speed": {
       "speedKmh": 28.7,
