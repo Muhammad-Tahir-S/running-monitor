@@ -1,0 +1,9 @@
+// Cloudflare Workers: serve the built app (dist/) as static files.
+{
+  "name": "running-monitor",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}
