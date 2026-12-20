@@ -1,0 +1,292 @@
+// Data: updating, account, appearance, export, what was in the export, how it works, glossary, reproducibility.
+import { useEffect, useState } from 'react';
+import type { Analysis } from '../engine/types';
+import { MARKERS } from '../engine/markers';
+import { renderReport } from '../engine/report';
+import { fixed, fmtDate, fmtMonth, fmtSpan, plural, tidy } from './format';
+import { CopyBtn, Disclosure, Icon, Segmented, download, framed } from './kit';
+
+export type Theme = 'system' | 'light' | 'dark';
+export function useTheme(): [Theme, (t: Theme) => void] {
+  const read = (): Theme => {
+    try {
+      const v = localStorage.getItem('theme');
+      return v === 'light' || v === 'dark' ? v : 'system';
+    } catch {
+      return 'system';
+    }
+  };
+  const [t, setT] = useState<Theme>(read);
+  useEffect(() => {
+    const el = document.documentElement;
+    if (t === 'system') el.removeAttribute('data-theme');
+    else el.setAttribute('data-theme', t);
+    try {
+      if (t === 'system') localStorage.removeItem('theme');
+      else localStorage.setItem('theme', t);
+    } catch {
+      /* storage unavailable: the choice lasts for this visit */
+    }
+  }, [t]);
+  return [t, setT];
+}
+
+export function YourData(props: {
+  a: Analysis;
+  source: string;
+  today: string;
+  account: { kind: 'cloud'; email: string; onSignOut: () => void } | { kind: 'local'; onSignIn?: () => void };
+  openUpdate: () => void;
+}) {
+  const { a } = props;
+  const [theme, setTheme] = useTheme();
+  const au = a.audit as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const totals = Object.entries(au.recordTotals as Record<string, number>).sort((x, y) => y[1] - x[1]);
+  const asOf = a.generatedFor.asOf;
+  const notes = a.conclusions.filter((c) => c.id === 'hr-mode' || c.id === 'dupes');
+  return (
+    <div className="stack settings">
+      <section className="card flush">
+        <div className="srow">
+          <span className="srow-main">
+            <b>Data to {fmtDate(asOf, props.today)}</b>
+            <span className="foot">{props.source ? `From ${props.source}` : 'Saved on this device'}</span>
+          </span>
+          <button className="btn primary small" onClick={props.openUpdate}>
+            <Icon name="upload" size={18} /> Update data
+          </button>
+        </div>
+      </section>
+
+      <h3 className="section-h">Account</h3>
+      <section className="card flush">
+        {props.account.kind === 'cloud' ? (
+          <div className="srow">
+            <span className="srow-main">
+              <span>Signed in as</span>
+              <span className="foot">{props.account.email}</span>
+            </span>
+            <button className="btn secondary small" onClick={props.account.onSignOut}>
+              Sign out
+            </button>
+          </div>
+        ) : (
+          <div className="srow">
+            <span className="srow-main">
+              <span>Results are kept on this device only</span>
+              {props.account.onSignIn && <span className="foot">Sign in to sync them across your devices.</span>}
+            </span>
+            {props.account.onSignIn && (
+              <button className="btn secondary small" onClick={props.account.onSignIn}>
+                Sync across devices
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+
+      <h3 className="section-h">Appearance</h3>
+      <section className="card">
+        <Segmented
+          label="Appearance"
+          value={theme}
+          onChange={setTheme}
+          items={[
+            { id: 'system', label: 'System' },
+            { id: 'light', label: 'Light' },
+            { id: 'dark', label: 'Dark' },
+          ]}
+        />
+      </section>
+
+      <h3 className="section-h">Export</h3>
+      <section className="card">
+        <div className="btnrow">
+          {framed ? (
+            <>
+              <CopyBtn label="Copy report (Markdown)" text={() => renderReport(a)} />
+              <CopyBtn label="Copy analysis.json" text={() => JSON.stringify(a)} />
+            </>
+          ) : (
+            <>
+              <button className="btn secondary" onClick={() => download(`recovery-report-${asOf}.md`, renderReport(a), 'text/markdown')}>
+                Download report (Markdown)
+              </button>
+              <button className="btn secondary" onClick={() => download(`recovery-analysis-${asOf}.json`, JSON.stringify(a), 'application/json')}>
+                Download analysis.json
+              </button>
+            </>
+          )}
+        </div>
+        <p className="foot">The analysis file can be loaded back here or on another device instead of the full export.</p>
+      </section>
+
+      <h3 className="section-h">Your export</h3>
+      <section className="card">
+        <div className="kpis">
+          <div>
+            <span>Analysis span</span>
+            <b className="num">{au.span.days}</b>
+            <em>days, {fmtSpan(au.span.first, au.span.last)}</em>
+          </div>
+          <div>
+            <span>Sessions</span>
+            <b className="num">{au.sessions.total}</b>
+            <em>{au.sessions.running} runs</em>
+          </div>
+          <div>
+            <span>Nights</span>
+            <b className="num">{au.nights.total}</b>
+            <em>{au.nights.withSleepingHr} with sleeping HR</em>
+          </div>
+        </div>
+        <ul className="foot list">
+          <li>
+            Export created {fmtDate(String(au.exportDate).slice(0, 10), asOf)}; export.xml {fixed(au.xmlMB, 0)} MB; home time zone {au.homeTimezone}.
+          </li>
+          <li>
+            {plural(au.workouts.total, 'workout')}; {au.workouts.duplicatesRemoved} duplicates from other apps removed ({Object.entries(au.workouts.removedBySource as Record<string, number>).map(([k, v]) => `${k} ${v}`).join(', ')}); {au.routes.parsed} GPS routes read.
+          </li>
+          <li>Second-by-second workout heart rate from {fmtMonth(au.denseHrSince + '-01', true)}; minutes-in-zone and sample-based load exist only from then.</li>
+          <li>{plural(au.sessions.beforeSpan, 'session')} before the first night of watch sleep data were left out.</li>
+          <li>
+            Left out of baselines: {plural(au.excludedDays, 'day')} (travel: {au.travelDays.length} days; possible illness: {au.illnessNights.length} nights).
+          </li>
+          {notes.map((c) => (
+            <li key={c.id}>{tidy(c.text, asOf)}</li>
+          ))}
+        </ul>
+      </section>
+      <section className="card flush">
+        <Disclosure summary={`Possible illness nights (${au.illnessNights.length})`}>
+          <ul className="foot list">
+            {(au.illnessNights as string[]).map((s) => (
+              <li key={s}>{tidy(s.replace(/\b[a-z]+_[a-z_]+\b/g, (id) => MARKERS.find((m) => m.id === id)?.label.toLowerCase() ?? id), asOf)}</li>
+            ))}
+          </ul>
+        </Disclosure>
+        <Disclosure summary="Sources">
+          <ul className="foot list">
+            {(au.sources as { name: string; isWatch: boolean }[]).map((s) => (
+              <li key={s.name}>
+                {s.name} {s.isWatch ? '(watch)' : ''}
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+        <Disclosure summary="Record counts by type">
+          <table className="data">
+            <tbody>
+              {totals.map(([k, v]) => (
+                <tr key={k}>
+                  <td>{k}</td>
+                  <td className="num">{v.toLocaleString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Disclosure>
+      </section>
+
+      <h3 className="section-h">Reproducibility</h3>
+      <section className="card">
+        <p className="foot">
+          Engine {a.engineVersion} · settings {a.configHash} · export {a.inputFingerprint}. The same export and the same engine always give the same result. Your device's date is used only to show how old the data is; it never changes the analysis.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+const GLOSSARY: [string, string][] = [
+  ['Your usual (baseline)', 'The median of your previous 14 clean days (28 if data is sparse).'],
+  ['Usual variation', 'How much a marker moves on clean days, as a standard deviation. "× usual variation" compares a change with that.'],
+  ['Normal range', '± half the usual variation (the smallest worthwhile change). Changes inside it are treated as nothing.'],
+  ['Alert line', '1.2 × the usual 3-night variation for Caution, 2 × for Back off (1 × and 1.5 × for easy-run heart rate).'],
+  ['Dependable', 'Moves in the expected direction after hard sessions, clearly beyond its usual variation, in both methods. Only these change the advice.'],
+  ['Supporting', 'A weaker or one-method response. Shown as "Watch".'],
+  ['Too noisy', 'No response clearly larger than its usual variation. Ignored.'],
+  ['Not enough data', 'Too little coverage or too few hard sessions.'],
+  ['Hard, long, hard + long, easy', 'The session classes. See Training › Log › How sessions are classified.'],
+  ['Recovery days', 'The easy days after a demanding session, before the next hard one.'],
+  ['Easy-run heart rate at matched speed', 'Heart rate on easy runs compared with a model of what it should be at that speed, time into the run and weather.'],
+  ['HRV', 'Beat-to-beat variation (RMSSD), analysed on a log scale. Changes are shown as a percentage: exp(change) − 1.'],
+  ['Load (TRIMP)', 'Minutes weighted by how high heart rate sits between resting and max.'],
+  ['95% range', 'The range the true average likely lies in. If it does not cross zero, the change is treated as real.'],
+  ['Second method (regression)', 'A check that uses all days at once and separates overlapping sessions.'],
+  ['Clean day', 'At least 4 days after any demanding session, and not a travel or possible-illness day.'],
+  ['Volume check', 'Both of the last 2 full weeks inside the normal range for every dependable overnight marker.'],
+];
+
+export function HowItWorks({ a }: { a: Analysis }) {
+  const c = a.config as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const e = c.evaluation, st = c.status;
+  const steps: [string, string, JSX.Element][] = [
+    ['read', 'Read', <>The export is streamed in your browser. Kept: heart rate, HRV, sleep stages, breathing rate, wrist temperature, blood oxygen, resting and walking heart rate, workouts and running GPS routes.</>],
+    ['clean', 'Clean', <>Duplicate workouts from other apps are dropped when they overlap a watch workout by half or more. Days away from your home time zone (plus {c.exclusions.travelPadDays} days) and possible-illness nights (wrist temperature +{c.exclusions.illnessTempC} °C with another marker up, plus {c.exclusions.illnessPadDays} days) are left out of baselines.</>],
+    ['sessions', 'Sessions', <>Workouts less than {c.sessions.mergeGapMin} min apart are one session. Max heart rate = your {c.refs.hrMaxRank === 2 ? 'second' : String(c.refs.hrMaxRank)}-highest session peak. Fast = the {Math.round(c.refs.fastSpeedQuantile * 100)}th percentile of your moving GPS speed. Usual run = median of your runs in the previous {c.refs.typicalWindowDays} days. Shown in Training › Log.</>],
+    ['nights', 'Nights', <>Watch sleep records within {c.nights.sessionGapMin} min are one night (at least {c.nights.minAsleepH} h asleep). Sleeping heart rate uses only samples inside asleep intervals (at least {c.nights.minHrSamples}). HRV RMSSD is rebuilt from the beat times inside Apple's HRV readings.</>],
+    ['baseline', 'Your usual and its variation', <>Each value is compared with the median of the previous {e.baselineDays} clean days (extended to {e.baselineExtendDays} if fewer than {e.baselineMinValues} values). Clean = at least {e.noiseCleanDays} days after any demanding session and not excluded. Usual variation = SD of deviations on clean days; the normal range is ± half of that.</>],
+    ['curves', 'Response curves', <>For each hard, hard + long, long and easy session: the change on days {e.kMin} to {e.kMax}, averaged across sessions, with 95% ranges from {e.bootstrapReps} bootstrap resamples (fixed seed {e.seed}). Shown in Insights › Markers.</>],
+    ['regression', 'Second method', <>All days at once: change regressed on indicators for each session type at lags 0–4, plus {e.dlBlockDays}-day blocks for slow drift, with Newey-West errors (lag {e.dlHacLag}). Overlapping sessions are separated here.</>],
+    ['tiers', 'Tiers', <>Not enough data: under {Math.round(e.tierMinCoverage * 100)}% coverage or under {e.tierMinSessions} hard sessions. Dependable: expected direction after hard sessions, 95% range excluding zero, at least {e.dependableMinStdEffect} × usual variation in both methods. Supporting: at least {e.supportingMinStdEffect} × in one method, or a no-direction marker that moves in both. Otherwise too noisy.</>],
+    ['easyrun', 'Easy-run heart rate', <>{c.easyRun.windowMin}-minute windows of easy runs; a regression of heart rate on speed, minutes into the run, first window, temperature, humidity and a trend, fitted on runs {c.easyRun.cleanAfterDays}+ days after a demanding session. Each later run is scored by how far its heart rate sits above the model.</>],
+    ['recovery', 'Recovery days', <>The last night on which any dependable marker is still out of its normal range after that kind of session. Shown in Insights › Recovery.</>],
+    ['today', 'Today', <>Mean of the last {st.windowNights} nights vs your usual, divided by the SD of 3-night means: Caution at {st.amberZ}, Back off at {st.redZ} (easy runs: {st.runAmberZ} and {st.runRedZ}). Decision order: illness → any Back off → inside the recovery days → two Cautions → one Caution → Clear. "Today" is the last day in the export, never the device clock.</>],
+    ['volume', 'Volume check', <>In each of the last two complete weeks, every dependable overnight marker's weekly mean must sit within its normal range.</>],
+  ];
+  return (
+    <div className="stack">
+      <section className="card method">
+        <div className="card-head">
+          <h3>How every number is made</h3>
+          <p className="sub">The same export and the same engine version always give the same result. The only randomness is bootstrap resampling, and it uses a fixed seed.</p>
+        </div>
+        <nav className="toc" aria-label="Steps">
+          {steps.map(([id, t]) => (
+            <a key={id} href={`#data/method`} onClick={(ev) => {
+              ev.preventDefault();
+              document.getElementById(`step-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}>
+              {t}
+            </a>
+          ))}
+        </nav>
+        <ol className="steps">
+          {steps.map(([id, t, body]) => (
+            <li key={id} id={`step-${id}`}>
+              <b>{t}.</b> {body}
+            </li>
+          ))}
+        </ol>
+      </section>
+      <section className="card">
+        <div className="card-head">
+          <h3>Glossary</h3>
+        </div>
+        <dl className="glossary">
+          {GLOSSARY.map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+      <section className="card flush">
+        <Disclosure summary="All marker definitions">
+          <ul className="foot list">
+            {MARKERS.map((m) => (
+              <li key={m.id}>
+                <b>{m.label}</b> ({m.unit}, expected after hard sessions: {m.dir > 0 ? 'up' : m.dir < 0 ? 'down' : 'no direction'}): {m.what} <span className="muted">{m.research}</span>
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+        <Disclosure summary={`Full settings (${a.configHash})`}>
+          <pre className="code">{JSON.stringify(a.config, null, 2)}</pre>
+        </Disclosure>
+      </section>
+    </div>
+  );
+}

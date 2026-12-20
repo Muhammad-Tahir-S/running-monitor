@@ -22,6 +22,8 @@ npm run dev        # http://localhost:5173
 
 Then choose your `export.zip`. To get it on iPhone: Health → your picture → Export All Health Data.
 
+The app has four sections: **Today** (the advice, your week and your markers), **Training** (plan and log), **Insights** (markers, recovery, trends) and **Data** (updating, settings, how it works). On a phone they are a tab bar; on a laptop, a sidebar. "Update data" (the chip at the top) opens a sheet where you can choose, paste or drop a new export.
+
 Everything runs locally in the browser, in a Web Worker. A 1 GB export takes about 25 s on a laptop. The latest result and plan are kept in the browser (IndexedDB).
 
 ### From the command line
@@ -69,7 +71,7 @@ The hosted app asks people to sign in with an email link. After an export is ana
 
 A plan is JSON: dated days, each with one of these kinds: `key`, `trial`, `long`, `easy`, `rest`, `cross` or `strength`.
 
-Links to plan pages are optional. See `plans/example-plan.json` and the Plan tab. A plan is optional: without one the app works the same, and the Plan tab invites you to add one. Signed-in users' plans are saved to their account.
+Links to plan pages are optional. See `plans/example-plan.json` and Training › Plan. A plan is optional: without one the app works the same, and Training › Plan invites you to add one. Text after " — " in a day's `detail` is shown as the coaching cue. Signed-in users' plans are saved to their account.
 
 ## Layout
 
@@ -86,7 +88,16 @@ src/engine/            pure TypeScript, no DOM: the whole method
   plan.ts              plan vs actual, spacing checks
   analyze.ts           the pipeline
   config.ts            every parameter
-src/App.tsx, src/ui/   the dashboard
+src/App.tsx            app shell: sign-in, loading and saving, routes, the Update sheet
+src/ui/                the dashboard, one file per section
+  today.tsx            the advice, your week, your markers
+  training.tsx         plan calendar and training log
+  insights.tsx         markers (list, forest plot, detail), recovery, trends
+  data.tsx             your data, appearance, export, how it works, glossary
+  start.tsx            sign-in, first run, paste/drop/choose an export
+  charts.tsx           hand-built SVG charts (tap to pin, show as table)
+  format.ts            display-only formatting of engine text, dates and units
+  route.ts             hash routes (#today, #training/plan, #insights/markers/<id>, …)
 src/app/               web worker, storage
 cli/analyze.ts         command-line runner
 test/                  synthetic exports with planted effects + determinism tests
