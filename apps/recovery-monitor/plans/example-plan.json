@@ -1,0 +1,13 @@
+{
+  "name": "Example: 2 weeks to a 5K time trial",
+  "links": [],
+  "days": [
+    { "date": "2027-01-04", "kind": "easy", "title": "Easy run", "minutes": 40 },
+    { "date": "2027-01-05", "kind": "key", "title": "5 × 800 m at 5K pace", "detail": "2 min jog between", "minutes": 50 },
+    { "date": "2027-01-06", "kind": "rest", "title": "Rest" },
+    { "date": "2027-01-07", "kind": "easy", "title": "Easy run + strides", "minutes": 40 },
+    { "date": "2027-01-08", "kind": "key", "title": "3 × 1 km at 5K pace", "minutes": 45 },
+    { "date": "2027-01-10", "kind": "long", "title": "Long run", "minutes": 60 },
+    { "date": "2027-01-13", "kind": "trial", "title": "5K time trial", "minutes": 45 }
+  ]
+}

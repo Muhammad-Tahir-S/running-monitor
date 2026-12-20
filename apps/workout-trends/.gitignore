@@ -1,0 +1,11 @@
+*.zip
+.cursor/debug-*.log
+__pycache__/
+server.log
+.*.tmp
+.DS_Store
+# personal health data: generated locally, never committed
+workout-trends.html
+journal.json
+sync-state.json
+metrics/

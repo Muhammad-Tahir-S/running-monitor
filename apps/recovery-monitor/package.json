@@ -1,0 +1,32 @@
+{
+  "name": "recovery-monitor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic recovery-marker analysis and training tracking from Apple Health exports",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p . && vite build",
+    "build:single": "tsc --noEmit -p . && vite build --mode single && node scripts/escape-nonchars.mjs dist-single/index.html",
+    "analyze": "tsx cli/analyze.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
+    "fflate": "^0.8.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "saxes": "^6.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^2.1.9"
+  }
+}

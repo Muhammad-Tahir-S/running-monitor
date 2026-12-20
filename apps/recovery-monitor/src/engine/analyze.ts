@@ -1,0 +1,321 @@
+// The whole pipeline: RawData (+ optional plan) -> Analysis. Pure and deterministic:
+// the same export, config and plan always give byte-identical JSON.
+import { configHash, defaultConfig, ENGINE_VERSION, SCHEMA_VERSION, type Config } from './config';
+import type { Analysis, MarkerEval, RawData, Session, Trajectory } from './types';
+import { dedupeWorkouts, homeTimezone, travelDays } from './clean';
+import { buildSessions, runGps, watchHr, DEMANDING } from './sessions';
+import { buildNights, dailyValues } from './nights';
+import { easyRunAnalysis } from './easyrun';
+import { MARKERS, markerById } from './markers';
+import { MarkerEvaluator, consistencyOf, eventsByDay, sessionsOfClass, tierEasyRun, tierMarker, type Panel } from './evaluate';
+import { computeStatus, type RecoveryGap } from './status';
+import { trackPlan, validatePlan, type Plan } from './plan';
+import { dayToIso, monthKey, weekStart } from './time';
+import { mean, median, quantile } from './stats';
+
+function roundDeep<T>(x: T, d = 4): T {
+  const f = 10 ** d;
+  const r = (v: unknown): unknown => {
+    if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v * f) / f : null;
+    if (Array.isArray(v)) return v.map(r);
+    if (v && typeof v === 'object') {
+      const o: Record<string, unknown> = {};
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) o[k] = r(val);
+      return o;
+    }
+    return v;
+  };
+  return r(x) as T;
+}
+
+export function analyze(raw: RawData, config: Config = defaultConfig, planInput?: unknown): Analysis {
+  const c = config;
+  // 1. cleaning
+  const homeTz = homeTimezone(raw);
+  const travel = travelDays(raw, homeTz);
+  const { kept, removed } = dedupeWorkouts(raw);
+  const workoutsById = new Map(kept.map((w) => [w.id, w]));
+  // 2. sessions
+  const hr = watchHr(raw);
+  const gps = runGps(raw, kept);
+  const { sessions, refs } = buildSessions(raw, kept, hr, gps, c, homeTz);
+  // 3. markers per day
+  const nights = buildNights(raw, hr, c);
+  const panel: Panel = new Map();
+  const put = (d: number, k: string, v: number) => {
+    if (!Number.isFinite(v)) return;
+    (panel.get(d) || panel.set(d, {}).get(d)!)[k] = v;
+  };
+  for (const n of nights) for (const [k, v] of Object.entries(n.values)) put(n.day, k, v);
+  for (const [d, v] of dailyValues(raw, 'RestingHeartRate')) put(d, 'apple_rhr', v);
+  for (const [d, v] of dailyValues(raw, 'WalkingHeartRateAverage')) put(d, 'walking_hr', v);
+  // analysis span: from the first day with watch-derived marker data to the last day with any data
+  const panelDays = [...panel.keys()];
+  const firstDay = Math.min(...panelDays);
+  const lastDay = Math.max(...panelDays, ...sessions.map((s) => s.day));
+  const preSpan = sessions.filter((s) => s.day < firstDay).length;
+  sessions.splice(0, sessions.length, ...sessions.filter((s) => s.day >= firstDay));
+  // 4. exclusions: travel and probable illness (+/- padding)
+  const excluded = new Set<number>();
+  const pad = (s: Set<number>, d: number, p: number) => {
+    for (let k = -p; k <= p; k++) s.add(d + k);
+  };
+  for (const d of travel) pad(excluded, d, c.exclusions.travelPadDays);
+  const devVsPrior = (d: number, m: string) => {
+    const v = panel.get(d)?.[m];
+    if (v === undefined) return NaN;
+    const prev: number[] = [];
+    for (let x = d - 28; x < d; x++) {
+      const p = panel.get(x)?.[m];
+      if (p !== undefined) prev.push(p);
+    }
+    return prev.length >= 7 ? v - median(prev) : NaN;
+  };
+  const robustSd = (m: string) => {
+    const devs: number[] = [];
+    for (let d = firstDay; d <= lastDay; d++) {
+      const x = devVsPrior(d, m);
+      if (Number.isFinite(x)) devs.push(x);
+    }
+    const med = median(devs);
+    return 1.4826 * median(devs.map((x) => Math.abs(x - med)));
+  };
+  const others = ['night_hr', 'night_resp', 'apple_rhr'].map((m) => ({ m, s: robustSd(m) }));
+  const illnessNights: string[] = [];
+  for (let d = firstDay; d <= lastDay; d++) {
+    const t = devVsPrior(d, 'wrist_temp');
+    if (!(t >= c.exclusions.illnessTempC)) continue;
+    const hit = others.filter((o) => devVsPrior(d, o.m) >= c.exclusions.illnessOtherSd * o.s).map((o) => o.m);
+    if (hit.length) {
+      illnessNights.push(`${dayToIso(d)} (wrist temp +${t.toFixed(2)} °C; ${hit.join(', ')} up)`);
+      pad(excluded, d, c.exclusions.illnessPadDays);
+    }
+  }
+  for (const s of sessions) s.excluded = excluded.has(s.day);
+  // 5. easy-run HR at matched speed (a run-level marker)
+  const er = easyRunAnalysis(sessions, workoutsById, hr, gps, excluded, c);
+  for (const r of er.residualByRun) put(r.day, 'easy_hr', r.resid);
+  // 6. evaluate every marker
+  const ev = new MarkerEvaluator({ panel, sessions, excluded, firstDay, lastDay, c });
+  const evaluation: MarkerEval[] = [];
+  const trajectories: Trajectory[] = [];
+  const dl: Analysis['dl'] = [];
+  const span = lastDay - firstDay + 1;
+  for (const def of MARKERS) {
+    let nValues = 0;
+    for (let d = firstDay; d <= lastDay; d++) if (Number.isFinite(panel.get(d)?.[def.id] ?? NaN)) nValues++;
+    if (def.kind === 'run') {
+      const runDays = new Set(sessions.filter((s) => s.cls !== 'other').map((s) => s.day)).size;
+      evaluation.push(tierEasyRun(def, er, runDays ? er.runs / runDays : 0, c));
+      continue;
+    }
+    const noise = ev.noise(def);
+    const traj = ev.trajectories(def);
+    const dlc = ev.distributedLag(def);
+    trajectories.push(...traj);
+    dl.push(...dlc);
+    let firstVal = lastDay;
+    for (let d = firstDay; d <= lastDay; d++) if (Number.isFinite(panel.get(d)?.[def.id] ?? NaN)) {
+      firstVal = d;
+      break;
+    }
+    evaluation.push(tierMarker(def, traj, dlc, noise, nValues / (lastDay - firstVal + 1), nValues, consistencyOf(ev, def), c));
+  }
+  // 7. recovery gaps: easy days each session class needs, from dependable markers (or research defaults)
+  const recoveryGaps: RecoveryGap[] = [];
+  for (const cls of DEMANDING) {
+    const n = sessionsOfClass(sessions, cls, excluded);
+    const def0 = c.recovery.defaultEasyDays[cls] ?? 2;
+    if (n < c.recovery.minSessionsForPersonal) {
+      recoveryGaps.push({ cls, easyDays: def0, source: 'research default', detail: `only ${n} ${cls} sessions; using the default of ${def0}` });
+      continue;
+    }
+    let need = 0;
+    const why: string[] = [];
+    for (const e of evaluation.filter((x) => x.tier === 'dependable')) {
+      const def = markerById(e.id);
+      if (def.kind === 'run') {
+        if (cls === 'long') continue;
+        for (const b of er.bins) {
+          if (b.bin === '5+' || b.n < 5) continue;
+          const k = b.bin === '1' ? 1 : b.bin === '2' ? 2 : 3;
+          if (b.mean > e.swc && b.lo > 0 && k > need) {
+            need = k;
+            why.push(`${e.label} still up ${b.mean.toFixed(1)} bpm at ${b.bin} day(s)`);
+          }
+        }
+        continue;
+      }
+      for (const t of trajectories.filter((t) => t.marker === e.id && t.cls === cls && t.k >= 1 && Number.isInteger(t.k))) {
+        const out = def.dir === 0 ? Math.abs(t.mean) > e.swc : t.mean * def.dir > e.swc;
+        const sig = def.dir > 0 ? t.lo > 0 : def.dir < 0 ? t.hi < 0 : t.lo > 0 || t.hi < 0;
+        if (out && sig && t.k > need) {
+          need = t.k;
+          why.push(`${e.label} outside normal range at ${def.kind === 'daily' ? 'day' : 'night'} ${t.k}`);
+        }
+      }
+    }
+    const easyDays = Math.min(c.recovery.maxEasyDays, Math.max(1, need));
+    recoveryGaps.push({ cls, easyDays, source: 'your data', detail: why.length ? why.join('; ') : 'no dependable marker stayed outside its normal range; minimum of 1 easy day' });
+  }
+  // 8. status and plan
+  const asOfDay = lastDay;
+  const status = computeStatus(ev, evaluation, sessions, er, recoveryGaps, asOfDay, c);
+  let planRes: Analysis['plan'] = null;
+  if (planInput) planRes = trackPlan(validatePlan(planInput), sessions, recoveryGaps, status) as unknown as Analysis['plan'];
+  // 9. weekly and monthly summaries
+  const events = eventsByDay(sessions);
+  const weeks = new Map<number, Session[]>();
+  for (let w = weekStart(firstDay); w <= lastDay; w += 7) weeks.set(w, []);
+  for (const s of sessions) weeks.get(weekStart(s.day))?.push(s);
+  const nightAvg = (a: number, b: number, m: string) => {
+    const xs: number[] = [];
+    for (let d = a; d < b; d++) {
+      const v = panel.get(d)?.[m];
+      if (v !== undefined) xs.push(v);
+    }
+    return mean(xs);
+  };
+  const weekly = [...weeks.entries()].map(([w, ss]) => {
+    const runs = ss.filter((s) => s.cls !== 'other');
+    const dense = ss.filter((s) => s.hrMode === 'dense' && s.cls !== 'other');
+    return {
+      week: dayToIso(w),
+      runMin: runs.reduce((a, s) => a + s.runMin, 0),
+      runKm: runs.reduce((a, s) => a + s.runKm, 0),
+      runs: runs.length,
+      hard: runs.filter((s) => s.cls === 'hard').length,
+      hardLong: runs.filter((s) => s.cls === 'hard+long').length,
+      long: runs.filter((s) => s.cls === 'long').length,
+      easy: runs.filter((s) => s.cls === 'easy').length,
+      trimp: ss.reduce((a, s) => a + s.trimp, 0),
+      minAbove80: dense.length ? dense.reduce((a, s) => a + (s.minAbove.p80 || 0), 0) : NaN,
+      nightHr: nightAvg(w, w + 7, 'night_hr'),
+      nightResp: nightAvg(w, w + 7, 'night_resp'),
+    };
+  });
+  const months = new Map<string, { days: number; ss: Session[]; first: number; last: number }>();
+  for (let d = firstDay; d <= lastDay; d++) {
+    const m = monthKey(d);
+    const o = months.get(m) || months.set(m, { days: 0, ss: [], first: d, last: d }).get(m)!;
+    o.days++;
+    o.last = d;
+  }
+  for (const s of sessions) months.get(monthKey(s.day))?.ss.push(s);
+  const fsi = new Map(er.fixedSpeedIndex.map((x) => [x.month, x.hr]));
+  const monthly = [...months.entries()].map(([m, o]) => ({
+    month: m,
+    runMinPerWeek: (o.ss.filter((s) => s.cls !== 'other').reduce((a, s) => a + s.runMin, 0) / o.days) * 7,
+    trimpPerWeek: (o.ss.reduce((a, s) => a + s.trimp, 0) / o.days) * 7,
+    hardSessions: o.ss.filter((s) => s.cls === 'hard' || s.cls === 'hard+long').length,
+    nightHr: nightAvg(o.first, o.last + 1, 'night_hr'),
+    nightResp: nightAvg(o.first, o.last + 1, 'night_resp'),
+    lnRmssd: nightAvg(o.first, o.last + 1, 'night_lnrmssd'),
+    appleRhr: nightAvg(o.first, o.last + 1, 'apple_rhr'),
+    easyHrAtRefSpeed: fsi.get(m) ?? NaN,
+  }));
+  // 10. audit
+  const runWorkouts = kept.filter((w) => w.type === 'Running');
+  const hrModeByMonth: Record<string, { dense: number; averaged: number; none: number }> = {};
+  for (const s of sessions.filter((x) => x.cls !== 'other')) {
+    const m = monthKey(s.day);
+    const o = (hrModeByMonth[m] ||= { dense: 0, averaged: 0, none: 0 });
+    o[s.hrMode]++;
+  }
+  const denseMonths = Object.entries(hrModeByMonth).filter(([, o]) => o.dense > 0 && o.dense >= o.averaged).map(([m]) => m).sort();
+  const removedBySource: Record<string, number> = {};
+  for (const r of removed) removedBySource[r.source] = (removedBySource[r.source] || 0) + 1;
+  const totals: Record<string, number> = {};
+  for (const [t, by] of Object.entries(raw.audit.recordCountsByTypeMonth)) totals[t] = Object.values(by).reduce((a, b) => a + b, 0);
+  const softwareByMonth: Record<string, string> = {};
+  for (const [m, by] of Object.entries(raw.audit.devicesByMonth)) softwareByMonth[m] = Object.entries(by).sort((a, b) => b[1] - a[1])[0][0];
+  const nightsUsable = nights.filter((n) => Number.isFinite(n.values.night_hr ?? NaN)).length;
+  const audit = {
+    exportDate: raw.audit.exportDate,
+    parseSeconds: raw.audit.parseSeconds,
+    xmlMB: raw.audit.xmlBytes / 1e6,
+    span: { first: dayToIso(firstDay), last: dayToIso(lastDay), days: span },
+    sources: raw.sources,
+    recordTotals: totals,
+    workouts: { total: raw.workouts.length, kept: kept.length, duplicatesRemoved: removed.length, removedBySource, running: runWorkouts.length, runningWithRoute: runWorkouts.filter((w) => w.route && raw.routes[w.route]).length },
+    routes: { filesSeen: raw.audit.routeFiles, parsed: raw.audit.routeFilesParsed },
+    sessions: { beforeSpan: preSpan, total: sessions.length, running: sessions.filter((s) => s.cls !== 'other').length, byClass: Object.fromEntries(['hard', 'hard+long', 'long', 'easy', 'run-nodata', 'other'].map((k) => [k, sessions.filter((s) => s.cls === k).length])) },
+    nights: { total: nights.length, withSleepingHr: nightsUsable },
+    hrModeByMonth,
+    denseHrSince: denseMonths.length ? denseMonths[0] : null,
+    watchSoftwareByMonth: softwareByMonth,
+    homeTimezone: homeTz,
+    travelDays: [...travel].sort((a, b) => a - b).map(dayToIso),
+    illnessNights,
+    excludedDays: excluded.size,
+  };
+  // 11. plain-language conclusions, each tied to the numbers that support it
+  const conclusions: Analysis['conclusions'] = [];
+  const fmt = (x: number, d = 1) => (x >= 0 ? '+' : '') + x.toFixed(d);
+  const dep = evaluation.filter((e) => e.tier === 'dependable');
+  const sup = evaluation.filter((e) => e.tier === 'supporting');
+  const noisy = evaluation.filter((e) => e.tier === 'too-noisy');
+  conclusions.push({ id: 'dependable', text: dep.length ? `Markers you can depend on: ${dep.map((e) => e.label).join(', ')}.` : 'No marker met the dependable rule yet.', evidence: 'evaluation[].tier' });
+  if (sup.length) conclusions.push({ id: 'supporting', text: `Supporting markers (a weaker or one-method response): ${sup.map((e) => e.label).join(', ')}.`, evidence: 'evaluation[].tier' });
+  if (noisy.length) conclusions.push({ id: 'noisy', text: `Too noisy or unresponsive for decisions: ${noisy.map((e) => e.label).join(', ')}.`, evidence: 'evaluation[].tier' });
+  for (const e of dep) {
+    const def = markerById(e.id);
+    const k1 = e.hardK1, k2 = e.hardK2;
+    if (def.kind === 'run') {
+      conclusions.push({ id: `resp-${e.id}`, text: `${e.label}: ${k2 ? `${fmt(k2.mean)} bpm (95% CI ${fmt(k2.lo)} to ${fmt(k2.hi)}, ${k2.n} runs) two days after a demanding session` : ''}; run-to-run noise ${e.noiseSd.toFixed(1)} bpm.`, evidence: 'easyRun.bins' });
+      continue;
+    }
+    conclusions.push({
+      id: `resp-${e.id}`,
+      text: `${e.label}: ${k1 ? `${fmt(k1.mean, def.decimals)} ${e.unit} the night after hard sessions (95% CI ${fmt(k1.lo, def.decimals)} to ${fmt(k1.hi, def.decimals)}, n = ${k1.n})` : ''}${k2 ? `, ${fmt(k2.mean, def.decimals)} on night 2` : ''}; normal night-to-night noise ${e.noiseSd.toFixed(def.decimals)} ${e.unit}; back in range: ${e.timeToBaseline.hard}.`,
+      evidence: `trajectories[marker=${e.id}]`,
+    });
+  }
+  for (const g of recoveryGaps) conclusions.push({ id: `gap-${g.cls}`, text: `After a ${g.cls} session: ${g.easyDays} easy day(s) before the next hard one (${g.source}: ${g.detail}).`, evidence: 'recoveryGaps' });
+  if (audit.denseHrSince) conclusions.push({ id: 'hr-mode', text: `Workout heart rate is stored as dense samples from ${audit.denseHrSince}; before that, mostly as interval averages, so minutes-in-zone exist only from then.`, evidence: 'audit.hrModeByMonth' });
+  if (removed.length) conclusions.push({ id: 'dupes', text: `${removed.length} duplicate workouts from other apps were removed (${Object.entries(removedBySource).map(([k, v]) => `${k}: ${v}`).join(', ')}).`, evidence: 'audit.workouts' });
+  const q = (a: number, b: number) => weekly.filter((w) => w.week >= dayToIso(a) && w.week < dayToIso(b));
+  const firstQ = q(firstDay, firstDay + 91), lastQ = q(lastDay - 91, lastDay + 1);
+  if (firstQ.length >= 8 && lastQ.length >= 8) {
+    const t0 = mean(firstQ.map((w) => w.trimp)), t1 = mean(lastQ.map((w) => w.trimp));
+    const h0 = mean(firstQ.map((w) => w.nightHr)), h1 = mean(lastQ.map((w) => w.nightHr));
+    conclusions.push({ id: 'capacity', text: `Weekly training load went from ${t0.toFixed(0)} to ${t1.toFixed(0)} TRIMP (first vs last 13 weeks) while average sleeping heart rate went from ${h0.toFixed(1)} to ${h1.toFixed(1)} bpm.`, evidence: 'weekly' });
+  }
+  // 12. daily table for charts
+  const daily: Analysis['daily'] = [];
+  for (let d = firstDay; d <= lastDay; d++) {
+    const row: Analysis['daily'][number] = { day: dayToIso(d) };
+    const p = panel.get(d) || {};
+    for (const m of MARKERS) row[m.id] = p[m.id] ?? null;
+    row.cls = events.get(d) ?? null;
+    row.runMin = sessions.filter((s) => s.day === d && s.cls !== 'other').reduce((a, s) => a + s.runMin, 0);
+    row.excluded = excluded.has(d) ? 1 : 0;
+    daily.push(row);
+  }
+  const out: Analysis = {
+    schemaVersion: SCHEMA_VERSION,
+    engineVersion: ENGINE_VERSION,
+    configHash: configHash(c),
+    inputFingerprint: raw.fingerprint,
+    generatedFor: { firstDay: dayToIso(firstDay), lastDay: dayToIso(lastDay), asOf: dayToIso(asOfDay) },
+    config: c,
+    audit,
+    refs: { hrMax: refs.hrMax, hrMaxNote: refs.hrMaxNote, hrRest: refs.hrRest, fastKmh: refs.fastKmh, homeTz: refs.homeTz ?? '', fastQuantile: c.refs.fastSpeedQuantile, typicalRunMinLast: quantile(sessions.filter((s) => s.cls !== 'other').slice(-1).map((s) => s.typMin), 0.5) },
+    sessions,
+    markers: MARKERS,
+    daily,
+    evaluation,
+    trajectories,
+    dl,
+    easyRun: { ...er },
+    recoveryGaps,
+    status: status as unknown as Record<string, unknown>,
+    weekly,
+    monthly,
+    plan: planRes,
+    conclusions,
+  };
+  // deterministic serialisation-friendly output (parse time is not part of the result)
+  (out.audit as Record<string, unknown>).parseSeconds = null;
+  return roundDeep(out);
+}
