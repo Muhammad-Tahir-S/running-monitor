@@ -1,0 +1,88 @@
+// Every threshold the engine uses lives here. Changing any value changes the
+// config hash written into the analysis, so results stay traceable.
+import { hashString } from './stats';
+
+export const ENGINE_VERSION = '0.2.0';
+export const SCHEMA_VERSION = 1;
+
+export const defaultConfig = {
+  sessions: {
+    mergeGapMin: 30, // workouts closer than this form one session
+    minRunMin: 10, // a session counts as a run with at least this many running minutes
+    eveningHour: 15, // local start hour from which a session counts as evening
+  },
+  refs: {
+    hrMaxRank: 2, // HRmax = the Nth-highest session peak (2 = second highest, robust to one spike)
+    fastSpeedQuantile: 0.9, // fast-running threshold = this quantile of moving GPS speeds
+    movingSpeedMs: 1.0, // seconds at or above this speed count as moving
+    fastBoutSec: 20, // minimum bout length for fast minutes
+    typicalWindowDays: 90, // typical run length = median over this many previous days
+    typicalMinSessions: 5,
+  },
+  classify: {
+    sustainedHrFrac: 0.8, // hard (sustained): main running HR >= 80% of HRmax ...
+    sustainedMinMin: 15, // ... over at least 15 minutes
+    repeatedPeakFrac: 0.88, // hard (repeated): peak HR >= 88% of HRmax ...
+    repeatedFastMin: 3, // ... and at least 3 fast minutes
+    longRel: 1.33, // long: >= 1.33 x typical run time or distance ...
+    longMinMin: 45, // ... and at least 45 min
+    longMinKm: 6, // ... or 6 km
+    longAbsMin: 75, // any run of 75 min or more is long
+  },
+  nights: {
+    sessionGapMin: 90,
+    minAsleepH: 3,
+    minHrSamples: 30,
+  },
+  exclusions: {
+    travelPadDays: 2,
+    illnessPadDays: 2,
+    illnessTempC: 0.5, // wrist temperature at least this far above its 28-day median ...
+    illnessOtherSd: 1.0, // ... and sleeping HR, breathing rate or resting HR at least this many SDs above theirs
+  },
+  evaluation: {
+    baselineDays: 14,
+    baselineExtendDays: 28,
+    baselineMinValues: 4,
+    affectedAfterDays: 2, // nights 1..2 after a demanding session are not used for baselines
+    noiseCleanDays: 4, // noise is measured on days at least this far from any demanding session
+    kMin: -2,
+    kMax: 4,
+    bootstrapReps: 2000,
+    seed: 20261220,
+    dlHacLag: 3,
+    dlBlockDays: 28,
+    tierMinCoverage: 0.4,
+    tierMinSessions: 8,
+    dependableMinStdEffect: 0.25,
+    supportingMinStdEffect: 0.15,
+  },
+  easyRun: {
+    windowMin: 15,
+    minWindowMin: 8,
+    skipFirstMin: 0,
+    minGpsCoverage: 0.8,
+    cleanAfterDays: 5, // runs this many days or more after a demanding session form the reference
+  },
+  recovery: {
+    minSessionsForPersonal: 10, // below this, the research default is used
+    defaultEasyDays: { hard: 2, 'hard+long': 3, long: 1 } as Record<string, number>,
+    maxEasyDays: 4,
+  },
+  status: {
+    windowNights: 3,
+    minNightsInWindow: 2,
+    amberZ: 1.2,
+    redZ: 2.0,
+    runAmberZ: 1.0,
+    runRedZ: 1.5,
+    runLookbackDays: 7,
+  },
+  trimp: { maleCoeff: 1.92, a: 0.64 },
+};
+
+export type Config = typeof defaultConfig;
+
+export function configHash(c: Config): string {
+  return hashString(JSON.stringify(c)).toString(16);
+}

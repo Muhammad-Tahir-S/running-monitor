@@ -1,0 +1,159 @@
+// Sync with Supabase: sign-in, and storing/loading each person's own results.
+// The export is read in the browser; only compact results are sent. Row-level security on every table
+// means a signed-in person can only ever read or write their own rows.
+import { createClient, type SupabaseClient, type Session as AuthSession } from '@supabase/supabase-js';
+import type { Analysis } from '../engine/types';
+import type { Plan } from '../engine/plan';
+
+// The publishable key is meant to be public; access is enforced by row-level security in the database.
+const URL = import.meta.env.VITE_SUPABASE_URL ?? 'https://aqogkzyvivjyvehlmcfr.supabase.co';
+const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_QVOIsEym2ixyxVFTnDWWRg_69gfIhSP';
+
+/** Off in the single-file build that runs inside Claude (it cannot reach other servers). */
+export const cloudEnabled = import.meta.env.MODE !== 'single' && !!URL && !!KEY;
+
+let client: SupabaseClient | null = null;
+export function sb(): SupabaseClient {
+  if (!client) client = createClient(URL, KEY, { auth: { persistSession: true, detectSessionInUrl: true } });
+  return client;
+}
+
+export type { AuthSession };
+
+export async function currentSession(): Promise<AuthSession | null> {
+  const { data } = await sb().auth.getSession();
+  return data.session;
+}
+
+export function onAuthChange(fn: (s: AuthSession | null) => void): () => void {
+  const { data } = sb().auth.onAuthStateChange((_e, s) => fn(s));
+  return () => data.subscription.unsubscribe();
+}
+
+export async function sendMagicLink(email: string): Promise<void> {
+  const { error } = await sb().auth.signInWithOtp({
+    email,
+    options: { emailRedirectTo: window.location.origin + window.location.pathname },
+  });
+  if (error) throw error;
+}
+
+export async function signOut(): Promise<void> {
+  await sb().auth.signOut();
+}
+
+/** The latest analysis stored for this user, if any. */
+export async function loadAnalysis(): Promise<Analysis | null> {
+  const { data, error } = await sb().from('analyses').select('result').maybeSingle();
+  if (error) throw error;
+  return (data?.result as Analysis) ?? null;
+}
+
+export async function loadPlan(): Promise<Plan | null> {
+  const { data, error } = await sb().from('plans').select('plan').maybeSingle();
+  if (error) throw error;
+  return (data?.plan as Plan) ?? null;
+}
+
+export async function savePlan(user_id: string, plan: Plan | null): Promise<void> {
+  if (plan === null) {
+    const { error } = await sb().from('plans').delete().not('user_id', 'is', null);
+    if (error) throw error;
+    return;
+  }
+  const { error } = await sb().from('plans').upsert({ user_id, plan, updated_at: new Date().toISOString() });
+  if (error) throw error;
+}
+
+function chunks<T>(xs: T[], n: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n));
+  return out;
+}
+
+/**
+ * Store a new analysis. The latest-analysis row is only replaced when the new one reaches the same day or later,
+ * so loading an older export never overwrites newer results. Daily values and sessions are upserted; the advice
+ * for the export's last day is added to the add-only log.
+ */
+export async function saveAnalysis(user_id: string, a: Analysis, file?: { name: string; size: number }): Promise<{ replacedLatest: boolean }> {
+  const c = sb();
+  const meta = { user_id, input_fingerprint: a.inputFingerprint, as_of: a.generatedFor.asOf, engine_version: a.engineVersion, config_hash: a.configHash };
+  const ex = await c
+    .from('exports')
+    .upsert({ ...meta, file_name: file?.name ?? null, file_bytes: file?.size ?? null }, { onConflict: 'user_id,input_fingerprint,engine_version,config_hash' })
+    .select('id')
+    .single();
+  if (ex.error) throw ex.error;
+  const export_id = ex.data.id as number;
+
+  const cur = await c.from('analyses').select('as_of').maybeSingle();
+  if (cur.error) throw cur.error;
+  const replacedLatest = !cur.data || cur.data.as_of <= meta.as_of;
+  if (replacedLatest) {
+    const r = await c.from('analyses').upsert({
+      user_id,
+      as_of: meta.as_of,
+      engine_version: meta.engine_version,
+      config_hash: meta.config_hash,
+      export_id,
+      result: a,
+      updated_at: new Date().toISOString(),
+    });
+    if (r.error) throw r.error;
+  }
+
+  const days = a.daily.map((d) => {
+    const { day, ...facts } = d as Record<string, unknown> & { day: string };
+    return { user_id, day, facts, export_id };
+  });
+  for (const part of chunks(days, 500)) {
+    const r = await c.from('daily_facts').upsert(part, { onConflict: 'user_id,day' });
+    if (r.error) throw r.error;
+  }
+  const sessions = a.sessions.map((s) => ({
+    user_id,
+    started_at: new Date(s.start * 1000).toISOString(),
+    day: s.date,
+    cls: s.cls,
+    run_min: Number.isFinite(s.runMin) ? s.runMin : null,
+    run_km: Number.isFinite(s.runKm) ? s.runKm : null,
+    hr_avg: Number.isFinite(s.runHrAvg) ? s.runHrAvg : null,
+    trimp: Number.isFinite(s.trimp) ? s.trimp : null,
+    detail: s,
+    export_id,
+  }));
+  for (const part of chunks(sessions, 300)) {
+    const r = await c.from('sessions').upsert(part, { onConflict: 'user_id,started_at' });
+    if (r.error) throw r.error;
+  }
+  const st = a.status as unknown as { recommendation: { level: string; text: string; reasons: string[] }; flags: unknown[] };
+  const log = await c.from('advice_log').upsert(
+    {
+      user_id,
+      as_of: a.generatedFor.asOf,
+      engine_version: a.engineVersion,
+      config_hash: a.configHash,
+      level: st.recommendation.level,
+      advice: st.recommendation.text,
+      reasons: st.recommendation.reasons,
+      flags: st.flags,
+      export_id,
+    },
+    { onConflict: 'user_id,as_of,engine_version,config_hash', ignoreDuplicates: true },
+  );
+  if (log.error) throw log.error;
+  return { replacedLatest };
+}
+
+export interface AdviceRow {
+  as_of: string;
+  level: string;
+  advice: string;
+  engine_version: string;
+}
+export async function loadAdviceLog(limit = 60): Promise<AdviceRow[]> {
+  const { data, error } = await sb().from('advice_log').select('as_of,level,advice,engine_version').order('as_of', { ascending: false }).limit(limit);
+  if (error) throw error;
+  return (data ?? []) as AdviceRow[];
+}
