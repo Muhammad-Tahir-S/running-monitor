@@ -314,7 +314,7 @@ export default function App() {
             {tab === 'Today' && <Today a={a} plan={planResult} go={setTab} />}
             {tab === 'Markers' && <Markers a={a} />}
             {tab === 'Recovery' && <Recovery a={a} />}
-            {tab === 'Plan' && <PlanTab plan={planResult} picker={picker} onRemove={plan ? () => storePlan(null) : undefined} />}
+            {tab === 'Plan' && <PlanTab plan={planResult} picker={picker} onRemove={plan ? () => storePlan(null) : undefined} onPaste={(t) => storePlan(validatePlan(JSON.parse(t)))} />}
             {tab === 'Sessions' && <Sessions a={a} />}
             {tab === 'Trends' && <Trends a={a} />}
             {tab === 'Data' && <DataTab a={a} />}
@@ -711,13 +711,14 @@ function Recovery({ a }: { a: Analysis }) {
 }
 
 /* ───────────────────────── Plan ───────────────────────── */
-function PlanTab({ plan, picker, onRemove }: { plan: PlanResult | null; picker: (l: string, acc: string, cls?: string) => JSX.Element; onRemove?: () => void }) {
+function PlanTab({ plan, picker, onRemove, onPaste }: { plan: PlanResult | null; picker: (l: string, acc: string, cls?: string) => JSX.Element; onRemove?: () => void; onPaste: (text: string) => Promise<void> }) {
   if (!plan)
     return (
       <section className="card">
         <h3>No plan loaded</h3>
         <p>The plan is optional: everything else works without one. Load a plan file (JSON) to see what was planned against what you did, and to check upcoming key sessions against your recovery gaps. It is saved with your account.</p>
-        {picker('Load plan.json', '.json', 'btn primary')}
+        <div className="row wrap">{picker('Load plan.json', '.json', 'btn primary')}</div>
+        <PastePlan onPaste={onPaste} />
         <PlanFormat />
       </section>
     );
@@ -738,6 +739,7 @@ function PlanTab({ plan, picker, onRemove }: { plan: PlanResult | null; picker: 
             </button>
           )}
         </div>
+        <PastePlan onPaste={onPaste} small />
         <p className="muted">
           Done as planned: {plan.adherence.done} of {plan.adherence.planned} training days so far ({pct(plan.adherence.share)}).
         </p>
@@ -1079,6 +1081,46 @@ function SignIn({ onLocal }: { onLocal: () => void }) {
           Use without an account (this device only)
         </button>
       </div>
+    </div>
+  );
+}
+
+function PastePlan({ onPaste, small }: { onPaste: (text: string) => Promise<void>; small?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [msg, setMsg] = useState('');
+  if (!open)
+    return (
+      <button className={small ? 'btn small' : 'btn'} style={{ marginTop: 8 }} onClick={() => setOpen(true)}>
+        {small ? 'Paste a new plan' : 'Or paste the plan text'}
+      </button>
+    );
+  return (
+    <div className="paste">
+      <label htmlFor="plan-paste">Paste the plan (JSON)</label>
+      <textarea id="plan-paste" value={text} onChange={(e) => setText(e.target.value)} rows={8} placeholder='{ "name": "…", "days": [ … ] }' spellCheck={false} />
+      <div className="row wrap">
+        <button
+          className="btn primary small"
+          disabled={!text.trim()}
+          onClick={async () => {
+            try {
+              await onPaste(text);
+              setText('');
+              setOpen(false);
+              setMsg('');
+            } catch (e) {
+              setMsg(e instanceof SyntaxError ? 'That is not valid JSON. Check that the whole text was pasted.' : e instanceof Error ? e.message : String(e));
+            }
+          }}
+        >
+          Use this plan
+        </button>
+        <button className="btn small" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+      {msg && <p className="red-text small">{msg}</p>}
     </div>
   );
 }
