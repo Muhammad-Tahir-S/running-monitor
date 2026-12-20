@@ -207,7 +207,7 @@ export class ExportXmlParser {
           w.hrAvg = parseFloat(a.average);
           w.hrMin = parseFloat(a.minimum);
           w.hrMax = parseFloat(a.maximum);
-        } else if (t === 'DistanceWalkingRunning') {
+        } else if (t === 'DistanceWalkingRunning' || t === 'DistanceCycling' || t === 'DistanceSwimming') {
           let d = parseFloat(a.sum);
           if (a.unit === 'mi') d *= 1.609344;
           else if (a.unit === 'm') d /= 1000;

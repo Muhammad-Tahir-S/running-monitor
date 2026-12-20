@@ -23,7 +23,7 @@ export interface EvalContext {
 export function eventsByDay(sessions: Session[]): Map<number, string> {
   const m = new Map<number, string>();
   for (const s of sessions) {
-    if (!(s.cls in RANK)) continue;
+    if (!(s.cls in RANK) || s.counts === false) continue;
     const cur = m.get(s.day);
     if (!cur || RANK[s.cls] > RANK[cur]) m.set(s.day, s.cls);
   }
@@ -34,10 +34,23 @@ function isDemanding(cls: string | undefined) {
   return !!cls && (DEMANDING as string[]).includes(cls);
 }
 
+/** activity group of the session that sets each day's class (see eventsByDay) */
+export function eventGroups(sessions: Session[]): Map<number, string> {
+  const m = new Map<number, [string, string]>();
+  for (const s of sessions) {
+    if (!(s.cls in RANK) || s.counts === false) continue;
+    const cur = m.get(s.day);
+    if (!cur || RANK[s.cls] > RANK[cur[0]]) m.set(s.day, [s.cls, s.group]);
+  }
+  return new Map([...m].map(([d, [, g]]) => [d, g]));
+}
+
 export class MarkerEvaluator {
   private events: Map<number, string>;
+  private groupsOfDay: Map<number, string>;
   constructor(private ctx: EvalContext) {
     this.events = eventsByDay(ctx.sessions);
+    this.groupsOfDay = eventGroups(ctx.sessions);
   }
 
   value(day: number, m: string): number {
@@ -91,6 +104,20 @@ export class MarkerEvaluator {
     return { sd: sd([...devs.values()]), sd3: sd(three), n: devs.size, typical: mean(vals) };
   }
 
+  /** each session day's mean deviation over nights (days) 1–2 from its clean baseline, with a 95% bootstrap CI */
+  pooledResponse(def: MarkerDef, days: number[], label: string): { mean: number; lo: number; hi: number; n: number } {
+    const e = this.ctx.c.evaluation;
+    const xs: number[] = [];
+    for (const d of [...days].sort((a, b) => a - b)) {
+      if (this.ctx.excluded.has(d)) continue;
+      const b0 = this.baseline(d, def);
+      const v = mean([1, 2].map((j) => this.value(d + j, def.id)).filter(Number.isFinite));
+      if (Number.isFinite(b0) && Number.isFinite(v)) xs.push(v - b0);
+    }
+    const [lo, hi] = bootstrapMeanCI(xs, e.bootstrapReps, hashString(`${def.id}|${label}|pooled`, e.seed));
+    return { mean: mean(xs), lo, hi, n: xs.length };
+  }
+
   trajectories(def: MarkerDef): Trajectory[] {
     const e = this.ctx.c.evaluation;
     const out: Trajectory[] = [];
@@ -116,6 +143,28 @@ export class MarkerEvaluator {
       }
       const [plo, phi] = bootstrapMeanCI(pooled, e.bootstrapReps, hashString(`${def.id}|${cls}|pooled12`, e.seed));
       out.push({ marker: def.id, cls, k: 1.5, mean: mean(pooled), lo: plo, hi: phi, n: pooled.length });
+    }
+    // hard sessions split by activity group (e.g. hard·run vs hard·strength), where there are enough of them
+    const byGroup = new Map<string, number[]>();
+    for (const [d, c] of this.events) {
+      if ((c !== 'hard' && c !== 'hard+long') || this.ctx.excluded.has(d)) continue;
+      const g = this.groupsOfDay.get(d)!;
+      (byGroup.get(g) || byGroup.set(g, []).get(g)!).push(d);
+    }
+    for (const [g, days] of [...byGroup].sort((x, y) => x[0].localeCompare(y[0]))) {
+      if (days.length < e.tierMinSessions || byGroup.size < 2) continue;
+      days.sort((x, y) => x - y);
+      const label = `hard·${g}`;
+      for (const k of [1, 1.5, 2]) {
+        const xs: number[] = [];
+        for (const d of days) {
+          const b0 = this.baseline(d, def);
+          const v = k === 1.5 ? mean([1, 2].map((j) => this.value(d + j, def.id)).filter(Number.isFinite)) : this.value(d + k, def.id);
+          if (Number.isFinite(b0) && Number.isFinite(v)) xs.push(v - b0);
+        }
+        const [lo, hi] = bootstrapMeanCI(xs, e.bootstrapReps, hashString(`${def.id}|${label}|${k}`, e.seed));
+        out.push({ marker: def.id, cls: label, k, mean: mean(xs), lo, hi, n: xs.length });
+      }
     }
     return out;
   }

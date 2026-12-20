@@ -11,7 +11,7 @@ function table(name: string) {
       calls.push({ table: name, op: 'upsert', rows: (Array.isArray(rows) ? rows : [rows]) as Record<string, unknown>[], opts });
       return Object.assign(done(null), { select: () => ({ single: () => Promise.resolve({ data: { id: 7 }, error: null }) }) });
     },
-    select: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }),
+    select: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }), eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }),
   });
   return q;
 }
@@ -19,14 +19,14 @@ vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ from: table, au
 
 const COLS: Record<string, string[]> = {
   exports: ['user_id', 'input_fingerprint', 'as_of', 'engine_version', 'config_hash', 'file_name', 'file_bytes'],
-  analyses: ['user_id', 'export_id', 'as_of', 'engine_version', 'config_hash', 'result', 'updated_at'],
+  analyses_v2: ['user_id', 'export_id', 'as_of', 'engine_version', 'config_hash', 'result', 'updated_at'],
   daily_facts: ['user_id', 'day', 'facts', 'export_id'],
   sessions: ['user_id', 'started_at', 'day', 'cls', 'run_min', 'run_km', 'hr_avg', 'trimp', 'detail', 'export_id'],
   advice_log: ['user_id', 'as_of', 'engine_version', 'config_hash', 'level', 'advice', 'reasons', 'flags', 'export_id'],
 };
 const REQUIRED: Record<string, string[]> = {
   exports: ['user_id', 'input_fingerprint', 'as_of', 'engine_version', 'config_hash'],
-  analyses: ['user_id', 'as_of', 'engine_version', 'config_hash', 'result'],
+  analyses_v2: ['user_id', 'as_of', 'engine_version', 'config_hash', 'result'],
   daily_facts: ['user_id', 'day', 'facts'],
   sessions: ['user_id', 'started_at', 'day', 'cls', 'detail'],
   advice_log: ['user_id', 'as_of', 'engine_version', 'config_hash', 'level', 'advice', 'reasons', 'flags'],
@@ -39,7 +39,7 @@ describe.skipIf(!existsSync(SAMPLE))('saveAnalysis payloads', () => {
     const a = JSON.parse(readFileSync(SAMPLE, 'utf8'));
     await saveAnalysis('u-1', a, { name: 'export.zip', size: 1 });
     const tables = new Set(calls.map((c) => c.table));
-    expect([...tables].sort()).toEqual(['advice_log', 'analyses', 'daily_facts', 'exports', 'sessions']);
+    expect([...tables].sort()).toEqual(['advice_log', 'analyses_v2', 'daily_facts', 'exports', 'sessions']);
     for (const c of calls) {
       for (const r of c.rows) {
         for (const k of Object.keys(r)) expect(COLS[c.table]).toContain(k);
@@ -52,6 +52,6 @@ describe.skipIf(!existsSync(SAMPLE))('saveAnalysis payloads', () => {
     expect(new Set(days.map((d) => d.day)).size).toBe(days.length);
     const ses = calls.filter((c) => c.table === 'sessions').flatMap((c) => c.rows);
     expect(new Set(ses.map((d) => d.started_at)).size).toBe(ses.length);
-    expect(JSON.stringify(calls.find((c) => c.table === 'analyses')!.rows[0]).length).toBeLessThan(2_000_000);
+    expect(JSON.stringify(calls.find((c) => c.table === 'analyses_v2')!.rows[0]).length).toBeLessThan(2_000_000);
   });
 });

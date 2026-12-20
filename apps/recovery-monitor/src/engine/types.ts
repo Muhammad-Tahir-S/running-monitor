@@ -71,7 +71,7 @@ export interface RawData {
   fingerprint: string;
 }
 
-export type SessionClass = 'hard' | 'hard+long' | 'long' | 'easy' | 'run-nodata' | 'other';
+export type SessionClass = 'hard' | 'hard+long' | 'long' | 'easy' | 'nodata' | 'other';
 
 export interface Session {
   id: number;
@@ -82,6 +82,15 @@ export interface Session {
   startHour: number;
   evening: boolean;
   types: string[];
+  /** dominant activity group (most minutes among training workouts) */
+  group: import('./activity').ActivityGroup;
+  /** minutes, distance and main heart rate of the dominant group's workouts */
+  groupMin: number;
+  groupKm: number;
+  groupHrMax: number;
+  /** highest workout effort score in the session (1–10), your own rating preferred over Apple's estimate */
+  effort: number;
+  effortSource: 'you' | 'apple' | 'none';
   workoutIds: number[];
   totalMin: number;
   runMin: number;
@@ -100,9 +109,27 @@ export interface Session {
   humidity: number;
   typMin: number;
   typKm: number;
-  crit: { sustained: boolean; repeated: boolean; longByTime: boolean; longByDist: boolean; longAbs: boolean };
+  crit: { sustained: boolean; repeated: boolean; intensity: boolean; effort: boolean; longByTime: boolean; longByDist: boolean; longAbs: boolean };
+  /** one entry per workout in the session, for checking plan targets */
+  parts: SessionPart[];
   cls: SessionClass;
+  /** whether this session counts as training load for recovery (its activity group was shown to move your markers) */
+  counts: boolean;
   excluded: boolean; // travel/illness window
+}
+
+export interface SessionPart {
+  type: string; // Apple workout type, e.g. Running, Cycling, FunctionalStrengthTraining
+  min: number;
+  km: number; // NaN if not recorded
+  hrAvg: number;
+  hrMax: number;
+  movingKmh: number; // median moving GPS speed (runs/walks with a route), else NaN
+  fastMin: number; // minutes in fast bouts (runs with a route), else 0
+  effort: number; // workout effort score 1–10, NaN if none
+  trimp: number;
+  /** seconds spent at each heart rate, from per-second samples: [first bpm, s, s, …]; empty if not recorded */
+  hrHist: number[];
 }
 
 export interface MarkerDef {
@@ -188,6 +215,10 @@ export interface Analysis {
   dl: DlCoef[];
   easyRun: Record<string, unknown>;
   recoveryGaps: { cls: string; easyDays: number; source: string; detail: string }[];
+  /** the activity group with the most training minutes */
+  primaryGroup?: string;
+  /** per activity group: do its hard/long sessions move the dependable markers (and so count as recovery load)? */
+  groupTests?: { group: string; sessions: number; counts: boolean; reason: string; responses: { marker: string; mean: number; lo: number; hi: number; n: number; std: number }[] }[];
   status: Record<string, unknown>;
   weekly: Record<string, number | string>[];
   monthly: Record<string, number | string>[];

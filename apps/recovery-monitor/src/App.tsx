@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Analysis, MarkerEval, Session, Trajectory } from './engine/types';
 import type { Status } from './engine/status';
-import { trackPlan, validatePlan, type Plan, type PlanResult } from './engine/plan';
+import { trackPlan, validatePlan, type Plan, type PlanResult, type TrackedDay } from './engine/plan';
 import { renderReport } from './engine/report';
 import { fmtDay, isoToDay } from './engine/time';
 import { MARKERS, markerById } from './engine/markers';
@@ -23,6 +23,11 @@ const TIER_LABEL: Record<string, string> = { dependable: 'Dependable', supportin
 const LEVEL_LABEL: Record<string, string> = { green: 'Clear', amber: 'Caution', red: 'Back off', na: 'No data' };
 const LEVEL_ICON: Record<string, string> = { green: '✓', amber: '!', red: '✕', na: '–' };
 const CLASSES = ['hard', 'hard+long', 'long', 'easy'];
+
+function localToday(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 const sign = (v: number, d = 1) => (Number.isFinite(v) ? `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(d)}` : '—');
 const num = (v: unknown, d = 1) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : '—');
@@ -176,18 +181,26 @@ export default function App() {
     })();
   }, [user && user !== 'local' ? user.id : user]);
 
-  // the plan shown: an uploaded plan (re-tracked against the current analysis) or the one in the analysis
+  // today's date on this device: an explicit input to plan tracking, so the same plan, data and date always give
+  // the same result
+  const [today, setToday] = useState(localToday);
+  useEffect(() => {
+    const tick = () => setToday(localToday());
+    const id = setInterval(tick, 60_000);
+    addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(id);
+      removeEventListener('visibilitychange', tick);
+    };
+  }, []);
   const planResult: PlanResult | null = useMemo(() => {
-    if (!a) return null;
-    if (plan) {
-      try {
-        return trackPlan(plan, a.sessions, a.recoveryGaps, a.status as unknown as Status);
-      } catch {
-        return null;
-      }
+    if (!a || !plan) return null;
+    try {
+      return trackPlan(plan, a.sessions, a.recoveryGaps, a.status as unknown as Status, today >= a.generatedFor.asOf ? today : a.generatedFor.asOf);
+    } catch {
+      return null;
     }
-    return (a.plan as unknown as PlanResult) ?? null;
-  }, [a, plan]);
+  }, [a, plan, today]);
 
   async function storePlan(p: Plan | null) {
     setPlan(p);
@@ -342,7 +355,7 @@ export default function App() {
             ))}
           </nav>
           <main>
-            {tab === 'Today' && <Today a={a} plan={planResult} go={setTab} />}
+            {tab === 'Today' && <Today a={a} plan={planResult} today={today} go={setTab} />}
             {tab === 'Markers' && <Markers a={a} />}
             {tab === 'Recovery' && <Recovery a={a} />}
             {tab === 'Plan' && <PlanTab plan={planResult} picker={picker} onRemove={plan ? () => storePlan(null) : undefined} onPaste={(t) => storePlan(validatePlan(JSON.parse(t)))} />}
@@ -422,12 +435,19 @@ function recent(a: Analysis, id: string, n: number) {
 }
 
 /* ───────────────────────── Today ───────────────────────── */
-function Today({ a, plan, go }: { a: Analysis; plan: PlanResult | null; go: (t: Tab) => void }) {
+function Today({ a, plan, today, go }: { a: Analysis; plan: PlanResult | null; today: string; go: (t: Tab) => void }) {
   const st = a.status as unknown as Status;
   const rec = st.recommendation;
-  const next = plan?.upcoming.slice(0, 7) ?? [];
+  const next = plan?.upcoming.filter((d) => isoToDay(d.date) <= isoToDay(today) + 7) ?? [];
+  const age = isoToDay(today) - isoToDay(a.generatedFor.asOf);
+  const untilHard = st.recovery.earliestHard ? isoToDay(st.recovery.earliestHard) - isoToDay(today) : 0;
   return (
     <div className="stack">
+      {age >= 2 && (
+        <div className="warnbox">
+          ⚠ Your data ends {fmtDay(isoToDay(a.generatedFor.asOf))}, {age} days ago. The advice below is as of that day; load a newer export to update it.
+        </div>
+      )}
       <section className={`card status ${rec.level}`}>
         <Level level={rec.level} />
         <h2>{rec.text}</h2>
@@ -456,7 +476,7 @@ function Today({ a, plan, go }: { a: Analysis; plan: PlanResult | null; go: (t: 
             <div>
               <span>Next hard session from</span>
               <b>{st.recovery.earliestHard ? fmtDay(isoToDay(st.recovery.earliestHard)) : '—'}</b>
-              <em>{st.recovery.daysUntil > 0 ? `in ${st.recovery.daysUntil} day(s)` : 'now'}</em>
+              <em>{untilHard > 0 ? `in ${untilHard} day${untilHard === 1 ? '' : 's'}` : 'from today'}</em>
             </div>
           </div>
         </section>
@@ -497,23 +517,26 @@ function Today({ a, plan, go }: { a: Analysis; plan: PlanResult | null; go: (t: 
           ))}
         </ul>
       </section>
-      {next.length > 0 && (
+      {plan && (
         <section className="card">
-          <h3>Next 7 days on the plan</h3>
-          <ul className="plan-list">
-            {next.map((d) => (
-              <li key={d.date}>
-                <span className={`kind ${d.kind}`}>{d.kind}</span>
-                <span className="pd">{dayFmt(isoToDay(d.date))}</span>
-                <span>{d.title}</span>
-                {d.warnings.map((w) => (
-                  <div key={w} className="warn">
-                    ! {w}
-                  </div>
-                ))}
-              </li>
-            ))}
-          </ul>
+          <h3>Plan</h3>
+          {plan.overdue.length > 0 && (
+            <div className="warnbox">
+              <b>⚠ {plan.overdue.length} planned day{plan.overdue.length === 1 ? '' : 's'} not checked yet:</b> {plan.overdue.map((d) => `${dayFmt(isoToDay(d.date))} ${d.title}`).join(' · ')}. Your data ends {fmtDay(isoToDay(plan.dataTo))}; load a newer export to check them.
+            </div>
+          )}
+          {plan.todayItems.length > 0 && (
+            <>
+              <h4>Today</h4>
+              <PlanList days={plan.todayItems} />
+            </>
+          )}
+          {next.length > 0 && (
+            <>
+              <h4>Next 7 days</h4>
+              <PlanList days={next} />
+            </>
+          )}
           <button className="link" onClick={() => go('Plan')}>
             Whole plan →
           </button>
@@ -721,6 +744,42 @@ function Recovery({ a }: { a: Analysis }) {
           Rule: the last night (or day) on which any dependable marker is still out of its normal range after that kind of session: its average change is beyond the smallest worthwhile change (half its noise SD) in the expected direction and its 95% interval excludes zero. At least 1, at most {(a.config as { recovery: { maxEasyDays: number } }).recovery.maxEasyDays}. A session type with fewer than {(a.config as { recovery: { minSessionsForPersonal: number } }).recovery.minSessionsForPersonal} sessions uses the research default.
         </p>
       </section>
+      {a.groupTests && a.groupTests.length > 0 && (
+        <section className="card">
+          <h3>Which activities count as recovery load</h3>
+          <p className="muted small">
+            Every workout type is classified, but a type only counts toward recovery (baselines, easy days, today's advice) once its hard or long sessions move your dependable markers over the next two nights. Your main activity always counts.
+          </p>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Activity</th>
+                  <th>Hard/long sessions</th>
+                  <th>Nights 1–2 after</th>
+                  <th>Counts?</th>
+                </tr>
+              </thead>
+              <tbody>
+                {a.groupTests.map((g) => (
+                  <tr key={g.group}>
+                    <td>{g.group}</td>
+                    <td className="num">{g.sessions}</td>
+                    <td className="small">
+                      {g.responses.length
+                        ? g.responses.map((r) => `${markerById(r.marker).label}: ${sign(r.mean, markerById(r.marker).decimals)} (${sign(r.lo, markerById(r.marker).decimals)} to ${sign(r.hi, markerById(r.marker).decimals)})`).join('; ')
+                        : 'no dependable overnight marker yet'}
+                    </td>
+                    <td className="small">
+                      <b>{g.counts ? 'Yes' : 'No'}</b>: {g.reason}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
       <section className="card">
         <EasyRunBins a={a} />
       </section>
@@ -742,17 +801,58 @@ function Recovery({ a }: { a: Analysis }) {
 }
 
 /* ───────────────────────── Plan ───────────────────────── */
+const STATE_ICON: Record<string, string> = { done: '✓', 'off target': '!', 'moved a day': '↔', missed: '✕', 'awaiting data': '⚠', today: '•', upcoming: '' };
+
+function PlanList({ days }: { days: TrackedDay[] }) {
+  return (
+    <ul className="plan-list">
+      {days.map((d) => (
+        <li key={d.date + d.title}>
+          <span className={`kind ${d.kind}`}>{d.kind}</span>
+          <span className="pd">{dayFmt(isoToDay(d.date))}</span>
+          <span>
+            <b>{d.title}</b>
+            {d.state !== 'upcoming' && d.state !== 'today' && (
+              <span className={`pstat s-${d.state.replace(/\s/g, '-')}`}>
+                {' '}
+                {STATE_ICON[d.state]} {d.state}
+              </span>
+            )}
+            {d.detail && <div className="small muted">{d.detail}</div>}
+            {d.actual && d.state !== 'upcoming' && <div className="small muted">Recorded: {d.actual}</div>}
+            {d.checks.length > 0 && (
+              <ul className="checks">
+                {d.checks.map((c) => (
+                  <li key={c.label} className={c.met === false ? 'bad' : c.met ? 'ok' : ''}>
+                    {c.met === false ? '✕' : c.met ? '✓' : '–'} {c.label}: {c.actual} <span className="muted">(target {c.target})</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </span>
+          {d.warnings.map((w) => (
+            <div key={w} className="warn">
+              ⚠ {w}
+            </div>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function PlanTab({ plan, picker, onRemove, onPaste }: { plan: PlanResult | null; picker: (l: string, acc: string, cls?: string) => JSX.Element; onRemove?: () => void; onPaste: (text: string) => Promise<void> }) {
   if (!plan)
     return (
       <section className="card">
         <h3>No plan loaded</h3>
-        <p>The plan is optional: everything else works without one. Load a plan file (JSON) to see what was planned against what you did, and to check upcoming key sessions against your recovery gaps. It is saved with your account.</p>
+        <p>The plan is optional: everything else works without one. A plan can hold any kind of training (runs, rides, lifting, classes), each day with optional targets such as time, distance, heart rate, pace, effort or load. The app checks each day against what you recorded. It is saved with your account.</p>
         <div className="row wrap">{picker('Load plan.json', '.json', 'btn primary')}</div>
         <PastePlan onPaste={onPaste} />
         <PlanFormat />
       </section>
     );
+  const ad = plan.adherence;
   return (
     <div className="stack">
       <section className="card">
@@ -772,45 +872,29 @@ function PlanTab({ plan, picker, onRemove, onPaste }: { plan: PlanResult | null;
         </div>
         <PastePlan onPaste={onPaste} small />
         <p className="muted">
-          Done as planned: {plan.adherence.done} of {plan.adherence.planned} training days so far ({pct(plan.adherence.share)}).
+          Checked so far: {ad.done} of {ad.planned} training days done as planned ({pct(ad.share)}){ad.offTarget ? `, ${ad.offTarget} off target` : ''}{ad.missed ? `, ${ad.missed} missed` : ''}. Today is {fmtDay(isoToDay(plan.today))}; your data runs to {fmtDay(isoToDay(plan.dataTo))}.
         </p>
       </section>
+      {plan.overdue.length > 0 && (
+        <section className="card">
+          <h3>⚠ Not checked yet</h3>
+          <p className="muted">These days have passed, but your latest export ends before them. Load a newer export to check them.</p>
+          <PlanList days={plan.overdue} />
+        </section>
+      )}
+      {plan.todayItems.length > 0 && (
+        <section className="card">
+          <h3>Today</h3>
+          <PlanList days={plan.todayItems} />
+        </section>
+      )}
       <section className="card">
         <h3>Coming up</h3>
-        <ul className="plan-list">
-          {plan.upcoming.map((d) => (
-            <li key={d.date}>
-              <span className={`kind ${d.kind}`}>{d.kind}</span>
-              <span className="pd">{dayFmt(isoToDay(d.date))}</span>
-              <span>
-                <b>{d.title}</b>
-                {d.detail && <div className="small muted">{d.detail}</div>}
-              </span>
-              {d.warnings.map((w) => (
-                <div key={w} className="warn">
-                  ! {w}
-                </div>
-              ))}
-            </li>
-          ))}
-        </ul>
+        {plan.upcoming.length ? <PlanList days={plan.upcoming} /> : <p className="muted">Nothing planned in the next 3 weeks.</p>}
       </section>
       <section className="card">
         <h3>So far</h3>
-        <ul className="plan-list">
-          {[...plan.past].reverse().map((d) => (
-            <li key={d.date}>
-              <span className={`kind ${d.kind}`}>{d.kind}</span>
-              <span className="pd">{dayFmt(isoToDay(d.date))}</span>
-              <span>
-                <b>{d.title}</b>
-                <div className="small">
-                  <span className={`pstat ${d.status === 'done' ? 'ok' : 'off'}`}>{d.status}</span> <span className="muted">{d.actual}</span>
-                </div>
-              </span>
-            </li>
-          ))}
-        </ul>
+        <PlanList days={[...plan.past].filter((d) => d.state !== 'awaiting data').reverse()} />
       </section>
       <section className="card">
         <PlanFormat />
@@ -824,38 +908,68 @@ function PlanFormat() {
     <details>
       <summary>Plan file format</summary>
       <pre>{`{
-  "name": "Trials plan",
+  "name": "My plan",
   "links": [{ "label": "Plan page", "url": "https://…" }],
   "days": [
-    { "date": "2026-12-22", "kind": "key", "title": "Goal-pace 800s", "minutes": 50 },
-    { "date": "2026-12-27", "kind": "long", "title": "Long run", "minutes": 55 }
+    { "date": "2027-01-05", "kind": "key", "title": "5 × 800 m",
+      "targets": { "fastMinutes": [6, null], "hrCap": 190 } },
+    { "date": "2027-01-06", "kind": "easy", "title": "Easy run",
+      "targets": { "minutes": [40, 50], "hr": [133, 146],
+                   "hrZone": { "range": [133, 146], "minShare": 0.8 },
+                   "pace": ["8:30", "9:30"] } },
+    { "date": "2027-01-07", "kind": "cross", "activity": "cycle",
+      "title": "Easy spin", "targets": { "minutes": [40, null], "hrCap": 115 } },
+    { "date": "2027-01-08", "kind": "strength", "title": "Lower body",
+      "targets": { "minutes": [45, 75], "effort": [6, 8] } },
+    { "date": "2027-01-09", "kind": "rest", "title": "Rest" }
   ]
-}
-kind: key | trial | long | easy | rest | cross | strength`}</pre>
+}`}</pre>
+      <ul className="small">
+        <li>
+          <b>kind</b>: key, trial, long, easy, rest, cross, strength. <b>activity</b> (optional): run, cycle, strength, walk, swim, cardio, intervals, sport, any, or an Apple workout
+          type such as TraditionalStrengthTraining. Without it, strength days match lifting and other days match any training.
+        </li>
+        <li>
+          <b>targets</b> (all optional; ranges are [low, high], use null for no limit): minutes, km, hr (average), hrCap (peak), hrZone (share of time in a range, needs
+          per-second heart rate), pace (["fast", "slow"] per km) or speedKmh, fastMinutes, effort (Apple effort score 1–10), load (TRIMP).
+        </li>
+        <li>Key and trial days also need the session to count as hard. Rest days are done when no training is recorded (walks are fine).</li>
+      </ul>
     </details>
   );
 }
 
 /* ───────────────────────── Sessions ───────────────────────── */
 function Sessions({ a }: { a: Analysis }) {
-  const [cls, setCls] = useState('all runs');
+  const [cls, setCls] = useState('all');
+  const [grp, setGrp] = useState('all');
   const [n, setN] = useState(40);
   const runs = a.sessions.filter((s) => s.cls !== 'other');
-  const list = [...(cls === 'all runs' ? runs : runs.filter((s) => s.cls === cls))].reverse();
+  const groups = [...new Set(runs.map((s) => s.group ?? 'run'))].sort();
+  const list = [...runs.filter((s) => (cls === 'all' || s.cls === cls) && (grp === 'all' || (s.group ?? 'run') === grp))].reverse();
   const counts = (a.audit as { sessions: { byClass: Record<string, number> } }).sessions.byClass;
   return (
     <div className="stack">
       <section className="card">
         <h3>Sessions and how they were classified</h3>
         <div className="chips">
-          {['all runs', 'hard', 'hard+long', 'long', 'easy', 'run-nodata'].map((c) => (
+          {['all', 'hard', 'hard+long', 'long', 'easy', 'nodata'].map((c) => (
             <button key={c} className={c === cls ? 'on' : ''} onClick={() => setCls(c)}>
-              {c} {c !== 'all runs' && <span className="muted">{counts[c] ?? 0}</span>}
+              {c === 'nodata' ? 'no HR' : c} {c !== 'all' && <span className="muted">{counts[c] ?? counts['run-nodata'] ?? 0}</span>}
             </button>
           ))}
         </div>
+        {groups.length > 1 && (
+          <div className="chips">
+            {['all', ...groups].map((g) => (
+              <button key={g} className={g === grp ? 'on' : ''} onClick={() => setGrp(g)}>
+                {g === 'all' ? 'all activities' : g}
+              </button>
+            ))}
+          </div>
+        )}
         <p className="muted small">
-          Hard = main-part HR ≥ 80% of max for 15+ min, or a peak ≥ 88% of max with 3+ minutes faster than {num(a.refs.fastKmh, 1)} km/h. Long = 1.33 × your typical run time or distance (and at least 45 min / 6 km), or 75+ min. Max HR used: {String(a.refs.hrMax)} ({String(a.refs.hrMaxNote)}).
+          Every workout type is judged within its own activity (runs against runs, lifting against lifting). Hard = main-part HR ≥ 80% of max for 15+ min, or 10+ min at ≥ 85% of max, or an effort score of 7+, or (runs) a peak ≥ 88% of max with 3+ minutes faster than {num(a.refs.fastKmh, 1)} km/h. Long = 1.33 × your typical time or distance for that activity (and at least 45 min), or a long absolute time (runs 75 min). Walks and yoga/stretching don't count as training unless they are hard or long. Max HR used: {String(a.refs.hrMax)} ({String(a.refs.hrMaxNote)}).
         </p>
         <div className="table-wrap">
           <table>
@@ -863,10 +977,12 @@ function Sessions({ a }: { a: Analysis }) {
               <tr>
                 <th>Date</th>
                 <th>Class</th>
-                <th>Run min</th>
+                <th>Activity</th>
+                <th>Min</th>
                 <th>km</th>
                 <th>HR avg / max</th>
                 <th>Fast min</th>
+                <th>Effort</th>
                 <th>TRIMP</th>
                 <th>Why</th>
               </tr>
@@ -878,15 +994,17 @@ function Sessions({ a }: { a: Analysis }) {
                   <td>
                     <span className={`cls ${s.cls.replace('+', '')}`}>{s.cls}</span>
                   </td>
-                  <td className="num">{num(s.runMin, 0)}</td>
-                  <td className="num">{num(s.runKm, 2)}</td>
+                  <td className="small">{s.group ?? 'run'}</td>
+                  <td className="num">{num(s.groupMin ?? s.runMin, 0)}</td>
+                  <td className="num">{num(s.groupKm ?? s.runKm, 2)}</td>
                   <td className="num">
-                    {num(s.runHrAvg, 0)} / {num(s.runHrMax, 0)}
+                    {num(s.mainHrAvg, 0)} / {num(s.groupHrMax ?? s.runHrMax, 0)}
                   </td>
-                  <td className="num">{num(s.fastMin, 1)}</td>
+                  <td className="num">{s.group === 'run' || !s.group ? num(s.fastMin, 1) : ''}</td>
+                  <td className="num">{num(s.effort, 0)}{s.effortSource === 'you' ? '*' : ''}</td>
                   <td className="num">{num(s.trimp, 0)}</td>
                   <td className="small muted">
-                    {[s.crit.sustained && 'sustained', s.crit.repeated && 'repeated fast', s.crit.longByTime && `time ≥1.33× ${num(s.typMin, 0)}`, s.crit.longByDist && `km ≥1.33× ${num(s.typKm, 1)}`, s.crit.longAbs && '75+ min', s.excluded && 'excluded: travel/illness']
+                    {[s.crit.sustained && 'sustained', s.crit.repeated && 'repeated fast', s.crit.intensity && '10+ min ≥85% max', s.crit.effort && `effort ${s.effort}`, s.crit.longByTime && `time ≥1.33× ${num(s.typMin, 0)}`, s.crit.longByDist && `km ≥1.33× ${num(s.typKm, 1)}`, s.crit.longAbs && 'long absolute time', s.excluded && 'excluded: travel/illness']
                       .filter(Boolean)
                       .join(' · ')}
                   </td>

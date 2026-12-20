@@ -2,7 +2,7 @@
 // config hash written into the analysis, so results stay traceable.
 import { hashString } from './stats';
 
-export const ENGINE_VERSION = '0.2.0';
+export const ENGINE_VERSION = '0.3.0';
 export const SCHEMA_VERSION = 1;
 
 export const defaultConfig = {
@@ -28,6 +28,12 @@ export const defaultConfig = {
     longMinMin: 45, // ... and at least 45 min
     longMinKm: 6, // ... or 6 km
     longAbsMin: 75, // any run of 75 min or more is long
+    // all workout types (sessions are judged within their activity group, see activity.ts)
+    intensityFrac: 0.85, // hard (intensity): at least intensityMin minutes at >= 85% of HRmax ...
+    intensityMin: 10, // ... (needs per-second heart rate; catches intervals, HIIT, circuits, sports)
+    effortHard: 7, // hard (effort): Apple workout effort score >= 7 of 10 (your own rating wins over Apple's estimate)
+    longAbsMinByGroup: { walk: 180, cycle: 150, swim: 60, cardio: 90 } as Record<string, number>, // absolute "long" for other groups
+    longMinKmByGroup: { walk: 10, cycle: 30, swim: 2, cardio: 8 } as Record<string, number>, // distance floor for other groups
   },
   nights: {
     sessionGapMin: 90,

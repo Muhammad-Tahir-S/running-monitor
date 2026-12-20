@@ -92,72 +92,129 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     }
   }
   for (const s of sessions) s.excluded = excluded.has(s.day);
-  // 5. easy-run HR at matched speed (a run-level marker)
-  const er = easyRunAnalysis(sessions, workoutsById, hr, gps, excluded, c);
-  for (const r of er.residualByRun) put(r.day, 'easy_hr', r.resid);
-  // 6. evaluate every marker
-  const ev = new MarkerEvaluator({ panel, sessions, excluded, firstDay, lastDay, c });
-  const evaluation: MarkerEval[] = [];
-  const trajectories: Trajectory[] = [];
-  const dl: Analysis['dl'] = [];
+  // 5–7. evaluate markers and recovery gaps. Which activity groups count as recovery load is itself decided from
+  // the data: the main activity (most minutes) always counts; another group counts once its hard or long sessions
+  // move a dependable marker (pooled nights 1–2, in the expected direction, CI excluding zero, at least the
+  // "supporting" effect size). One extra pass at most, so the result stays deterministic.
   const span = lastDay - firstDay + 1;
-  for (const def of MARKERS) {
-    let nValues = 0;
-    for (let d = firstDay; d <= lastDay; d++) if (Number.isFinite(panel.get(d)?.[def.id] ?? NaN)) nValues++;
-    if (def.kind === 'run') {
-      const runDays = new Set(sessions.filter((s) => s.cls !== 'other').map((s) => s.day)).size;
-      evaluation.push(tierEasyRun(def, er, runDays ? er.runs / runDays : 0, c));
-      continue;
-    }
-    const noise = ev.noise(def);
-    const traj = ev.trajectories(def);
-    const dlc = ev.distributedLag(def);
-    trajectories.push(...traj);
-    dl.push(...dlc);
-    let firstVal = lastDay;
-    for (let d = firstDay; d <= lastDay; d++) if (Number.isFinite(panel.get(d)?.[def.id] ?? NaN)) {
-      firstVal = d;
-      break;
-    }
-    evaluation.push(tierMarker(def, traj, dlc, noise, nValues / (lastDay - firstVal + 1), nValues, consistencyOf(ev, def), c));
-  }
-  // 7. recovery gaps: easy days each session class needs, from dependable markers (or research defaults)
-  const recoveryGaps: RecoveryGap[] = [];
-  for (const cls of DEMANDING) {
-    const n = sessionsOfClass(sessions, cls, excluded);
-    const def0 = c.recovery.defaultEasyDays[cls] ?? 2;
-    if (n < c.recovery.minSessionsForPersonal) {
-      recoveryGaps.push({ cls, easyDays: def0, source: 'research default', detail: `only ${n} ${cls} sessions; using the default of ${def0}` });
-      continue;
-    }
-    let need = 0;
-    const why: string[] = [];
-    for (const e of evaluation.filter((x) => x.tier === 'dependable')) {
-      const def = markerById(e.id);
+  const training = sessions.filter((s) => s.cls !== 'other');
+  const minutesBy = new Map<string, number>();
+  for (const s of training) minutesBy.set(s.group, (minutesBy.get(s.group) || 0) + s.groupMin);
+  const primaryGroup = [...minutesBy].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0]?.[0] ?? 'run';
+  const counted = new Set<string>([primaryGroup]);
+  const runPass = () => {
+    for (const s of sessions) s.counts = counted.has(s.group);
+    const er = easyRunAnalysis(sessions, workoutsById, hr, gps, excluded, c);
+    for (const r of er.residualByRun) put(r.day, 'easy_hr', r.resid);
+    // 6. evaluate every marker
+    const ev = new MarkerEvaluator({ panel, sessions, excluded, firstDay, lastDay, c });
+    const evaluation: MarkerEval[] = [];
+    const trajectories: Trajectory[] = [];
+    const dl: Analysis['dl'] = [];
+    for (const def of MARKERS) {
+      let nValues = 0;
+      for (let d = firstDay; d <= lastDay; d++) if (Number.isFinite(panel.get(d)?.[def.id] ?? NaN)) nValues++;
       if (def.kind === 'run') {
-        if (cls === 'long') continue;
-        for (const b of er.bins) {
-          if (b.bin === '5+' || b.n < 5) continue;
-          const k = b.bin === '1' ? 1 : b.bin === '2' ? 2 : 3;
-          if (b.mean > e.swc && b.lo > 0 && k > need) {
-            need = k;
-            why.push(`${e.label} still up ${b.mean.toFixed(1)} bpm at ${b.bin} day(s)`);
-          }
-        }
+        const runDays = new Set(sessions.filter((s) => s.cls !== 'other' && s.group === 'run').map((s) => s.day)).size;
+        evaluation.push(tierEasyRun(def, er, runDays ? er.runs / runDays : 0, c));
         continue;
       }
-      for (const t of trajectories.filter((t) => t.marker === e.id && t.cls === cls && t.k >= 1 && Number.isInteger(t.k))) {
-        const out = def.dir === 0 ? Math.abs(t.mean) > e.swc : t.mean * def.dir > e.swc;
-        const sig = def.dir > 0 ? t.lo > 0 : def.dir < 0 ? t.hi < 0 : t.lo > 0 || t.hi < 0;
-        if (out && sig && t.k > need) {
-          need = t.k;
-          why.push(`${e.label} outside normal range at ${def.kind === 'daily' ? 'day' : 'night'} ${t.k}`);
+      const noise = ev.noise(def);
+      const traj = ev.trajectories(def);
+      const dlc = ev.distributedLag(def);
+      trajectories.push(...traj);
+      dl.push(...dlc);
+      let firstVal = lastDay;
+      for (let d = firstDay; d <= lastDay; d++) if (Number.isFinite(panel.get(d)?.[def.id] ?? NaN)) {
+        firstVal = d;
+        break;
+      }
+      evaluation.push(tierMarker(def, traj, dlc, noise, nValues / (lastDay - firstVal + 1), nValues, consistencyOf(ev, def), c));
+    }
+    // 7. recovery gaps: easy days each session class needs, from dependable markers (or research defaults)
+    const recoveryGaps: RecoveryGap[] = [];
+    for (const cls of DEMANDING) {
+      const n = sessionsOfClass(sessions, cls, excluded);
+      const def0 = c.recovery.defaultEasyDays[cls] ?? 2;
+      if (n < c.recovery.minSessionsForPersonal) {
+        recoveryGaps.push({ cls, easyDays: def0, source: 'research default', detail: `only ${n} ${cls} sessions; using the default of ${def0}` });
+        continue;
+      }
+      let need = 0;
+      const why: string[] = [];
+      for (const e of evaluation.filter((x) => x.tier === 'dependable')) {
+        const def = markerById(e.id);
+        if (def.kind === 'run') {
+          if (cls === 'long') continue;
+          for (const b of er.bins) {
+            if (b.bin === '5+' || b.n < 5) continue;
+            const k = b.bin === '1' ? 1 : b.bin === '2' ? 2 : 3;
+            if (b.mean > e.swc && b.lo > 0 && k > need) {
+              need = k;
+              why.push(`${e.label} still up ${b.mean.toFixed(1)} bpm at ${b.bin} day(s)`);
+            }
+          }
+          continue;
+        }
+        for (const t of trajectories.filter((t) => t.marker === e.id && t.cls === cls && t.k >= 1 && Number.isInteger(t.k))) {
+          const out = def.dir === 0 ? Math.abs(t.mean) > e.swc : t.mean * def.dir > e.swc;
+          const sig = def.dir > 0 ? t.lo > 0 : def.dir < 0 ? t.hi < 0 : t.lo > 0 || t.hi < 0;
+          if (out && sig && t.k > need) {
+            need = t.k;
+            why.push(`${e.label} outside normal range at ${def.kind === 'daily' ? 'day' : 'night'} ${t.k}`);
+          }
         }
       }
+      const easyDays = Math.min(c.recovery.maxEasyDays, Math.max(1, need));
+      recoveryGaps.push({ cls, easyDays, source: 'your data', detail: why.length ? why.join('; ') : 'no dependable marker stayed outside its normal range; minimum of 1 easy day' });
     }
-    const easyDays = Math.min(c.recovery.maxEasyDays, Math.max(1, need));
-    recoveryGaps.push({ cls, easyDays, source: 'your data', detail: why.length ? why.join('; ') : 'no dependable marker stayed outside its normal range; minimum of 1 easy day' });
+    return { er, ev, evaluation, trajectories, dl, recoveryGaps };
+  };
+  let pass = runPass();
+  const groupTests: { group: string; sessions: number; counts: boolean; reason: string; responses: { marker: string; mean: number; lo: number; hi: number; n: number; std: number }[] }[] = [];
+  const testGroups = () => {
+    groupTests.length = 0;
+    let added = false;
+    for (const g of [...minutesBy.keys()].sort()) {
+      const days = [...new Set(training.filter((s) => s.group === g && (DEMANDING as string[]).includes(s.cls)).map((s) => s.day))];
+      const responses = pass.evaluation
+        .filter((e) => e.tier === 'dependable' && markerById(e.id).kind !== 'run')
+        .map((e) => {
+          const r = pass.ev.pooledResponse(markerById(e.id), days, `group:${g}`);
+          return { marker: e.id, ...r, std: e.noiseSd > 0 ? r.mean / e.noiseSd : NaN };
+        });
+      if (g === primaryGroup) {
+        groupTests.push({ group: g, sessions: days.length, counts: true, reason: 'your main activity', responses });
+        continue;
+      }
+      const moves = responses.filter((r) => {
+        const dir = markerById(r.marker).dir;
+        return r.n >= c.evaluation.tierMinSessions && (dir > 0 ? r.lo > 0 : dir < 0 ? r.hi < 0 : r.lo > 0 || r.hi < 0) && Math.abs(r.std) >= c.evaluation.supportingMinStdEffect;
+      });
+      const counts = moves.length > 0;
+      if (counts && !counted.has(g)) {
+        counted.add(g);
+        added = true;
+      }
+      groupTests.push({
+        group: g,
+        sessions: days.length,
+        counts,
+        reason: counts
+          ? `its hard or long sessions move ${moves.map((m) => m.marker).join(', ')}`
+          : days.length < c.evaluation.tierMinSessions
+            ? `only ${days.length} hard or long sessions so far`
+            : 'its hard or long sessions do not move your dependable markers',
+        responses,
+      });
+    }
+    return added;
+  };
+  if (testGroups()) {
+    pass = runPass();
+    testGroups();
   }
+  const { er, ev, evaluation, trajectories, dl, recoveryGaps } = pass;
   // 8. status and plan
   const asOfDay = lastDay;
   const status = computeStatus(ev, evaluation, sessions, er, recoveryGaps, asOfDay, c);
@@ -239,7 +296,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     recordTotals: totals,
     workouts: { total: raw.workouts.length, kept: kept.length, duplicatesRemoved: removed.length, removedBySource, running: runWorkouts.length, runningWithRoute: runWorkouts.filter((w) => w.route && raw.routes[w.route]).length },
     routes: { filesSeen: raw.audit.routeFiles, parsed: raw.audit.routeFilesParsed },
-    sessions: { beforeSpan: preSpan, total: sessions.length, running: sessions.filter((s) => s.cls !== 'other').length, byClass: Object.fromEntries(['hard', 'hard+long', 'long', 'easy', 'run-nodata', 'other'].map((k) => [k, sessions.filter((s) => s.cls === k).length])) },
+    sessions: { beforeSpan: preSpan, total: sessions.length, running: sessions.filter((s) => s.cls !== 'other' && s.group === 'run').length, training: sessions.filter((s) => s.cls !== 'other').length, byGroup: Object.fromEntries([...new Set(sessions.filter((s) => s.cls !== 'other').map((s) => s.group))].sort().map((g) => [g, sessions.filter((s) => s.cls !== 'other' && s.group === g).length])), byClass: Object.fromEntries(['hard', 'hard+long', 'long', 'easy', 'nodata', 'other'].map((k) => [k, sessions.filter((s) => s.cls === k).length])) },
     nights: { total: nights.length, withSleepingHr: nightsUsable },
     hrModeByMonth,
     denseHrSince: denseMonths.length ? denseMonths[0] : null,
@@ -271,6 +328,8 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
       evidence: `trajectories[marker=${e.id}]`,
     });
   }
+  for (const t of groupTests.filter((x) => x.group !== primaryGroup && x.sessions > 0))
+    conclusions.push({ id: `group-${t.group}`, text: `${t.group[0].toUpperCase() + t.group.slice(1)} sessions ${t.counts ? 'count' : 'do not count'} toward recovery load: ${t.reason} (${t.sessions} hard or long sessions).`, evidence: 'groupTests' });
   for (const g of recoveryGaps) conclusions.push({ id: `gap-${g.cls}`, text: `After a ${g.cls} session: ${g.easyDays} easy day(s) before the next hard one (${g.source}: ${g.detail}).`, evidence: 'recoveryGaps' });
   if (audit.denseHrSince) conclusions.push({ id: 'hr-mode', text: `Workout heart rate is stored as dense samples from ${audit.denseHrSince}; before that, mostly as interval averages, so minutes-in-zone exist only from then.`, evidence: 'audit.hrModeByMonth' });
   if (removed.length) conclusions.push({ id: 'dupes', text: `${removed.length} duplicate workouts from other apps were removed (${Object.entries(removedBySource).map(([k, v]) => `${k}: ${v}`).join(', ')}).`, evidence: 'audit.workouts' });
@@ -309,6 +368,8 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     dl,
     easyRun: { ...er },
     recoveryGaps,
+    primaryGroup,
+    groupTests,
     status: status as unknown as Record<string, unknown>,
     weekly,
     monthly,

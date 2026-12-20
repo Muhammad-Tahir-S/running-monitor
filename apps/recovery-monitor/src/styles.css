@@ -710,3 +710,42 @@ footer {
   margin-top: 14px;
   padding: 22px 14px;
 }
+
+.warnbox {
+  background: var(--surface);
+  border: 1px solid var(--warn);
+  border-left: 6px solid var(--warn);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+.checks {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.checks li.ok {
+  color: var(--good-text);
+}
+.checks li.bad {
+  color: var(--crit-text);
+}
+.s-done {
+  color: var(--good-text);
+}
+.s-off-target,
+.s-awaiting-data,
+.s-moved-a-day {
+  color: var(--warn-text);
+}
+.s-missed {
+  color: var(--crit-text);
+}
+
+.plan-list .checks li {
+  display: block;
+  padding: 1px 0;
+  border: 0;
+}

@@ -72,3 +72,49 @@ describe('engine on a runner with no response', async () => {
     expect(a.recoveryGaps.find((g) => g.cls === 'hard')!.easyDays).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('engine on a lifter (no running at all)', async () => {
+  const a = await run(synthExport({ seed: 5, sport: 'lift' }));
+  it('treats lifting as the main activity and finds hard sessions from effort scores', () => {
+    expect(a.primaryGroup).toBe('strength');
+    const hard = a.sessions.filter((s) => s.cls === 'hard' && s.group === 'strength');
+    expect(hard.length).toBeGreaterThan(20);
+    expect(hard.every((s) => s.crit.effort)).toBe(true);
+  });
+  it('finds the planted sleeping-HR response after hard lifting and derives a gap', () => {
+    expect(a.evaluation.find((e) => e.id === 'night_hr')!.tier).toBe('dependable');
+    expect(a.recoveryGaps.find((g) => g.cls === 'hard')).toMatchObject({ source: 'your data' });
+  });
+  it('tracks a lifting plan with targets against an explicit today', async () => {
+    const { trackPlan, validatePlan } = await import('../src/engine/plan');
+    const last = a.generatedFor.asOf;
+    const sat = a.sessions.filter((s) => s.cls === 'hard').slice(-1)[0];
+    const plan = validatePlan({
+      name: 'Lift',
+      days: [
+        { date: sat.date, kind: 'strength', title: 'Heavy day', targets: { minutes: [50, 70], effort: [7, 10], hr: [null, 140] } },
+        { date: sat.date, kind: 'key', activity: 'strength', title: 'Heavy day as key', targets: { effort: [9, 10] } },
+        { date: '2099-01-01', kind: 'strength', title: 'Far future' },
+      ],
+    });
+    const later = new Date(Date.parse(last) + 3 * 864e5).toISOString().slice(0, 10);
+    const missing = validatePlan({ name: 'x', days: [{ date: new Date(Date.parse(last) + 864e5).toISOString().slice(0, 10), kind: 'strength', title: 'After the export' }] });
+    const r1 = trackPlan(plan, a.sessions, a.recoveryGaps, a.status as never, later);
+    const r2 = trackPlan(plan, a.sessions, a.recoveryGaps, a.status as never, later);
+    expect(JSON.stringify(r1)).toBe(JSON.stringify(r2));
+    const heavy = r1.past.find((d) => d.title === 'Heavy day')!;
+    expect(heavy.state).toBe('done');
+    expect(heavy.checks.map((c) => c.met)).toEqual([true, true, true]);
+    expect(r1.past.find((d) => d.title === 'Heavy day as key')!.state).toBe('off target'); // effort 8 < 9
+    expect(trackPlan(missing, a.sessions, a.recoveryGaps, a.status as never, later).overdue.length).toBe(1);
+    expect(trackPlan(missing, a.sessions, a.recoveryGaps, a.status as never, last).upcoming.length).toBe(1);
+  });
+});
+
+describe('runner: other activities only count once the data shows they matter', async () => {
+  const a = await run(synthExport());
+  it('keeps running as the main activity', () => {
+    expect(a.primaryGroup).toBe('run');
+    expect(a.groupTests!.find((g) => g.group === 'run')!.counts).toBe(true);
+  });
+});

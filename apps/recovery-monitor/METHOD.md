@@ -26,26 +26,25 @@ This is the specification an independent reviewer should check the code against.
 - **Possible illness.** A night is flagged when wrist temperature is ≥ `illnessTempC` above its prior 28-night median and another marker (sleeping HR, breathing rate, resting HR) is ≥ `illnessOtherSd` robust SDs (MAD-based) above its own. The flagged night plus `illnessPadDays` after it are excluded from baselines.
 - **Analysis span** starts at the first night with watch sleep data. Sessions before it are counted, then left out.
 
-## 3. Sessions and classification (`sessions.ts`)
+## 3. Sessions and classification (`sessions.ts`, `activity.ts`)
 
-- Workouts less than `sessions.mergeGapMin` apart form one session. A session is a run if it has at least `minRunMin` running minutes.
+- Workouts less than `sessions.mergeGapMin` apart form one session.
+- **Activity groups.** Every Apple workout type maps to a group: run, walk, cycle, swim, cardio (rowing, elliptical, stairs, skiing …), strength, intervals (HIIT, cross training, combat sports, climbing …), sport (team and racket sports, dance …), recovery (yoga, pilates, stretching, cool-downs) or other. A session's group is the training group with the most minutes. Recovery-only sessions never count as training; walk-only sessions count only when hard or long.
 - **Personal references**:
   - HR max = the `hrMaxRank`-th highest session peak (2nd by default: robust to one bad reading).
   - Resting HR = median of Apple resting HR.
   - Fast = the `fastSpeedQuantile` quantile of moving GPS speed (> `movingSpeedMs`).
-- **Heart rate within a session**:
-  - Dense samples (≥ 4 per minute) give TRIMP from the samples and minutes above 75/80/85/90% of HR max.
-  - Otherwise TRIMP comes from the workout average, and minutes-in-zone are not reported.
-  - TRIMP = Σ minutes × HRr × 0.64·e^(1.92·HRr), where HRr = (HR − rest) / (max − rest).
-- **Typical run length** = median run minutes and median km of runs in the previous `typicalWindowDays` days. If there are fewer than `typicalMinSessions`, all earlier runs are used.
-- **Hard**:
-  - *Sustained*: main-part average HR ≥ `sustainedHrFrac` × HR max, with ≥ `sustainedMinMin` running minutes.
-  - *Repeated*: peak ≥ `repeatedPeakFrac` × HR max, with ≥ `repeatedFastMin` minutes of fast running in bouts ≥ `fastBoutSec`.
-- **Long**: running minutes ≥ `longRel` × typical (and ≥ `longMinMin`), or km ≥ `longRel` × typical km (and ≥ `longMinKm`), or minutes ≥ `longAbsMin`.
-- **Session types**:
-  - hard + long → `hard+long`; hard only → `hard`; long only → `long`; neither → `easy`.
-  - A run without HR → `run-nodata`; anything else → `other`.
-  - "Demanding" = hard, hard+long, long. When one day holds several types, the most demanding one counts.
+- **Heart rate within a session**: dense samples (≥ 4 per minute) give TRIMP, minutes above 75/80/85/90% of HR max (all non-recovery workouts) and a per-workout heart-rate histogram (seconds at each bpm). Otherwise TRIMP comes from the workout average.
+- **Effort**: the workout effort score (1–10) Apple stores per workout; your own rating is used over Apple's estimate.
+- **Typical length** = median minutes (and km, for distance activities) of the same group's sessions in the previous `typicalWindowDays` days (fallback: all earlier sessions of that group).
+- **Hard** (any group) if one of:
+  - *Sustained*: main-workout average HR ≥ `sustainedHrFrac` × HR max over ≥ `sustainedMinMin` minutes.
+  - *Intensity*: ≥ `intensityMin` minutes at ≥ `intensityFrac` × HR max (per-second HR).
+  - *Effort*: effort score ≥ `effortHard`.
+  - *Repeated* (runs only): peak ≥ `repeatedPeakFrac` × HR max with ≥ `repeatedFastMin` minutes in fast bouts ≥ `fastBoutSec`.
+- **Long**: minutes ≥ `longRel` × typical (and ≥ `longMinMin`; not for walks), or km ≥ `longRel` × typical km (and ≥ the group's distance floor), or minutes ≥ the group's absolute limit (`longAbsMin` for runs, `longAbsMinByGroup` for others).
+- **Classes**: hard + long → `hard+long`; hard → `hard`; long → `long`; otherwise `easy`. No heart rate and no effort → `nodata`. "Demanding" = hard, hard+long, long; when one day holds several, the most demanding one counts.
+- **Which groups count as recovery load** (`analyze.ts`): the group with the most training minutes always counts. Each other group counts once its hard or long sessions move a dependable overnight marker over nights 1–2 (expected direction, 95% CI excluding zero, ≥ `supportingMinStdEffect` × noise, at least `tierMinSessions` sessions). If a group is added, the evaluation runs once more with it included. Sessions of groups that don't count are still classified and shown, and still used for plan tracking.
 
 ## 4. Nights and daily values (`nights.ts`)
 
@@ -136,12 +135,14 @@ z = (mean of the last `windowNights` values − baseline) × direction ÷ sd3.
 
 ## 10. Plan tracking (`plan.ts`)
 
-- **Past days:**
-  - key or trial: done if that day's session was hard or hard+long; "moved a day" if a neighbouring day's was.
-  - long: done if classified long, or ≥ 85% of the planned minutes.
-  - easy: done if a run happened.
-  - rest: done if no run.
-- **Next 21 days:** each key or trial session is checked against the previous demanding session and its easy-day gap, and against today's earliest hard date.
+`trackPlan(plan, sessions, gaps, status, today)` is a pure function: **today is an input**. The app passes the device's local date; the command line passes the export's last day. Same plan, data and date ⇒ same result.
+
+- Each plan day has a `kind`, an optional `activity` (a group, `any`, or an exact Apple workout type; default: strength days → strength, rest → none, others → any training) and optional `targets`: minutes, km, hr (average), hrCap (peak), hrZone (share of time in a range, from the heart-rate histogram), pace or speedKmh (median moving speed), fastMinutes, effort, load (TRIMP). Ranges are [low, high] with null for no limit.
+- **State of each day**:
+  - after today → upcoming;
+  - today, or on/before today but after the export's last day → today / **awaiting data** (flagged: load a newer export);
+  - covered by the export: matching workouts found → **done** if every checkable target is met, **off target** otherwise; none found → **missed** (key/trial days done a day early or late → moved a day). Key and trial days also need a hard session. Rest days are done when no training is recorded.
+- **Next 21 days from today**: key and trial days are checked against the last demanding session and its easy-day gap, and against the earliest hard date.
 
 ## 11. Known limits
 

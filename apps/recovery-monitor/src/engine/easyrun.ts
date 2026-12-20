@@ -33,7 +33,7 @@ export interface EasyRunResult {
 
 export function daysSinceDemanding(sessions: Session[], day: number): number {
   let best = Infinity;
-  for (const s of sessions) if (DEMANDING.includes(s.cls) && s.day < day) best = Math.min(best, day - s.day);
+  for (const s of sessions) if (DEMANDING.includes(s.cls) && s.counts !== false && s.day < day) best = Math.min(best, day - s.day);
   return best;
 }
 
