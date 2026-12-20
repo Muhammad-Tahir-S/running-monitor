@@ -237,6 +237,35 @@ export default function App() {
     }
   }
 
+  // a file pasted anywhere on the page (e.g. copied from the Health export sheet) or dropped on it
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') && !t.closest('.dropzone')) return;
+      const f = fileFromTransfer(e.clipboardData);
+      if (f) {
+        e.preventDefault();
+        onFile(f);
+      }
+    };
+    const onDrop = (e: DragEvent) => {
+      const f = fileFromTransfer(e.dataTransfer);
+      if (f) {
+        e.preventDefault();
+        onFile(f);
+      }
+    };
+    const onOver = (e: DragEvent) => e.preventDefault();
+    addEventListener('paste', onPaste);
+    addEventListener('drop', onDrop);
+    addEventListener('dragover', onOver);
+    return () => {
+      removeEventListener('paste', onPaste);
+      removeEventListener('drop', onDrop);
+      removeEventListener('dragover', onOver);
+    };
+  });
+
   const picker = (label: string, accept: string, cls = 'btn') => (
     <label className={cls}>
       {label}
@@ -291,6 +320,7 @@ export default function App() {
       )}
       {err && <div className="error">{err}</div>}
       {note && <div className="busy">{note}</div>}
+      {a && !busy && <DropZone onFile={onFile} onError={setErr} />}
       {!a && !busy && (
         <div className="welcome card">
           <h2>Load an Apple Health export</h2>
@@ -299,6 +329,7 @@ export default function App() {
           </p>
           <p>The app finds which recovery markers respond to your training, how noisy each one is, how many easy days you need after each kind of session, and where you stand today.</p>
           {picker('Choose export.zip', '.zip,.xml,.json', 'btn primary')}
+          <DropZone onFile={onFile} onError={setErr} big />
         </div>
       )}
       {a && (
@@ -1121,6 +1152,61 @@ function PastePlan({ onPaste, small }: { onPaste: (text: string) => Promise<void
         </button>
       </div>
       {msg && <p className="red-text small">{msg}</p>}
+    </div>
+  );
+}
+
+/* ───────────────────────── Paste / drop ───────────────────────── */
+function fileFromTransfer(dt: DataTransfer | null): File | null {
+  if (!dt) return null;
+  if (dt.files && dt.files.length) return dt.files[0];
+  for (const it of Array.from(dt.items || [])) {
+    if (it.kind === 'file') {
+      const f = it.getAsFile();
+      if (f) return f;
+    }
+  }
+  return null;
+}
+
+/** A tap target that accepts a pasted or dropped export (or pasted JSON text). */
+function DropZone({ onFile, onError, big }: { onFile: (f: File) => void; onError: (m: string) => void; big?: boolean }) {
+  const [hot, setHot] = useState(false);
+  return (
+    <div
+      className={`dropzone${big ? ' big' : ''}${hot ? ' hot' : ''}`}
+      contentEditable
+      suppressContentEditableWarning
+      role="textbox"
+      aria-label="Paste or drop an export here"
+      inputMode="none"
+      onPaste={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const f = fileFromTransfer(e.clipboardData);
+        if (f) return onFile(f);
+        const text = e.clipboardData.getData('text/plain').trim();
+        if (text.startsWith('{')) return onFile(new File([text], 'pasted.json', { type: 'application/json' }));
+        onError('The clipboard had no file in it. In Health, use Copy on the export sheet, then paste here; or use "Load new export".');
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setHot(true);
+      }}
+      onDragLeave={() => setHot(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setHot(false);
+        const f = fileFromTransfer(e.dataTransfer);
+        if (f) onFile(f);
+      }}
+      onBeforeInput={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        if (!(e.metaKey || e.ctrlKey)) e.preventDefault();
+      }}
+    >
+      {big ? 'Or paste the export here: copy it from the Health export sheet, then tap here and choose Paste. You can also drop the file here.' : 'Paste or drop a new export here'}
     </div>
   );
 }

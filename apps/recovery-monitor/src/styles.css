@@ -687,3 +687,26 @@ footer {
   background: var(--surface);
   color: var(--text);
 }
+
+.dropzone {
+  border: 1.5px dashed var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 0 0 12px;
+  color: var(--text-2);
+  font-size: 14px;
+  text-align: center;
+  cursor: text;
+  caret-color: transparent;
+  outline: none;
+}
+.dropzone:focus,
+.dropzone.hot {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--band);
+}
+.dropzone.big {
+  margin-top: 14px;
+  padding: 22px 14px;
+}
