@@ -160,6 +160,9 @@ button {
 }
 .stack {
   display: grid;
+  /* one column that can shrink: without minmax(0, …) a wide child (a code block) sets the column's width and the
+     whole page scrolls sideways */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gap);
   min-width: 0;
 }
@@ -1701,10 +1704,13 @@ table.log .chip {
 /* ───────── Plan ───────── */
 .plan-head {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* the plan file format block must scroll inside, not widen the page */
   gap: 10px;
 }
 .plan-head h2 {
   font: 650 20px/26px var(--font);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .plan-head .rowline.between {
   align-items: center;
@@ -1936,6 +1942,7 @@ pre.code {
   font: 12px/17px var(--mono);
   overflow-x: auto;
   white-space: pre;
+  max-width: 100%;
 }
 
 /* ───────── Log ───────── */
