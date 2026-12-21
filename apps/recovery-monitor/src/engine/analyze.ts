@@ -30,18 +30,24 @@ function roundDeep<T>(x: T, d = 4): T {
   return r(x) as T;
 }
 
-export function analyze(raw: RawData, config: Config = defaultConfig, planInput?: unknown): Analysis {
+/** Reports how far the analysis has got (0..1). For display only: it never changes the result. */
+export type StepReport = (done: number, label: string) => void;
+
+export function analyze(raw: RawData, config: Config = defaultConfig, planInput?: unknown, onStep?: StepReport): Analysis {
   const c = config;
+  onStep?.(0, 'Cleaning workouts');
   // 1. cleaning
   const homeTz = homeTimezone(raw);
   const travel = travelDays(raw, homeTz);
   const { kept, removed } = dedupeWorkouts(raw);
   const workoutsById = new Map(kept.map((w) => [w.id, w]));
   // 2. sessions
+  onStep?.(0.05, 'Building sessions');
   const hr = watchHr(raw);
   const gps = runGps(raw, kept);
   const { sessions, refs } = buildSessions(raw, kept, hr, gps, c, homeTz);
   // 3. markers per day
+  onStep?.(0.2, 'Reading nights and markers');
   const nights = buildNights(raw, hr, c);
   const panel: Panel = new Map();
   const put = (d: number, k: string, v: number) => {
@@ -115,7 +121,9 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     const evaluation: MarkerEval[] = [];
     const trajectories: Trajectory[] = [];
     const dl: Analysis['dl'] = [];
+    let mi = 0;
     for (const def of MARKERS) {
+      onStep?.(0.3 + (0.5 * mi++) / MARKERS.length, `Testing ${def.label ?? def.id}`);
       let nValues = 0;
       for (let d = firstDay; d <= lastDay; d++) if (Number.isFinite(panel.get(d)?.[def.id] ?? NaN)) nValues++;
       if (def.kind === 'run') {
@@ -355,6 +363,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     row.excluded = excluded.has(d) ? 1 : 0;
     daily.push(row);
   }
+  onStep?.(0.85, 'Analysing runs');
   const out: Analysis = {
     schemaVersion: SCHEMA_VERSION,
     engineVersion: ENGINE_VERSION,
@@ -386,5 +395,6 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   };
   // deterministic serialisation-friendly output (parse time is not part of the result)
   (out.audit as Record<string, unknown>).parseSeconds = null;
+  onStep?.(1, 'Finishing');
   return roundDeep(out);
 }

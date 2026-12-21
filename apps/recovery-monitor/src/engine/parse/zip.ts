@@ -81,7 +81,8 @@ export async function parseExport(
     }
     if (unzip) unzip.push(chunk, false);
     else xml.write(chunk, false);
-    if (bytesIn - lastReport > 8e6) {
+    // about every 1% of the file (at least every 256 kB) so the bar moves smoothly
+    if (bytesIn - lastReport > Math.max(2.56e5, (opts.totalBytes ?? 1e8) / 100)) {
       lastReport = bytesIn;
       report('reading');
       await new Promise((r) => setTimeout(r, 0));

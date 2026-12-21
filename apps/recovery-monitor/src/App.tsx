@@ -48,6 +48,7 @@ async function analyseFile(file: File, plan: unknown, onProgress: (p: Progress) 
     };
     worker.onerror = (ev) => {
       ev.preventDefault();
+      console.warn('analysis worker failed, using the page instead:', ev.message);
       worker.terminate();
       if (!started) viaMain().then(resolve, reject);
       else reject(new Error(ev.message || 'worker failed'));
@@ -214,7 +215,9 @@ export default function App() {
     await save(key('analysis'), res);
     if (user && user !== 'local') {
       setNote('Saving to your account…');
-      const r = await saveAnalysis(user.id, res, file ? { name: file.name, size: file.size } : undefined);
+      setBusy({ phase: 'saving', done: 0, detail: 'Saving to your account' });
+      const r = await saveAnalysis(user.id, res, file ? { name: file.name, size: file.size } : undefined, (done, detail) => setBusy({ phase: 'saving', done, detail }));
+      setBusy(null);
       toast(r.replacedLatest ? `Updated: data to ${fmtDate(res.generatedFor.asOf, today)}. Your other devices will load it.` : 'Saved. Your account already had newer data, so that stays as the main view.');
       if (!r.replacedLatest) {
         const remote = await loadAnalysis();
@@ -247,9 +250,8 @@ export default function App() {
       setBusy({ phase: 'reading', done: 0 });
       const res = await analyseFile(f, plan ?? undefined, setBusy);
       setSource(`the export ${f.name}`);
-      setBusy(null);
-      setSheet(false);
       await storeAnalysis(res, f);
+      setSheet(false);
       go({ section: 'today' });
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);

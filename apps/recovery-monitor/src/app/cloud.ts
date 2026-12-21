@@ -110,7 +110,12 @@ function chunks<T>(xs: T[], n: number): T[][] {
  * so loading an older export never overwrites newer results. Daily values and sessions are upserted; the advice
  * for the export's last day is added to the add-only log.
  */
-export async function saveAnalysis(user_id: string, a: Analysis, file?: { name: string; size: number }): Promise<{ replacedLatest: boolean; uploaded: { days: number; sessions: number } }> {
+export async function saveAnalysis(
+  user_id: string,
+  a: Analysis,
+  file?: { name: string; size: number },
+  onProgress?: (done: number, detail: string) => void,
+): Promise<{ replacedLatest: boolean; uploaded: { days: number; sessions: number } }> {
   const c = sb();
   const meta = { user_id, input_fingerprint: a.inputFingerprint, as_of: a.generatedFor.asOf, engine_version: a.engineVersion, config_hash: a.configHash };
   const ex = await c
@@ -138,6 +143,7 @@ export async function saveAnalysis(user_id: string, a: Analysis, file?: { name: 
   }
 
   // only rows whose content changed since the last upload are sent
+  onProgress?.(0.05, 'Checking what your account already has');
   const [haveDays, haveSessions] = await Promise.all([allRows('daily_facts', 'day,hash'), allRows('sessions', 'started_at,hash')]);
   const dayHash = new Map(haveDays.map((r) => [String(r.day), r.hash]));
   const sessHash = new Map(haveSessions.map((r) => [new Date(String(r.started_at)).toISOString(), r.hash]));
@@ -147,9 +153,14 @@ export async function saveAnalysis(user_id: string, a: Analysis, file?: { name: 
       return { user_id, day, facts, hash: rowHash(facts), export_id };
     })
     .filter((r) => dayHash.get(r.day) !== r.hash);
+  // days and sessions are counted together so the bar moves at an even pace
+  let sent = 0;
+  const report = (n: number, total: number) => onProgress?.(0.1 + 0.85 * (total ? n / total : 1), total ? `Uploaded ${n.toLocaleString()} of ${total.toLocaleString()} changed rows` : 'Nothing new to upload');
+  const pending = { days: days.length, sessions: 0 };
   for (const part of chunks(days, 500)) {
     const r = await c.from('daily_facts').upsert(part, { onConflict: 'user_id,day' });
     if (r.error) throw r.error;
+    report((sent += part.length), pending.days + pending.sessions);
   }
   const sessions = [...(a.earlierSessions ?? []), ...a.sessions]
     .map((s) => ({
@@ -166,9 +177,12 @@ export async function saveAnalysis(user_id: string, a: Analysis, file?: { name: 
     export_id,
   }))
     .filter((r) => sessHash.get(r.started_at) !== r.hash);
+  pending.sessions = sessions.length;
+  report(sent, pending.days + pending.sessions);
   for (const part of chunks(sessions, 300)) {
     const r = await c.from('sessions').upsert(part, { onConflict: 'user_id,started_at' });
     if (r.error) throw r.error;
+    report((sent += part.length), pending.days + pending.sessions);
   }
   const st = a.status as unknown as { recommendation: { level: string; text: string; reasons: string[] }; flags: unknown[] };
   const log = await c.from('advice_log').upsert(

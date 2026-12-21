@@ -5,8 +5,9 @@ import { defaultConfig } from '../engine/config';
 import type { Analysis } from '../engine/types';
 
 export interface Progress {
-  phase: string;
-  done: number; // 0..1
+  phase: 'reading' | 'analysing' | 'saving';
+  done: number; // 0..1 within the phase
+  detail?: string;
 }
 
 async function* fileChunks(file: Blob): AsyncIterable<Uint8Array> {
@@ -23,8 +24,13 @@ export async function runAnalysis(file: File, plan: unknown, onProgress: (p: Pro
   const raw = await parseExport(fileChunks(file), {
     totalBytes: file.size,
     isZip,
-    onProgress: (p) => onProgress({ phase: p.phase, done: file.size ? Math.min(1, p.bytesIn / file.size) : 0 }),
+    onProgress: (p) => onProgress({ phase: 'reading', done: file.size ? Math.min(1, p.bytesIn / file.size) : 0 }),
   });
-  onProgress({ phase: 'analysing', done: 1 });
-  return analyze(raw, defaultConfig, plan ?? undefined);
+  // the engine runs in one go, so only report when the bar would visibly move
+  let last = -1;
+  return analyze(raw, defaultConfig, plan ?? undefined, (done, detail) => {
+    if (done - last < 0.02 && done < 1) return;
+    last = done;
+    onProgress({ phase: 'analysing', done, detail });
+  });
 }

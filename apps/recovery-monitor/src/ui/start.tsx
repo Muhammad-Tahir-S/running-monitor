@@ -17,7 +17,7 @@ export function fileFromTransfer(dt: DataTransfer | null): File | null {
 }
 
 const NO_FILE =
-  "Your iPhone didn't pass the copied file to the browser (iOS only lets web pages paste text and pictures). In Health, choose Save to Files instead of Copy, then tap Choose export.zip below.";
+  "No file came through with that paste. Copy the export again (in Health: Export All Health Data, then Copy) and paste it here, or choose the file below.";
 
 /** Turns clipboard items (from the Paste button) into a file, if any of them is one. */
 async function fileFromClipboard(): Promise<{ file: File | null; types: string[] }> {
@@ -39,7 +39,8 @@ async function fileFromClipboard(): Promise<{ file: File | null; types: string[]
 }
 
 /**
- * Where a copied export can be pasted. A real text box, because iOS only offers Paste on a focused text field:
+ * Where a copied export can be pasted. An editable area (like a chat composer), because iOS only offers Paste there
+ * and Safari only hands pasted files to editable areas, not to plain text boxes:
  * tap it, then tap again (or hold) and choose Paste. The Paste button reads the clipboard directly where the browser
  * allows it. Either way, if no file arrives the message says so and points to the file picker.
  */
@@ -52,13 +53,18 @@ export function PasteTarget({ onFile, onError, tall }: { onFile: (f: File) => vo
         <Icon name="clip" size={22} />
         <b>Paste the copied export here</b>
       </span>
-      <textarea
+      <div
         className="dz-field"
+        role="textbox"
         aria-label="Paste the export here"
-        placeholder="Tap here, then tap again and choose Paste"
-        rows={2}
-        value=""
-        onChange={() => undefined}
+        aria-multiline="false"
+        contentEditable
+        suppressContentEditableWarning
+        data-placeholder="Tap here, then tap again and choose Paste"
+        onBeforeInput={(e) => e.preventDefault()}
+        onInput={(e) => {
+          e.currentTarget.textContent = '';
+        }}
         onPaste={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -103,28 +109,51 @@ export function PasteTarget({ onFile, onError, tall }: { onFile: (f: File) => vo
   );
 }
 
-const PHASES = [
+const PHASES: { id: Progress['phase']; label: string }[] = [
   { id: 'reading', label: 'Reading' },
-  { id: 'routes', label: 'Routes' },
   { id: 'analysing', label: 'Analysing' },
+  { id: 'saving', label: 'Saving' },
 ];
 
-export function ProgressSteps({ p }: { p: Progress }) {
-  const at = Math.max(0, PHASES.findIndex((x) => x.id === p.phase));
+/** Share of the whole bar each phase fills; saving only counts when signed in. */
+const WEIGHT: Record<Progress['phase'], number> = { reading: 0.6, analysing: 0.3, saving: 0.1 };
+
+function overall(p: Progress, phases: typeof PHASES) {
+  let before = 0;
+  for (const x of phases) {
+    if (x.id === p.phase) break;
+    before += WEIGHT[x.id];
+  }
+  const total = phases.reduce((t, x) => t + WEIGHT[x.id], 0);
+  return Math.min(1, (before + WEIGHT[p.phase] * p.done) / total);
+}
+
+function caption(p: Progress) {
+  if (p.detail) return `${p.detail}…`;
+  if (p.phase === 'reading') return 'Reading the export. Large exports take about a minute';
+  return 'Working…';
+}
+
+export function ProgressSteps({ p, cloud }: { p: Progress; cloud?: boolean }) {
+  const phases = cloud ? PHASES : PHASES.filter((x) => x.id !== 'saving');
+  const at = Math.max(0, phases.findIndex((x) => x.id === p.phase));
+  const pct = Math.round(overall(p, phases) * 100);
   return (
     <div className="progress" role="status" aria-live="polite">
       <ol className="stepper">
-        {PHASES.map((x, i) => (
+        {phases.map((x, i) => (
           <li key={x.id} className={i < at ? 'done' : i === at ? 'on' : ''}>
             <span className="sdot">{i < at ? <Icon name="check" size={12} /> : i + 1}</span>
             {x.label}
           </li>
         ))}
       </ol>
-      <div className="bar">
-        <div style={{ width: `${Math.round((p.phase === 'analysing' ? 1 : p.done) * 100)}%` }} />
+      <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <div style={{ width: `${pct}%` }} />
       </div>
-      <p className="foot">{p.phase === 'analysing' ? 'Working out your markers and recovery…' : `${Math.round(p.done * 100)}% read. Large exports take about a minute.`}</p>
+      <p className="foot">
+        <b>{pct}%</b> · {caption(p)}
+      </p>
     </div>
   );
 }
@@ -132,7 +161,7 @@ export function ProgressSteps({ p }: { p: Progress }) {
 /** The body of the Update sheet; also the first-run screen. */
 export function UpdatePanel({ busy, err, onFile, onError, cloud, first }: { busy: Progress | null; err: string; onFile: (f: File) => void; onError: (m: string) => void; cloud: boolean; first?: boolean }) {
   const fine = useMedia('(pointer: fine)');
-  if (busy) return <ProgressSteps p={busy} />;
+  if (busy) return <ProgressSteps p={busy} cloud={cloud} />;
   return (
     <div className="update">
       {first && (
@@ -146,12 +175,12 @@ export function UpdatePanel({ busy, err, onFile, onError, cloud, first }: { busy
           <li>
             <span className="num-badge">2</span>
             <span>
-              Tap <b>Save to Files</b>. (Copy only works on a computer: iOS doesn't let web pages paste files.)
+              Tap <b>Copy</b> (or Save to Files).
             </span>
           </li>
           <li>
             <span className="num-badge">3</span>
-            <span>Come back and tap <b>Choose export.zip</b>.</span>
+            <span>Come back and paste it below, or choose the file.</span>
           </li>
         </ol>
       )}
