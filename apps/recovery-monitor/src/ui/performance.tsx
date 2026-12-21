@@ -551,44 +551,50 @@ export function LatestRunCard({ a, go }: { a: Analysis; go: Go }) {
   const asOf = a.generatedFor.asOf;
   const pc = p.latest?.metrics.find((m) => m.key === 'paceSecKm');
   const ef = p.latest?.metrics.find((m) => m.key === 'efSpeed');
+  const figs = [
+    { v: fixed(r.distKm, 2), u: 'km' },
+    { v: clock(r.durationMin * 60), u: 'time' },
+    { v: pace(r.paceSecKm), u: `/km · ${fixed(3600 / r.paceSecKm, 1)} km/h` },
+    ...(Number.isFinite(r.hrAvg) ? [{ v: String(Math.round(r.hrAvg)), u: 'bpm avg' }] : []),
+  ];
   return (
-    <section className="card">
-      <button className="latest" onClick={() => go({ section: 'performance', sub: 'run', id: String(r.workoutId) })}>
-        <span className="row-between">
-          <span className="row-title">
-            Latest run · {fmtDate(r.date, asOf)}
-            {r.runWalk ? ` · run–walk ${r.runWalk.kind}` : ''}
+    <section className="card flush latest" aria-labelledby="lr-h">
+      <div className="card-head row-between pad">
+        <h3 id="lr-h">Latest run</h3>
+        <button className="textbtn num" onClick={() => go({ section: 'performance', sub: 'run', id: String(r.workoutId) })}>
+          {fmtDate(r.date, asOf)}
+          {r.runWalk ? ` · run–walk ${r.runWalk.kind}` : ''} <Icon name="chev" size={14} />
+        </button>
+      </div>
+      <div className="lr-figs">
+        {figs.map((f) => (
+          <span key={f.u}>
+            <b className="num">{f.v}</b>
+            <span className="foot">{f.u}</span>
           </span>
-          <Icon name="chev" size={16} className="muted" />
-        </span>
-        <span className="lr-stats">
-          <span><b className="num">{fixed(r.distKm, 2)}</b> km</span>
-          <span><b className="num">{clock(r.durationMin * 60)}</b> time</span>
-          <span><b className="num">{pace(r.paceSecKm)}</b> /km</span>
-          {Number.isFinite(r.hrAvg) && <span><b className="num">{Math.round(r.hrAvg)}</b> bpm</span>}
-        </span>
-        {(pc || ef) && (
-          <span className="lr-ranks">
-            {pc && <Rank label="Pace" pct={pc.betterThanPct} />}
-            {ef && <Rank label="Efficiency" pct={ef.betterThanPct} />}
-          </span>
-        )}
-      </button>
+        ))}
+      </div>
+      {(pc || ef) && (
+        <div className="lr-ranks">
+          {pc && <Rank label="Pace" pct={pc.betterThanPct} />}
+          {ef && <Rank label="Efficiency" pct={ef.betterThanPct} />}
+          <p className="foot">Share of similar runs this one beat · tick = median</p>
+        </div>
+      )}
     </section>
   );
 }
 
-/** Where this run sits among similar runs: the bar fills to the share it beat. */
+/** Where this run sits among similar runs: the bar fills to the share it beat; the tick marks the middle. */
 function Rank({ label, pct }: { label: string; pct: number }) {
+  const v = Math.max(0, Math.min(100, pct));
   return (
-    <span className="rank">
-      <span className="rank-top">
-        {label} <b className="num">better than {Math.round(pct)}%</b>
-      </span>
+    <div className="rank">
+      <span className="foot">{label}</span>
       <span className="rank-bar" aria-hidden="true">
-        <i style={{ width: `${Math.max(2, Math.min(100, pct))}%`, background: pct >= 50 ? 'var(--good)' : 'var(--axis)' }} />
+        <i style={{ width: `${v}%` }} />
       </span>
-      <span className="foot">of similar runs</span>
-    </span>
+      <b className="num">{Math.round(v)}%</b>
+    </div>
   );
 }

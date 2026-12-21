@@ -4,8 +4,8 @@ import type { Analysis, Session } from '../engine/types';
 import type { Status } from '../engine/status';
 import type { Plan, PlanResult } from '../engine/plan';
 import { markerById } from '../engine/markers';
-import { CLASS_NAME, GROUP_NAME, compactLabel, deviation, fmtDate, isoAdd, isoDiff, levelWord, lnToPct, isLn, plural, tidy, weekdayShort, dayOfMonth, clsVar, type Level } from './format';
-import { Checks, Chip, ClassTag, Disclosure, Icon, StatusPill, TierTag } from './kit';
+import { CLASS_NAME, GROUP_NAME, LEVEL_NAME, compactLabel, deviation, fmtDate, isoAdd, isoDiff, levelWord, lnToPct, isLn, plural, tidy, weekdayShort, dayOfMonth, clsVar, type Level } from './format';
+import { Checks, Chip, ClassTag, Disclosure, Icon } from './kit';
 import { KIND_SHORT, kindCls, planRows, statusChip, splitDetail, actualText, type PlanRow } from './plandays';
 import type { Go } from './route';
 import { LatestRunCard } from './performance';
@@ -36,11 +36,13 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
   const sup = st.flags.filter((f) => f.tier !== 'dependable');
 
   return (
-    <div className="today-grid">
-      <section className={`hero ${st.recommendation.level}${stale ? ' stale' : ''}`} aria-labelledby="hero-head">
-        <div className="hero-top">
-          <StatusPill level={st.recommendation.level} />
-          {age >= 1 && <span className="hero-asof">Data to {fmtDate(asOf, today)}</span>}
+    <div className="today-grid ledger">
+      <section className={`verdict ${st.recommendation.level}${stale ? ' stale' : ''}`} aria-labelledby="hero-head">
+        <div className="verdict-top">
+          <span className={`vmark ${st.recommendation.level}`}>
+            <i aria-hidden="true" />
+            {LEVEL_NAME[st.recommendation.level] ?? st.recommendation.level}
+          </span>
         </div>
         <h2 id="hero-head">{headline(st, asOf, today)}</h2>
         {stale && (
@@ -51,11 +53,6 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
             </button>
           </div>
         )}
-        <div className="glance">
-          <RecoveryTile st={st} today={today} />
-          <MarkersTile flags={shown} onOpen={() => go({ section: 'recovery', sub: 'markers' })} />
-          <LoadTile a={a} onOpen={() => go({ section: 'recovery', sub: 'trends' })} />
-        </div>
         <ul className="reasons">
           {reasons(a, st).map((x) => (
             <li key={x.text} className={x.tone}>
@@ -73,26 +70,31 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
         </Disclosure>
       </section>
 
-      <section className="card today-markers" aria-labelledby="mk-h">
-        <div className="card-head row-between">
+      <Figures a={a} st={st} shown={shown} today={today} go={go} />
+
+      <section className="card flush today-markers" aria-labelledby="mk-h">
+        <div className="card-head row-between pad">
           <h3 id="mk-h">Markers</h3>
-          <span className="foot">last 3 nights vs your normal</span>
+          <span className="foot">3-night mean vs your normal</span>
         </div>
-        <div className="mtiles">
+        <div className="ltable" role="table" aria-label="Markers against your normal">
+          <div className="lt-head num" role="row">
+            <span role="columnheader">marker</span>
+            <span role="columnheader">Δ normal</span>
+            <span role="columnheader">14 days</span>
+          </div>
           {[...dep, ...sup].map((f) => (
-            <MarkerTile key={f.marker} a={a} f={f} onOpen={() => go({ section: 'recovery', sub: 'markers', id: f.marker })} />
+            <MarkerRow key={f.marker} a={a} f={f} onOpen={() => go({ section: 'recovery', sub: 'markers', id: f.marker })} />
           ))}
         </div>
-        <div className="mkey foot">
-          <span><i className="mk-band" /> your normal range, 14 days</span>
-          <span><i className="dot big" style={{ background: 'var(--good)' }} /> normal</span>
-          <span><i className="dot big" style={{ background: 'var(--warn)' }} /> off</span>
-          <span><i className="dot big" style={{ background: 'var(--crit)' }} /> far off</span>
-          <span>Supporting markers don't change the status.</span>
+        <div className="lt-foot">
+          <span className="foot">
+            <i className="mk-band" /> your normal · up = further off · supporting markers don't change the status
+          </span>
+          <button className="textbtn" onClick={() => go({ section: 'recovery', sub: 'markers' })}>
+            All {a.evaluation.length} markers <Icon name="chev" size={16} />
+          </button>
         </div>
-        <button className="textbtn" onClick={() => go({ section: 'recovery', sub: 'markers' })}>
-          All {a.evaluation.length} markers <Icon name="chev" size={16} />
-        </button>
       </section>
 
       <Week a={a} rows={rows} plan={plan} today={today} go={go} openUpdate={openUpdate} />
@@ -100,37 +102,33 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
         <LatestRunCard a={a} go={go} />
       </div>
 
-      <div className="today-side checks2">
-        <section className="card compact">
-          <Disclosure
-            summary={
-              <span className="rowline">
-                <Icon name={st.illness.flag ? 'thermo' : 'check'} className={st.illness.flag ? 'crit-text' : 'good-text'} />
-                <span>Illness <b>{st.illness.flag ? 'possible' : 'clear'}</b></span>
-              </span>
-            }
-          >
-            <p className="foot">{tidy(st.illness.detail, asOf)}. Flags wrist temperature up together with sleeping heart rate, breathing rate, resting heart rate or HRV.</p>
-          </Disclosure>
-        </section>
-        <section className="card compact">
-          <Disclosure
-            summary={
-              <span className="rowline">
-                <Icon name={st.volumeGate.ok ? 'check' : 'pause'} className={st.volumeGate.ok ? 'good-text' : 'muted'} />
-                <span>More volume <b>{st.volumeGate.ok ? 'absorbed' : 'not yet'}</b></span>
-              </span>
-            }
-          >
-            <ul className="foot list">
-              {st.volumeGate.detail.map((d) => (
-                <li key={d}>{tidy(d, asOf)}</li>
-              ))}
-            </ul>
-            <p className="foot">Shows absorbed when every dependable overnight marker stayed in its normal range in each of the last two full weeks.</p>
-          </Disclosure>
-        </section>
-      </div>
+      <section className="card flush checks2" aria-label="Illness and volume">
+        <Disclosure
+          summary={
+            <span className="check-cell">
+              <span className="foot">Illness</span>
+              <b className={st.illness.flag ? 'crit-text' : 'good-text'}>{st.illness.flag ? '▲ Possible' : '✓ Clear'}</b>
+            </span>
+          }
+        >
+          <p className="foot">{tidy(st.illness.detail, asOf)}. Flags wrist temperature up together with sleeping heart rate, breathing rate, resting heart rate or HRV.</p>
+        </Disclosure>
+        <Disclosure
+          summary={
+            <span className="check-cell">
+              <span className="foot">More volume</span>
+              <b className={st.volumeGate.ok ? 'good-text' : ''}>{st.volumeGate.ok ? '✓ Absorbed' : 'Not yet'}</b>
+            </span>
+          }
+        >
+          <ul className="foot list">
+            {st.volumeGate.detail.map((d) => (
+              <li key={d}>{tidy(d, asOf)}</li>
+            ))}
+          </ul>
+          <p className="foot">Shows absorbed when every dependable overnight marker stayed in its normal range in each of the last two full weeks.</p>
+        </Disclosure>
+      </section>
     </div>
   );
 }
@@ -175,110 +173,109 @@ function headline(st: Status, asOf: string, today: string): string {
 
 const weekdayLong = (iso: string) => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
 
-function Ring({ done, of, tone }: { done: number; of: number; tone: string }) {
-  const c = 2 * Math.PI * 15;
-  const f = of > 0 ? Math.min(1, done / of) : 1;
-  return (
-    <svg viewBox="0 0 36 36" className="ring" aria-hidden="true">
-      <circle cx="18" cy="18" r="15" className="ring-bg" />
-      <circle cx="18" cy="18" r="15" stroke={tone} strokeDasharray={`${f * c} ${c}`} transform="rotate(-90 18 18)" />
-    </svg>
-  );
+interface Fig {
+  label: string;
+  value: string;
+  unit?: string;
+  fill: number;
+  tone: string;
+  note: string;
+  onOpen?: () => void;
 }
 
-/** Counted from today, not from the last day of data: the easy days after the session are the days before hard is OK again. */
-function RecoveryTile({ st, today }: { st: Status; today: string }) {
+/** Three figures across the page: easy days, markers in your normal, last 7 days of load. Each has a rule bar under it. */
+function Figures({ a, st, shown, today, go }: { a: Analysis; st: Status; shown: Flag[]; today: string; go: Go }) {
   const r = st.recovery;
+  // counted from today, not from the last day of data
   const hardIn = r.earliestHard ? isoDiff(r.earliestHard, today) : null;
   const active = !!r.lastDemanding && hardIn !== null && hardIn > 0;
   const done = active ? Math.min(r.easyDaysNeeded, Math.max(0, isoDiff(today, r.lastDemanding!.date))) : r.easyDaysNeeded;
+  const normal = shown.filter((f) => f.level === 'green').length;
+  const load = (a.load ?? []).at(-1);
+  const pct = load && load.chronic > 0 ? Math.round((load.acute / load.chronic - 1) * 100) : null;
+  const figs: Fig[] = [
+    {
+      label: active ? 'Easy day today' : 'Easy days',
+      value: active ? `${done}/${r.easyDaysNeeded}` : '✓',
+      fill: r.easyDaysNeeded ? done / r.easyDaysNeeded : 1,
+      tone: active ? 'var(--warn)' : 'var(--good)',
+      note: active && hardIn !== null ? `hard OK ${hardIn === 1 ? 'tomorrow' : fmtDate(r.earliestHard!, today)}` : 'recovered',
+    },
+    {
+      label: 'Markers',
+      value: `${normal}/${shown.length}`,
+      fill: shown.length ? normal / shown.length : 0,
+      tone: normal === shown.length ? 'var(--good)' : 'var(--warn)',
+      note: 'in your normal',
+      onOpen: () => go({ section: 'recovery', sub: 'markers' }),
+    },
+  ];
+  if (pct !== null && load)
+    figs.push({
+      label: 'Load, 7 days',
+      value: `${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct)}`,
+      unit: '%',
+      fill: Math.min(1, load.acute / (load.chronic * 2)),
+      tone: 'var(--text)',
+      note: `${Math.round(load.acute)} vs ${Math.round(load.chronic)} usual`,
+      onOpen: () => go({ section: 'recovery', sub: 'trends' }),
+    });
   return (
-    <div className="gtile">
-      <span className="gt-label">{active ? 'Easy day today' : 'Easy days'}</span>
-      <span className="gt-main">
-        <Ring done={done} of={r.easyDaysNeeded || 1} tone={active ? 'var(--warn)' : 'var(--good)'} />
-        <b className="num">{active ? `${done}/${r.easyDaysNeeded}` : <Icon name="check" size={22} />}</b>
-      </span>
-      <span className="gt-sub">{active && hardIn !== null && hardIn > 0 ? `hard OK ${hardIn === 1 ? 'tomorrow, ' : ''}${fmtDate(r.earliestHard!, today)}` : 'recovered'}</span>
-    </div>
+    <section className="figs" aria-label="Today in figures">
+      {figs.map((f) => {
+        const body = (
+          <>
+            <span className="fig-label">{f.label}</span>
+            <b className="fig-value num">
+              {f.value}
+              {f.unit && <small>{f.unit}</small>}
+            </b>
+            <span className="fig-bar" aria-hidden="true">
+              <i style={{ width: `${Math.round(f.fill * 100)}%`, background: f.tone }} />
+            </span>
+            <span className="fig-note">{f.note}</span>
+          </>
+        );
+        return f.onOpen ? (
+          <button key={f.label} className="fig" onClick={f.onOpen}>
+            {body}
+          </button>
+        ) : (
+          <div key={f.label} className="fig">
+            {body}
+          </div>
+        );
+      })}
+    </section>
   );
 }
 
-function MarkersTile({ flags, onOpen }: { flags: Flag[]; onOpen: () => void }) {
-  const normal = flags.filter((f) => f.level === 'green').length;
-  return (
-    <button className="gtile" onClick={onOpen}>
-      <span className="gt-label">Markers</span>
-      <span className="gt-main">
-        <b className="num">
-          {normal}/{flags.length}
-        </b>
-      </span>
-      <span className="mk-seg" aria-hidden="true">
-        {flags.map((f) => (
-          <i key={f.marker} style={{ background: LEVEL_TONE[f.level], opacity: f.tier === 'dependable' ? 1 : 0.55 }} />
-        ))}
-      </span>
-      <span className="gt-sub">normal</span>
-    </button>
-  );
-}
-
-function LoadTile({ a, onOpen }: { a: Analysis; onOpen: () => void }) {
-  const l = (a.load ?? []).slice(-28);
-  const last = l[l.length - 1];
-  if (!last || !(last.chronic > 0)) return <div className="gtile" />;
-  const pct = Math.round((last.acute / last.chronic - 1) * 100);
-  return (
-    <button className="gtile" onClick={onOpen}>
-      <span className="gt-label">Load, 7 days</span>
-      <span className="gt-main">
-        <b className="num">
-          {pct > 0 ? '+' : pct < 0 ? '−' : ''}
-          {Math.abs(pct)}%
-        </b>
-      </span>
-      <LoadSpark l={l} />
-      <span className="gt-sub">vs your usual week</span>
-    </button>
-  );
-}
-
-function LoadSpark({ l }: { l: { acute: number; chronic: number }[] }) {
-  const W = 100, H = 22;
-  const max = Math.max(...l.map((x) => Math.max(x.acute, x.chronic))) || 1;
-  const x = (i: number) => (i / Math.max(1, l.length - 1)) * W;
-  const y = (v: number) => H - 2 - (v / max) * (H - 4);
-  const line = (k: 'acute' | 'chronic') => l.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[k]).toFixed(1)}`).join('');
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="gspark" preserveAspectRatio="none" aria-hidden="true">
-      <path d={line('chronic')} className="gs-base" />
-      <path d={line('acute')} className="gs-line" />
-    </svg>
-  );
-}
-
-/** A marker as a number and a 14-day chart: the shaded band is its normal range (inside the alert line). */
-function MarkerTile({ a, f, onOpen }: { a: Analysis; f: Flag; onOpen: () => void }) {
+/** One marker as a ledger row: name and state, the change vs your normal, and 14 days against the normal band. */
+function MarkerRow({ a, f, onOpen }: { a: Analysis; f: Flag; onOpen: () => void }) {
   const def = markerById(f.marker);
   const sc = flagScale(a, f.marker);
   const na = f.level === 'na' || !Number.isFinite(f.value);
   const pts = (f.recent ?? []).filter((p) => Number.isFinite(p.value));
   const lvl = (z: number) => (z >= sc.red ? 'red' : z >= sc.amber ? 'amber' : 'green');
   const band = sc.amber * sc.sd;
-  const runDay = def.kind === 'run' ? f.recent?.[f.recent.length - 1]?.day : undefined;
   const word = na ? 'no recent data' : levelWord(f.level as Level, def.dir, f.value).toLowerCase();
+  const runDay = def.kind === 'run' ? f.recent?.[f.recent.length - 1]?.day : undefined;
+  const value = na ? '—' : isLn(f.unit) ? `${lnToPct(f.value) >= 0 ? '+' : '−'}${Math.abs(lnToPct(f.value)).toFixed(0)}%` : deviation(f.value, f.unit, def.decimals);
   return (
-    <button className={`mtile ${f.level}${f.tier === 'dependable' ? '' : ' sup'}`} onClick={onOpen} aria-label={`${f.label}: ${na ? 'no recent data' : deviation(f.value, f.unit, def.decimals) + ', ' + word}`}>
-      <span className="mt-name">{compactLabel(f.label)}</span>
-      <b className="mt-val num" style={{ color: na ? undefined : `var(--${f.level === 'green' ? 'good' : f.level === 'amber' ? 'warn' : 'crit'}-text)` }}>
-        {na ? '—' : isLn(f.unit) ? `${lnToPct(f.value) >= 0 ? '+' : '−'}${Math.abs(lnToPct(f.value)).toFixed(0)}%` : deviation(f.value, f.unit, def.decimals)}
-      </b>
-      {pts.length >= 2 && Number.isFinite(band) && band > 0 ? <MiniBand pts={pts} band={band} lvl={lvl} runs={def.kind === 'run'} /> : <span className="mt-empty" />}
-      <span className="mt-word">
-        {word}
-        {runDay && <span className="muted"> · run {fmtDate(runDay, a.generatedFor.asOf)}</span>}
-        {f.tier !== 'dependable' && <span className="muted"> · supporting</span>}
+    <button className={`lt-row ${f.level}${f.tier === 'dependable' ? '' : ' sup'}`} role="row" onClick={onOpen} aria-label={`${f.label}: ${na ? 'no recent data' : value + ', ' + word}`}>
+      <span className="lt-name" role="cell">
+        <b>{compactLabel(f.label)}</b>
+        <span className="foot">
+          <span className={`lt-state ${f.level}`}>{na ? '—' : f.level === 'green' ? '✓' : '▲'} {word}</span>
+          {runDay && ` · run ${fmtDate(runDay, a.generatedFor.asOf)}`}
+          {f.tier !== 'dependable' && ' · supporting'}
+        </span>
+      </span>
+      <span className="lt-val num" role="cell">
+        {value}
+      </span>
+      <span className="lt-chart" role="cell">
+        {pts.length >= 2 && Number.isFinite(band) && band > 0 ? <MiniBand pts={pts} band={band} lvl={lvl} runs={def.kind === 'run'} /> : null}
       </span>
     </button>
   );
@@ -293,14 +290,15 @@ export function MiniBand({ pts, band, lvl, runs }: { pts: { value: number; z: nu
   const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join('');
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="mband" aria-hidden="true">
-      <rect x="0" y={y(band)} width={W} height={y(-band) - y(band)} rx="4" className="mb-band" />
+      <rect x="0" y={y(band)} width={W} height={y(-band) - y(band)} className="mb-band" />
       <line x1="0" x2={W} y1={y(0)} y2={y(0)} className="mb-zero" />
       {!runs && <path d={path} className="mb-line" />}
       {pts.map((p, i) => {
         const l = lvl(p.z);
-        const lastPt = i === n - 1;
-        if (!lastPt && l === 'green' && !runs) return null;
-        return <circle key={i} cx={x(i)} cy={y(p.value)} r={lastPt ? 4.5 : runs ? 3 : 2.5} fill={LEVEL_TONE[l]} className={lastPt ? 'mb-last' : ''} />;
+        const last = i === n - 1;
+        if (!last && l === 'green' && !runs) return null;
+        const s = last ? 6 : runs ? 4 : 3.6;
+        return <rect key={i} x={x(i) - s / 2} y={y(p.value) - s / 2} width={s} height={s} fill={LEVEL_TONE[l]} className={last ? 'mb-last' : ''} />;
       })}
     </svg>
   );
@@ -383,7 +381,7 @@ function Week({ a, rows, plan, today, go, openUpdate }: { a: Analysis; rows: Pla
       <div className="daydetail">
         <div className="dd-head">
           <b>{sel === today ? `Today, ${fmtDate(sel, today)}` : fmtDate(sel, today)}</b>
-          {inBand(sel) && <Chip tone="warn">Recovery day: keep it easy</Chip>}
+          {inBand(sel) && <Chip tone="warn">Recovery day</Chip>}
           {sel === r.earliestHard && <Chip tone="good" icon="check">Hard OK</Chip>}
         </div>
         {selPlan.length === 0 && !plan && <p className="foot">No plan loaded. Add one in Training to see planned sessions here.</p>}
