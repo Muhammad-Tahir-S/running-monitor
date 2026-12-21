@@ -1931,7 +1931,8 @@ table.log .chip {
   font: 600 13px/18px var(--font);
 }
 textarea,
-input[type='email'] {
+input[type='email'],
+.sent input {
   width: 100%;
   font: 400 15px/22px var(--font);
   color: var(--text);
@@ -2397,6 +2398,12 @@ pre.code {
 .signin label {
   font: 600 13px/18px var(--font);
 }
+.sent form {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.sent input,
 .signin input {
   min-height: 48px;
 }

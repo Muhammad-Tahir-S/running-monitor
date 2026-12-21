@@ -23,7 +23,12 @@ const LEGACY: Record<string, string> = {
   method: 'data/method',
 };
 
+/** A sign-in redirect puts the session in the hash (#access_token=… or #error=…). The router must leave it alone
+ * so the auth client can read it; the client clears it afterwards. */
+export const isAuthHash = (hash: string) => /(^|[#&])(access_token|refresh_token|error|error_description|error_code)=/.test(hash);
+
 export function parseHash(hash: string): Route {
+  if (isAuthHash(hash)) return { section: 'today', sub: '' };
   let h = decodeURIComponent(hash.replace(/^#/, '')).toLowerCase();
   if (LEGACY[h]) h = LEGACY[h];
   const [s, sub, id] = h.split('/');

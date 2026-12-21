@@ -1,6 +1,6 @@
 // Sign-in, first run, and the "Update your data" panel (file picker, paste target, progress).
 import { useState } from 'react';
-import { sendMagicLink } from '../app/cloud';
+import { sendMagicLink, verifyCode } from '../app/cloud';
 import type { Progress } from '../app/runAnalysis';
 import { Icon, Logo, useMedia } from './kit';
 
@@ -136,6 +136,8 @@ export function UpdatePanel({ busy, err, onFile, onError, cloud, first }: { busy
 export function SignIn({ onLocal }: { onLocal: () => void }) {
   const [email, setEmail] = useState('');
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | string>('idle');
+  const [code, setCode] = useState('');
+  const [checking, setChecking] = useState(false);
   return (
     <div className="signin-wrap">
       <div className="signin">
@@ -156,8 +158,27 @@ export function SignIn({ onLocal }: { onLocal: () => void }) {
         {state === 'sent' ? (
           <div className="sent">
             <p>
-              Link sent to <b>{email}</b>. Open it on this device.
+              Sent to <b>{email}</b>. Tap the link in the email, or type the 6-digit code from it here.
             </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setChecking(true);
+                try {
+                  await verifyCode(email.trim(), code);
+                } catch (er) {
+                  setState(`That code didn't work (${er instanceof Error ? er.message : String(er)}). Request a new one.`);
+                } finally {
+                  setChecking(false);
+                }
+              }}
+            >
+              <label htmlFor="code">Code from the email</label>
+              <input id="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6,10}" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} placeholder="123456" />
+              <button className="btn primary block" disabled={checking || code.length < 6}>
+                {checking ? 'Checking…' : 'Sign in with code'}
+              </button>
+            </form>
             <button className="textbtn" onClick={() => setState('idle')}>
               Use a different email
             </button>

@@ -15,7 +15,9 @@ export const cloudEnabled = import.meta.env.MODE !== 'single' && !!URL && !!KEY;
 
 let client: SupabaseClient | null = null;
 export function sb(): SupabaseClient {
-  if (!client) client = createClient(URL, KEY, { auth: { persistSession: true, detectSessionInUrl: true } });
+  // Implicit flow: the link works in whichever browser opens it (PKCE would need the same browser that asked).
+  // Sessions refresh themselves and do not expire unless you sign out; the refresh token has no time limit by default.
+  if (!client) client = createClient(URL, KEY, { auth: { flowType: 'implicit', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
   return client;
 }
 
@@ -36,6 +38,12 @@ export async function sendMagicLink(email: string): Promise<void> {
     email,
     options: { emailRedirectTo: window.location.origin + window.location.pathname },
   });
+  if (error) throw error;
+}
+
+/** Sign in with the 6-digit code from the email instead of the link (needed in a home-screen app, which has its own storage). */
+export async function verifyCode(email: string, code: string): Promise<void> {
+  const { error } = await sb().auth.verifyOtp({ email, token: code.trim(), type: 'email' });
   if (error) throw error;
 }
 
