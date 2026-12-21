@@ -129,3 +129,18 @@ describe('review fixes', () => {
   });
 });
 const dayFromIsoLocal = (iso: string) => Math.round(Date.parse(iso + 'T00:00:00Z') / 864e5);
+
+describe('an export without a watch', () => {
+  it('analyses workouts alone instead of failing, and makes no readiness call', async () => {
+    // keep only the workouts: drop every heart-rate, breathing, sleep, temperature and resting-HR record
+    const types = 'HKQuantityTypeIdentifier(?:HeartRate|RespiratoryRate|RestingHeartRate|AppleSleepingWristTemperature|HeartRateVariabilitySDNN)|HKCategoryTypeIdentifierSleepAnalysis';
+    const xml = synthExport({ seed: 3 })
+      .replace(new RegExp(`<Record type="(?:${types})"[^>]*/>`, 'g'), '')
+      .replace(new RegExp(`<Record type="(?:${types})"[^>]*>[\\s\\S]*?</Record>`, 'g'), '')
+      .replace(/<WorkoutStatistics type="HKQuantityTypeIdentifierHeartRate"[^>]*\/>/g, '');
+    const a = await run(xml);
+    expect(a.sessions.length).toBeGreaterThan(10);
+    expect(a.evaluation.some((e) => e.tier === 'dependable')).toBe(false);
+    expect((a.status as { recommendation: { level: string } }).recommendation.level).toBe('none');
+  });
+});

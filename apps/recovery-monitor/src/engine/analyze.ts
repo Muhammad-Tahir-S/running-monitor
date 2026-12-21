@@ -58,9 +58,13 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   for (const [d, v] of dailyValues(raw, 'RestingHeartRate')) put(d, 'apple_rhr', v);
   for (const [d, v] of dailyValues(raw, 'WalkingHeartRateAverage')) put(d, 'walking_hr', v);
   // analysis span: from the first day with watch-derived marker data to the last day with any data
+  // Without a watch there may be no marker data at all: the span then comes from the workouts alone, and every
+  // recovery marker reports "not enough data". An export with neither cannot be analysed.
   const panelDays = [...panel.keys()];
-  const firstDay = Math.min(...panelDays);
-  const lastDay = Math.max(...panelDays, ...sessions.map((s) => s.day));
+  const sessionDays = sessions.map((s) => s.day);
+  if (!panelDays.length && !sessionDays.length) throw new Error('This export has no workouts and no watch data (heart rate, sleep), so there is nothing to analyse.');
+  const firstDay = panelDays.length ? Math.min(...panelDays) : Math.min(...sessionDays);
+  const lastDay = Math.max(...panelDays, ...sessionDays);
   const preSpan = sessions.filter((s) => s.day < firstDay).length;
   // sessions before the first night of marker data are kept for performance and volume history, not for recovery
   const earlierSessions = sessions.filter((s) => s.day < firstDay);

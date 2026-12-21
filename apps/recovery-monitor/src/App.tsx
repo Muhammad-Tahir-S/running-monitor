@@ -259,7 +259,10 @@ export default function App() {
       const m = e instanceof Error ? e.message : String(e);
       if (isPlan) toast(`That plan could not be used: ${m}`);
       else {
-        setErr(m);
+        // engine bugs surface as bare JavaScript errors ("Invalid time value"); say what happened in plain words
+        const plain = e instanceof RangeError || e instanceof TypeError ? `The app hit an error while analysing this export (${m}). Your file is fine; this is a bug in the app.` : m;
+        console.warn('analysis failed', e);
+        setErr(plain);
         setSheet(true);
       }
     } finally {
