@@ -12,6 +12,7 @@ import { computeStatus, type RecoveryGap } from './status';
 import { trackPlan, validatePlan, type Plan } from './plan';
 import { dayToIso, monthKey, weekStart } from './time';
 import { mean, median, quantile } from './stats';
+import { dataAvailable } from './available';
 
 function roundDeep<T>(x: T, d = 4): T {
   const f = 10 ** d;
@@ -54,6 +55,8 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const firstDay = Math.min(...panelDays);
   const lastDay = Math.max(...panelDays, ...sessions.map((s) => s.day));
   const preSpan = sessions.filter((s) => s.day < firstDay).length;
+  // sessions before the first night of marker data are kept for performance and volume history, not for recovery
+  const earlierSessions = sessions.filter((s) => s.day < firstDay);
   sessions.splice(0, sessions.length, ...sessions.filter((s) => s.day >= firstDay));
   // 4. exclusions: travel and probable illness (+/- padding)
   const excluded = new Set<number>();
@@ -361,6 +364,8 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     audit,
     refs: { hrMax: refs.hrMax, hrMaxNote: refs.hrMaxNote, hrRest: refs.hrRest, fastKmh: refs.fastKmh, homeTz: refs.homeTz ?? '', fastQuantile: c.refs.fastSpeedQuantile, typicalRunMinLast: quantile(sessions.filter((s) => s.cls !== 'other').slice(-1).map((s) => s.typMin), 0.5) },
     sessions,
+    earlierSessions,
+    available: dataAvailable(raw, kept),
     markers: MARKERS,
     daily,
     evaluation,

@@ -31,8 +31,10 @@ export function buildNights(raw: RawData, hr: HrSamples, c: Config): Night[] {
   const sl = raw.sleep;
   const idx: number[] = [];
   const seen = new Set<string>();
+  // watch sleep only, unless the export has none: then any source (a phone, a ring) gives nights and sleep hours
+  const anyWatchSleep = sl.src.some((s, i) => raw.sources[s]?.isWatch && ASLEEP.has(sl.stage[i]));
   for (let i = 0; i < sl.t.length; i++) {
-    if (!raw.sources[sl.src[i]]?.isWatch) continue;
+    if (anyWatchSleep && !raw.sources[sl.src[i]]?.isWatch) continue;
     const key = `${sl.t[i]}|${sl.t2[i]}|${sl.stage[i]}`;
     if (seen.has(key)) continue;
     seen.add(key);

@@ -37,6 +37,27 @@ export interface RawWorkout {
   indoor: number; // 0/1/NaN
   tz: string | null;
   route: string | null; // route file basename
+  kcal: number; // active energy, kcal
+  elevM: number; // elevation ascended, m
+  /** workout-level averages of Apple's running metrics (NaN when absent) */
+  powerW: number;
+  speedKmh: number;
+  gctMs: number; // ground contact time
+  voCm: number; // vertical oscillation
+  strideM: number;
+  /** the watch's own interval steps (WorkoutActivity), e.g. the runs and walks of a run–walk */
+  steps: WorkoutStep[];
+}
+
+export interface WorkoutStep {
+  t: number;
+  t2: number;
+  durationMin: number;
+  distKm: number;
+  hrAvg: number;
+  hrMin: number;
+  speedKmh: number;
+  powerW: number;
 }
 
 export interface Route {
@@ -208,6 +229,10 @@ export interface Analysis {
   audit: Record<string, unknown>;
   refs: Record<string, number | string>;
   sessions: Session[];
+  /** sessions before the analysis span (before the first night of marker data): volume and performance history only */
+  earlierSessions?: Session[];
+  /** what kinds of data this export holds (counts and first/last day), so screens show only what the data supports */
+  available?: Record<import('./available').AvailableKey, import('./available').Available>;
   markers: MarkerDef[];
   daily: { day: string; [k: string]: number | string | null }[];
   evaluation: MarkerEval[];

@@ -17,7 +17,40 @@ export const KEPT_TYPES = [
   'VO2Max',
   'EstimatedWorkoutEffortScore',
   'WorkoutEffortScore',
+  // running dynamics, per few seconds during watch runs (performance analysis)
+  'RunningSpeed',
+  'RunningPower',
+  'RunningGroundContactTime',
+  'RunningVerticalOscillation',
+  'RunningStrideLength',
+  'BodyMass',
 ];
+
+/** Convert a value to the unit the engine uses for its type (km/h, kg, m, cm, ms). */
+export function toStandardUnit(type: string, v: number, unit: string | undefined): number {
+  if (!Number.isFinite(v) || !unit) return v;
+  switch (type) {
+    case 'RunningSpeed':
+      return unit === 'mi/hr' ? v * 1.609344 : unit === 'm/s' ? v * 3.6 : v;
+    case 'BodyMass':
+      return unit === 'lb' ? v * 0.45359237 : unit === 'g' ? v / 1000 : v;
+    case 'RunningStrideLength':
+      return unit === 'cm' ? v / 100 : unit === 'ft' ? v * 0.3048 : unit === 'in' ? v * 0.0254 : v;
+    case 'RunningVerticalOscillation':
+      return unit === 'mm' ? v / 10 : unit === 'in' ? v * 2.54 : unit === 'm' ? v * 100 : v;
+    case 'RunningGroundContactTime':
+      return unit === 's' ? v * 1000 : v;
+    default:
+      return v;
+  }
+}
+const statSpeed = (a: Record<string, string>) => toStandardUnit('RunningSpeed', parseFloat(a.average), a.unit);
+function distKmOf(a: Record<string, string>): number {
+  let d = parseFloat(a.sum);
+  if (a.unit === 'mi') d *= 1.609344;
+  else if (a.unit === 'm') d /= 1000;
+  return d;
+}
 
 function shortType(t: string): string {
   for (const p of ['HKQuantityTypeIdentifier', 'HKCategoryTypeIdentifier', 'HKDataType', 'HKWorkoutActivityType'])
@@ -87,6 +120,7 @@ export class ExportXmlParser {
   private curBeats: number[] | null = null;
   private curRecordTz: string | null = null;
   private curWorkout: RawWorkout | null = null;
+  private curStep: import('../types').WorkoutStep | null = null;
   private skipDepth = 0;
 
   constructor() {
@@ -143,7 +177,7 @@ export class ExportXmlParser {
       }
       const s = parseAppleDate(a.startDate), e = parseAppleDate(a.endDate);
       const src = this.source(a.sourceName || '?', a.device);
-      const v = parseFloat(a.value);
+      const v = toStandardUnit(type, parseFloat(a.value), a.unit);
       this.curRecord = { type, t: s.t, t2: e.t, off: s.off, v, src, value: a.value || '' };
       this.curRecordTz = null;
       if (type === 'HeartRateVariabilitySDNN') this.curBeats = [];
@@ -192,13 +226,36 @@ export class ExportXmlParser {
         indoor: NaN,
         tz: null,
         route: null,
+        kcal: NaN,
+        elevM: NaN,
+        powerW: NaN,
+        speedKmh: NaN,
+        gctMs: NaN,
+        voCm: NaN,
+        strideM: NaN,
+        steps: [],
       };
       return;
     }
     const w = this.curWorkout;
     if (w) {
       if (name === 'WorkoutActivity') {
-        this.skipDepth = 1; // per-activity duplicates of the workout-level data
+        // the watch's interval steps; a step spanning the whole workout is its summary and is dropped later
+        const s = parseAppleDate(a.startDate), e = parseAppleDate(a.endDate);
+        let dur = parseFloat(a.duration);
+        if (a.durationUnit === 's') dur /= 60;
+        else if (a.durationUnit === 'hr') dur *= 60;
+        this.curStep = { t: s.t, t2: e.t, durationMin: Number.isFinite(dur) ? dur : (e.t - s.t) / 60, distKm: NaN, hrAvg: NaN, hrMin: NaN, speedKmh: NaN, powerW: NaN };
+        return;
+      }
+      if (name === 'WorkoutStatistics' && parent === 'WorkoutActivity' && this.curStep) {
+        const t = shortType(a.type || ''), st = this.curStep;
+        if (t === 'HeartRate') {
+          st.hrAvg = parseFloat(a.average);
+          st.hrMin = parseFloat(a.minimum);
+        } else if (t === 'DistanceWalkingRunning') st.distKm = distKmOf(a);
+        else if (t === 'RunningSpeed') st.speedKmh = statSpeed(a);
+        else if (t === 'RunningPower') st.powerW = parseFloat(a.average);
         return;
       }
       if (name === 'WorkoutStatistics' && parent === 'Workout') {
@@ -208,11 +265,14 @@ export class ExportXmlParser {
           w.hrMin = parseFloat(a.minimum);
           w.hrMax = parseFloat(a.maximum);
         } else if (t === 'DistanceWalkingRunning' || t === 'DistanceCycling' || t === 'DistanceSwimming') {
-          let d = parseFloat(a.sum);
-          if (a.unit === 'mi') d *= 1.609344;
-          else if (a.unit === 'm') d /= 1000;
+          const d = distKmOf(a);
           if (Number.isFinite(d)) w.distKm = d;
-        }
+        } else if (t === 'ActiveEnergyBurned') w.kcal = parseFloat(a.sum) * (a.unit === 'kJ' ? 1 / 4.184 : 1);
+        else if (t === 'RunningPower') w.powerW = parseFloat(a.average);
+        else if (t === 'RunningSpeed') w.speedKmh = statSpeed(a);
+        else if (t === 'RunningGroundContactTime') w.gctMs = toStandardUnit(t, parseFloat(a.average), a.unit);
+        else if (t === 'RunningVerticalOscillation') w.voCm = toStandardUnit(t, parseFloat(a.average), a.unit);
+        else if (t === 'RunningStrideLength') w.strideM = toStandardUnit(t, parseFloat(a.average), a.unit);
       } else if (name === 'MetadataEntry' && parent === 'Workout') {
         const k = a.key, val = a.value || '';
         if (k === 'HKWeatherTemperature') {
@@ -221,6 +281,11 @@ export class ExportXmlParser {
           w.tempC = unit === 'degF' ? ((x - 32) * 5) / 9 : x;
         } else if (k === 'HKWeatherHumidity') w.humidity = parseFloat(val) / (val.includes('%') && parseFloat(val) > 100 ? 100 : 1);
         else if (k === 'HKIndoorWorkout') w.indoor = parseFloat(val);
+        else if (k === 'HKElevationAscended') {
+          const [num, unit] = val.split(/\s+/);
+          const x = parseFloat(num);
+          w.elevM = unit === 'cm' ? x / 100 : unit === 'ft' ? x * 0.3048 : x;
+        }
         else if (k === 'HKTimeZone') w.tz = val;
       } else if (name === 'FileReference' && parent === 'WorkoutRoute') {
         const p = a.path || '';
@@ -259,6 +324,9 @@ export class ExportXmlParser {
       }
       this.curRecord = null;
       this.curBeats = null;
+    } else if (name === 'WorkoutActivity' && this.curWorkout && this.curStep) {
+      this.curWorkout.steps.push(this.curStep);
+      this.curStep = null;
     } else if (name === 'Workout' && this.curWorkout) {
       const w = this.curWorkout;
       this.workouts.push(w);
