@@ -1,6 +1,7 @@
-// Hash routes: #today, #training/plan, #training/log, #insights/markers[/<id>], #insights/recovery,
-// #insights/trends, #data, #data/method. Old single-word hashes redirect to their new homes.
-export type Section = 'today' | 'training' | 'insights' | 'data';
+// Hash routes: #today, #recovery/markers[/<id>], #recovery/days, #recovery/trends, #recovery/journal,
+// #performance/run[/<workout id>], #performance/progress, #performance/records, #performance/log, #plan, #data,
+// #data/method. Older hashes redirect to their new homes.
+export type Section = 'today' | 'recovery' | 'performance' | 'plan' | 'data';
 export interface Route {
   section: Section;
   sub: string;
@@ -9,18 +10,25 @@ export interface Route {
 
 export const SECTIONS: { id: Section; label: string; subs: { id: string; label: string }[] }[] = [
   { id: 'today', label: 'Today', subs: [] },
-  { id: 'training', label: 'Training', subs: [{ id: 'plan', label: 'Plan' }, { id: 'log', label: 'Log' }] },
-  { id: 'insights', label: 'Insights', subs: [{ id: 'markers', label: 'Markers' }, { id: 'recovery', label: 'Recovery' }, { id: 'trends', label: 'Trends' }] },
+  { id: 'recovery', label: 'Recovery', subs: [{ id: 'markers', label: 'Markers' }, { id: 'days', label: 'Easy days' }, { id: 'trends', label: 'Trends' }, { id: 'journal', label: 'Journal' }] },
+  { id: 'performance', label: 'Performance', subs: [{ id: 'run', label: 'Run' }, { id: 'progress', label: 'Progress' }, { id: 'records', label: 'Records' }, { id: 'log', label: 'Log' }] },
+  { id: 'plan', label: 'Plan', subs: [] },
   { id: 'data', label: 'Data', subs: [{ id: 'yours', label: 'Your data' }, { id: 'method', label: 'How it works' }] },
 ];
 
 const LEGACY: Record<string, string> = {
-  markers: 'insights/markers',
-  recovery: 'insights/recovery',
-  trends: 'insights/trends',
-  plan: 'training/plan',
-  sessions: 'training/log',
+  markers: 'recovery/markers',
+  trends: 'recovery/trends',
+  plan: 'plan',
+  sessions: 'performance/log',
   method: 'data/method',
+  'insights/markers': 'recovery/markers',
+  'insights/recovery': 'recovery/days',
+  'insights/trends': 'recovery/trends',
+  insights: 'recovery/markers',
+  'training/plan': 'plan',
+  'training/log': 'performance/log',
+  training: 'plan',
 };
 
 /** A sign-in redirect puts the session in the hash (#access_token=… or #error=…). The router must leave it alone
@@ -30,7 +38,9 @@ export const isAuthHash = (hash: string) => /(^|[#&])(access_token|refresh_token
 export function parseHash(hash: string): Route {
   if (isAuthHash(hash)) return { section: 'today', sub: '' };
   let h = decodeURIComponent(hash.replace(/^#/, '')).toLowerCase();
-  if (LEGACY[h]) h = LEGACY[h];
+  const two = h.split('/').slice(0, 2).join('/');
+  if (LEGACY[two] && LEGACY[two] !== two) h = LEGACY[two] + h.slice(two.length);
+  else if (LEGACY[h]) h = LEGACY[h];
   const [s, sub, id] = h.split('/');
   const sec = SECTIONS.find((x) => x.id === s);
   if (!sec) return { section: 'today', sub: '' };
@@ -42,6 +52,7 @@ export function toHash(r: Route): string {
   if (r.section === 'today') return '#today';
   const sec = SECTIONS.find((x) => x.id === r.section)!;
   const sub = r.sub || sec.subs[0]?.id;
+  if (!sub) return `#${r.section}`;
   if (r.section === 'data' && sub === 'yours') return '#data';
   return `#${r.section}/${sub}${r.id ? '/' + r.id : ''}`;
 }

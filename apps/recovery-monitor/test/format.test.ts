@@ -68,10 +68,14 @@ describe('dates and words', () => {
 
 describe('routes', () => {
   it('redirects old hashes', () => {
-    expect(toHash(parseHash('#markers'))).toBe('#insights/markers');
-    expect(toHash(parseHash('#sessions'))).toBe('#training/log');
+    expect(toHash(parseHash('#markers'))).toBe('#recovery/markers');
+    expect(toHash(parseHash('#sessions'))).toBe('#performance/log');
     expect(toHash(parseHash('#method'))).toBe('#data/method');
-    expect(toHash(parseHash('#plan'))).toBe('#training/plan');
+    expect(toHash(parseHash('#plan'))).toBe('#plan');
+    expect(toHash(parseHash('#training/plan'))).toBe('#plan');
+    expect(toHash(parseHash('#insights/markers/night_resp'))).toBe('#recovery/markers/night_resp');
+    expect(toHash(parseHash('#insights/recovery'))).toBe('#recovery/days');
+    expect(toHash(parseHash('#performance/run/1348'))).toBe('#performance/run/1348');
     expect(toHash(parseHash(''))).toBe('#today');
   });
   it('leaves sign-in redirects alone', () => {
@@ -81,7 +85,7 @@ describe('routes', () => {
     expect(parseHash('#access_token=abc').section).toBe('today');
   });
   it('keeps marker detail ids', () => {
-    expect(parseHash('#insights/markers/night_resp')).toEqual({ section: 'insights', sub: 'markers', id: 'night_resp' });
+    expect(parseHash('#recovery/markers/night_resp')).toEqual({ section: 'recovery', sub: 'markers', id: 'night_resp' });
     expect(toHash(parseHash('#data'))).toBe('#data');
   });
 });

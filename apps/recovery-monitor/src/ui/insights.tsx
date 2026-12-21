@@ -56,7 +56,7 @@ export function Markers({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
   useEffect(() => {
     if (id && !wide) window.scrollTo({ top: 0 });
   }, [id, wide]);
-  if (sel && !wide) return <MarkerDetail a={a} e={sel} onBack={() => go({ section: 'insights', sub: 'markers' })} />;
+  if (sel && !wide) return <MarkerDetail a={a} e={sel} onBack={() => go({ section: 'recovery', sub: 'markers' })} />;
   const shown = sel ?? (wide ? evals[0] : undefined);
   return (
     <div className={wide ? 'twopane' : 'stack'}>
@@ -80,7 +80,7 @@ export function Markers({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
               })
               .filter((x): x is NonNullable<typeof x> => !!x)}
             guide={(a.config as { evaluation: { dependableMinStdEffect: number } }).evaluation.dependableMinStdEffect}
-            onPick={(mid) => go({ section: 'insights', sub: 'markers', id: mid })}
+            onPick={(mid) => go({ section: 'recovery', sub: 'markers', id: mid })}
           />
           <p className="foot">Dots: average change in the expected direction, in units of usual variation (filled = dependable). Lines: 95% range.</p>
         </section>
@@ -92,7 +92,7 @@ export function Markers({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
               <ul className="rows">
                 {list.map((m) => (
                   <li key={m.id}>
-                    <button className={`row${shown?.id === m.id && wide ? ' sel' : ''}`} onClick={() => go({ section: 'insights', sub: 'markers', id: m.id })} aria-current={shown?.id === m.id && wide ? 'true' : undefined}>
+                    <button className={`row${shown?.id === m.id && wide ? ' sel' : ''}`} onClick={() => go({ section: 'recovery', sub: 'markers', id: m.id })} aria-current={shown?.id === m.id && wide ? 'true' : undefined}>
                       <span className="row-main">
                         <span className="row-title">{shortLabel(m.label)}</span>
                         <span className="row-sub">{plainLine(m)}</span>
@@ -142,7 +142,7 @@ function KeyFindings({ a, evals, go }: { a: Analysis; evals: MarkerEval[]; go: G
   const chips = (list: MarkerEval[]) => (
     <span className="namechips">
       {list.map((m) => (
-        <button key={m.id} className="namechip" onClick={() => go({ section: 'insights', sub: 'markers', id: m.id })}>
+        <button key={m.id} className="namechip" onClick={() => go({ section: 'recovery', sub: 'markers', id: m.id })}>
           {shortLabel(m.label)}
         </button>
       ))}
@@ -661,6 +661,34 @@ export function Trends({ a }: { a: Analysis }) {
             ariaLabel={`Easy-run heart rate at ${fixed(er.refSpeedKmh, 1)} km/h by month`}
           />
           <p className="foot">Model heart rate at the same speed, 30 minutes into the run, at your average temperature and humidity, plus each run's own deviation, averaged by month.</p>
+        </section>
+      )}
+      {a.load && a.load.length > 28 && (
+        <section className="card">
+          <div className="card-head">
+            <h3>Training load</h3>
+            <p className="sub">Load (TRIMP) over the last 7 days against your weekly average over the last 28. When the 7-day line runs well above the other, you have taken on more than usual.</p>
+          </div>
+          <TimeChart
+            series={[
+              { name: 'Last 7 days', points: a.load.slice(-365).map((d) => ({ x: dayFromIso(d.day), y: d.acute })), color: 'var(--cls-hard)', maxGap: 2 },
+              { name: 'Weekly average, 28 days', points: a.load.slice(-365).map((d) => ({ x: dayFromIso(d.day), y: Number.isFinite(d.chronic) ? d.chronic : null })), color: 'var(--s1)', maxGap: 2 },
+            ]}
+            unit="load per week"
+            decimals={0}
+            xTicks={monthTicks(dayFromIso(a.load.slice(-365)[0].day), dayFromIso(a.load[a.load.length - 1].day))}
+            xTickFmt={(x, first) => fmtMonth(isoFromDay(x), first)}
+            xTipFmt={(x) => fmtDate(isoFromDay(x), asOf)}
+            ariaLabel="Training load: last 7 days against the 28-day weekly average"
+          />
+          <div className="legend">
+            <span>
+              <i style={{ background: 'var(--cls-hard)' }} /> Last 7 days
+            </span>
+            <span>
+              <i style={{ background: 'var(--s1)' }} /> Weekly average, 28 days
+            </span>
+          </div>
         </section>
       )}
       {monthly('nightHr', 'night_hr', 'Sleeping heart rate', 'bpm', 1, undefined, 'Monthly average. Lower is usually better recovered.')}

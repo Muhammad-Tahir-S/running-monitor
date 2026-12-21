@@ -229,6 +229,8 @@ export interface Analysis {
   audit: Record<string, unknown>;
   refs: Record<string, number | string>;
   sessions: Session[];
+  /** training load by day: 7-day TRIMP (acute) and the weekly average over 28 days (chronic) */
+  load?: { day: string; acute: number; chronic: number; trimp: number }[];
   /** how each run went and how running is changing (descriptive only) */
   performance?: import('./performance').Performance;
   /** sessions before the analysis span (before the first night of marker data): volume and performance history only */

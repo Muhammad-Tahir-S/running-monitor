@@ -159,6 +159,8 @@ export function TimeChart(props: {
   highlightX?: number;
   defaultReadout?: ReactNode;
   xTicks?: number[];
+  yFmt?: (v: number) => string; // tick and readout format (e.g. pace as m:ss)
+  invert?: boolean; // larger values lower (pace: faster is higher)
 }) {
   const { series, decimals = 1 } = props;
   const wrap = useRef<HTMLDivElement>(null);
@@ -172,8 +174,9 @@ export function TimeChart(props: {
   y0 -= pad;
   y1 += pad;
   const sx = (x: number) => L + ((x - x0) / (x1 - x0)) * (W - L - R);
-  const sy = (y: number) => T + (1 - (y - y0) / (y1 - y0)) * (H - T - B);
+  const sy = (y: number) => T + (props.invert ? (y - y0) / (y1 - y0) : 1 - (y - y0) / (y1 - y0)) * (H - T - B);
   const { active, handlers } = useActive(xs, (x) => x, W, sx);
+  const yf = props.yFmt ?? ((v: number) => v.toFixed(decimals));
   if (!all.length)
     return (
       <div className="chart-empty" ref={wrap}>
@@ -206,7 +209,7 @@ export function TimeChart(props: {
           return p && p.y !== null && Number.isFinite(p.y) ? (
             <span key={s.name}>
               {' '}
-              · {s.name} <b>{p.y.toFixed(decimals)}</b>
+              · {s.name} <b>{yf(p.y)}</b>
             </span>
           ) : null;
         })}
@@ -218,7 +221,7 @@ export function TimeChart(props: {
     head: ['Date', ...series.map((s) => s.name)],
     rows: xs.map((x) => [props.xTipFmt(x), ...series.map((s) => {
       const p = s.points.find((q) => q.x === x);
-      return p && p.y !== null && Number.isFinite(p.y) ? p.y.toFixed(decimals) : '';
+      return p && p.y !== null && Number.isFinite(p.y) ? yf(p.y) : '';
     })]),
   };
   return (
@@ -234,7 +237,7 @@ export function TimeChart(props: {
           <g key={v}>
             <line x1={L} x2={W - R} y1={sy(v)} y2={sy(v)} className="grid" />
             <text x={L - 6} y={sy(v) + 4} className="tick" textAnchor="end">
-              {tick(v)}
+              {props.yFmt ? props.yFmt(v) : tick(v)}
             </text>
           </g>
         ))}

@@ -24,6 +24,7 @@ export interface RunPerf {
   sessionId: number;
   date: string;
   start: number;
+  time: string; // local start time, HH:MM
   cls: string;
   speedSource: 'samples' | 'gps' | 'none';
   durationMin: number;
@@ -385,6 +386,7 @@ export function analyzePerformance(raw: RawData, workouts: RawWorkout[], session
       sessionId: s.id,
       date: dayToIso(localDay(t0, w.off)),
       start: t0,
+      time: new Date((t0 + w.off * 60) * 1000).toISOString().slice(11, 16),
       cls: s.cls,
       speedSource,
       durationMin: w.durationMin,
@@ -537,4 +539,24 @@ export function analyzePerformance(raw: RawData, workouts: RawWorkout[], session
   }
 
   return { runs, records, peakSpeed, mmp, fatigue, weeks, months, trends, latest, zonesPct: p.zonePct };
+}
+
+/** Training load by day: the last 7 days' TRIMP (acute) and the weekly average of the last 28 days (chronic). */
+export function loadSeries(sessions: Session[]): { day: string; acute: number; chronic: number; trimp: number }[] {
+  const byDay = new Map<number, number>();
+  for (const s of sessions) if (s.cls !== 'other' && Number.isFinite(s.trimp) && s.trimp > 0) byDay.set(s.day, (byDay.get(s.day) ?? 0) + s.trimp);
+  if (!byDay.size) return [];
+  const days = [...byDay.keys()];
+  const d0 = Math.min(...days), d1 = Math.max(...days);
+  const out: { day: string; acute: number; chronic: number; trimp: number }[] = [];
+  for (let d = d0; d <= d1; d++) {
+    let a = 0, c = 0;
+    for (let k = 0; k < 28; k++) {
+      const v = byDay.get(d - k) ?? 0;
+      c += v;
+      if (k < 7) a += v;
+    }
+    out.push({ day: dayToIso(d), acute: Math.round(a * 10) / 10, chronic: d - d0 >= 27 ? Math.round((c / 4) * 10) / 10 : NaN, trimp: Math.round((byDay.get(d) ?? 0) * 10) / 10 });
+  }
+  return out;
 }

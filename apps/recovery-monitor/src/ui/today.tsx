@@ -9,6 +9,7 @@ import { Checks, Chip, ClassTag, Disclosure, Icon, StatusPill, TierTag } from '.
 import { RangeStrip, Spark } from './charts';
 import { KIND_SHORT, kindCls, planRows, statusChip, splitDetail, actualText, type PlanRow } from './plandays';
 import type { Go } from './route';
+import { LatestRunCard } from './performance';
 
 export const shortLabel = (l: string) => l.replace(' (ln RMSSD)', '').replace(' (ln SDNN, Apple)', ' (Apple SDNN)');
 
@@ -102,6 +103,9 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
       </section>
 
       <Week a={a} rows={rows} plan={plan} today={today} go={go} openUpdate={openUpdate} />
+      <div className="latest-wrap">
+        <LatestRunCard a={a} go={go} />
+      </div>
 
       <section className="card today-markers">
         <div className="card-head">
@@ -123,7 +127,7 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
             </ul>
           </>
         )}
-        <button className="textbtn" onClick={() => go({ section: 'insights', sub: 'markers' })}>
+        <button className="textbtn" onClick={() => go({ section: 'recovery', sub: 'markers' })}>
           All {a.evaluation.length} markers <Icon name="chev" size={16} />
         </button>
       </section>
@@ -174,7 +178,7 @@ function FlagRow({ a, f, go }: { a: Analysis; f: Status['flags'][number]; go: Go
   const vals = a.daily.slice(-21).map((d) => (typeof d[f.marker] === 'number' ? (d[f.marker] as number) : null));
   return (
     <li>
-      <button className="flagrow" onClick={() => go({ section: 'insights', sub: 'markers', id: f.marker })}>
+      <button className="flagrow" onClick={() => go({ section: 'recovery', sub: 'markers', id: f.marker })}>
         <span className="fr-name">
           {shortLabel(f.label)} <TierTag tier={f.tier} />
         </span>
@@ -324,7 +328,7 @@ function Week({ a, rows, plan, today, go, openUpdate }: { a: Analysis; rows: Pla
         </div>
       ))}
       {plan && (
-        <button className="textbtn" onClick={() => go({ section: 'training', sub: 'plan' })}>
+        <button className="textbtn" onClick={() => go({ section: 'plan' })}>
           Open plan <Icon name="chev" size={16} />
         </button>
       )}

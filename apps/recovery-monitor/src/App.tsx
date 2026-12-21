@@ -13,6 +13,9 @@ import { Markers, Recovery, Trends } from './ui/insights';
 import { Log, PlanView } from './ui/training';
 import { HowItWorks, YourData, useTheme } from './ui/data';
 import { SignIn, UpdatePanel, fileFromTransfer } from './ui/start';
+import { Progress as ProgressView, Records, RunView } from './ui/performance';
+import { Journal, type JournalStore } from './ui/journal';
+import { deleteJournalEntry, loadJournal, saveJournalEntry, type JournalEntry } from './app/cloud';
 
 declare global {
   interface Window {
@@ -53,7 +56,7 @@ async function analyseFile(file: File, plan: unknown, onProgress: (p: Progress) 
   });
 }
 
-const TAB_ICON: Record<Section, 'today' | 'training' | 'insights' | 'data'> = { today: 'today', training: 'training', insights: 'insights', data: 'data' };
+const TAB_ICON: Record<Section, 'today' | 'training' | 'insights' | 'data' | 'gauge'> = { today: 'today', recovery: 'insights', performance: 'gauge', plan: 'training', data: 'data' };
 
 /** The device's date, rechecked each minute. Used only to show how old the data is. */
 function useDeviceToday() {
@@ -236,7 +239,7 @@ export default function App() {
           await storePlan(validatePlan(j));
           setSheet(false);
           toast('Plan loaded');
-          go({ section: 'training', sub: 'plan' });
+          go({ section: 'plan' });
         }
         return;
       }
@@ -300,6 +303,14 @@ export default function App() {
     );
 
   const isCloud = cloudEnabled && user !== 'local';
+  // the journal lives in Supabase when signed in, on this device otherwise
+  const journalStore: JournalStore = isCloud
+    ? { load: loadJournal, save: (e) => saveJournalEntry((user as { id: string }).id, e), remove: deleteJournalEntry }
+    : {
+        load: async () => (await load<JournalEntry[]>(key('journal'))) ?? [],
+        save: async (e) => save(key('journal'), [...((await load<JournalEntry[]>(key('journal'))) ?? []).filter((x) => x.day !== e.day), e]),
+        remove: async (d) => save(key('journal'), ((await load<JournalEntry[]>(key('journal'))) ?? []).filter((x) => x.day !== d)),
+      };
   const planFile = (
     <input
       ref={planInput}
@@ -338,10 +349,10 @@ export default function App() {
   const asOf = a.generatedFor.asOf;
   const age = isoDiff(today, asOf);
   const sec = SECTIONS.find((s) => s.id === route.section)!;
-  const detailOnPhone = route.section === 'insights' && route.sub === 'markers' && !!route.id;
+  const detailOnPhone = route.section === 'recovery' && route.sub === 'markers' && !!route.id;
   const badge: Partial<Record<Section, boolean>> = {
     today: st.recommendation.level === 'red',
-    training: !![...(planResult?.todayItems ?? []), ...(planResult?.upcoming ?? [])].some((u) => u.warnings.length > 0),
+    plan: !![...(planResult?.todayItems ?? []), ...(planResult?.upcoming ?? [])].some((u) => u.warnings.length > 0),
   };
   const fresh = (
     <button className={`fresh ${age <= 0 ? 'good' : age >= 2 ? 'warn' : ''}`} onClick={() => setSheet(true)} aria-label={`Data to ${fmtDate(asOf, today)}. Update data`}>
@@ -396,10 +407,14 @@ export default function App() {
             </div>
           )}
           {route.section === 'today' && <Today a={a} plan={planResult} raw={plan} today={today} go={go} openUpdate={() => setSheet(true)} />}
-          {route.section === 'insights' && route.sub === 'markers' && <Markers a={a} id={route.id} go={go} />}
-          {route.section === 'insights' && route.sub === 'recovery' && <Recovery a={a} />}
-          {route.section === 'insights' && route.sub === 'trends' && <Trends a={a} />}
-          {route.section === 'training' && route.sub === 'plan' && (
+          {route.section === 'recovery' && route.sub === 'markers' && <Markers a={a} id={route.id} go={go} />}
+          {route.section === 'recovery' && route.sub === 'days' && <Recovery a={a} />}
+          {route.section === 'recovery' && route.sub === 'trends' && <Trends a={a} />}
+          {route.section === 'recovery' && route.sub === 'journal' && <Journal store={journalStore} today={today} />}
+          {route.section === 'performance' && route.sub === 'run' && <RunView a={a} id={route.id} go={go} />}
+          {route.section === 'performance' && route.sub === 'progress' && <ProgressView a={a} />}
+          {route.section === 'performance' && route.sub === 'records' && <Records a={a} go={go} />}
+          {route.section === 'plan' && (
             <PlanView
               a={a}
               plan={planResult}
@@ -414,7 +429,7 @@ export default function App() {
               openUpdate={() => setSheet(true)}
             />
           )}
-          {route.section === 'training' && route.sub === 'log' && <Log a={a} />}
+          {route.section === 'performance' && route.sub === 'log' && <Log a={a} />}
           {route.section === 'data' && route.sub === 'yours' && (
             <YourData
               a={a}

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CLASS_NAME, TIER_NAME, LEVEL_NAME, clsVar } from './format';
 
 type IconName =
-  | 'today' | 'training' | 'insights' | 'data' | 'chev' | 'back' | 'check' | 'alert' | 'x' | 'pause' | 'eye' | 'cal' | 'more' | 'upload' | 'thermo' | 'clip' | 'lock' | 'repeat' | 'device' | 'arrow-up' | 'info';
+  | 'today' | 'training' | 'insights' | 'data' | 'gauge' | 'journal' | 'chev' | 'back' | 'check' | 'alert' | 'x' | 'pause' | 'eye' | 'cal' | 'more' | 'upload' | 'thermo' | 'clip' | 'lock' | 'repeat' | 'device' | 'arrow-up' | 'info';
 
 const PATHS: Record<IconName, ReactNode> = {
   today: (
@@ -23,6 +23,19 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <ellipse cx="12" cy="6" rx="7.5" ry="3" />
       <path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6" />
+    </>
+  ),
+  gauge: (
+    <>
+      <path d="M4.5 17a8.5 8.5 0 1 1 15 0" />
+      <path d="m12 13 4-5" />
+      <circle cx="12" cy="13" r="1.5" />
+    </>
+  ),
+  journal: (
+    <>
+      <path d="M6 3.5h10.5a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6z" />
+      <path d="M6 3.5v17M9.5 8h6M9.5 11.5h6" />
     </>
   ),
   chev: <path d="m9 6 6 6-6 6" />,
@@ -356,5 +369,25 @@ export function Checks({ checks }: { checks: { label: string; target: string; ac
         </li>
       ))}
     </ul>
+  );
+}
+
+/** A small (i) button that opens a short explanation of the published rule behind a number, with its source. */
+export function InfoTip({ title, children, href, source }: { title: string; children: ReactNode; href?: string; source?: string }) {
+  return (
+    <details className="infotip">
+      <summary aria-label={`About ${title}`}>
+        <Icon name="info" size={16} />
+      </summary>
+      <div className="infotip-body" role="note">
+        <b>{title}</b>
+        <div>{children}</div>
+        {href && (
+          <a href={href} target="_blank" rel="noreferrer">
+            {source ?? 'Source'} ↗
+          </a>
+        )}
+      </div>
+    </details>
   );
 }

@@ -13,7 +13,7 @@ import { trackPlan, validatePlan, type Plan } from './plan';
 import { dayToIso, monthKey, weekStart } from './time';
 import { mean, median, quantile } from './stats';
 import { dataAvailable } from './available';
-import { analyzePerformance } from './performance';
+import { analyzePerformance, loadSeries } from './performance';
 
 function roundDeep<T>(x: T, d = 4): T {
   const f = 10 ** d;
@@ -367,6 +367,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     sessions,
     earlierSessions,
     available: dataAvailable(raw, kept),
+    load: loadSeries([...earlierSessions, ...sessions]),
     performance: analyzePerformance(raw, kept, [...earlierSessions, ...sessions], hr, gps, refs, c),
     markers: MARKERS,
     daily,

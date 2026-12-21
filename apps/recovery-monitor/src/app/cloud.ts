@@ -200,3 +200,29 @@ export async function loadAdviceLog(limit = 60): Promise<AdviceRow[]> {
   if (error) throw error;
   return (data ?? []) as AdviceRow[];
 }
+
+export interface JournalEntry {
+  day: string;
+  feeling: number | null;
+  soreness: number | null;
+  fatigue: number | null;
+  stress: number | null;
+  sick: boolean;
+  time_off: boolean;
+  note: string | null;
+  race: { km: number; sec: number; name?: string } | null;
+}
+const JOURNAL_COLS = 'day,feeling,soreness,fatigue,stress,sick,time_off,note,race';
+export async function loadJournal(): Promise<JournalEntry[]> {
+  const { data, error } = await sb().from('journal').select(JOURNAL_COLS).order('day', { ascending: false }).limit(1000);
+  if (error) throw error;
+  return (data ?? []) as JournalEntry[];
+}
+export async function saveJournalEntry(user_id: string, e: JournalEntry): Promise<void> {
+  const { error } = await sb().from('journal').upsert({ user_id, ...e, updated_at: new Date().toISOString() });
+  if (error) throw error;
+}
+export async function deleteJournalEntry(day: string): Promise<void> {
+  const { error } = await sb().from('journal').delete().eq('day', day);
+  if (error) throw error;
+}

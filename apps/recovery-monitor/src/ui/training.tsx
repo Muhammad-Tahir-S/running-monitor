@@ -318,7 +318,7 @@ export function Log({ a }: { a: Analysis }) {
         )}
         <Disclosure summary="How sessions are classified">
           <p className="foot">
-            Each workout is judged within its own activity (runs against runs, lifting against lifting). Hard: main-part heart rate at or above 80% of max for 15+ minutes, or 10+ minutes at 85% or more, or an effort score of 7+, or (runs) a peak at or above 88% of max with 3+ minutes faster than {fixed(a.refs.fastKmh, 1)} km/h. Long: 1.33 × your usual time or distance for that activity (and at least 45 min), or a long absolute time (runs: 75 min). Walks, yoga and stretching are not training unless they are hard or long. An activity only counts toward recovery once it has been shown to move your markers (see Insights › Recovery). {tidy(`max heart rate used: ${a.refs.hrMax} bpm (${a.refs.hrMaxNote})`)}.
+            Each workout is judged within its own activity (runs against runs, lifting against lifting). Hard: main-part heart rate at or above 80% of max for 15+ minutes, or 10+ minutes at 85% or more, or an effort score of 7+, or (runs) a peak at or above 88% of max with 3+ minutes faster than {fixed(a.refs.fastKmh, 1)} km/h. Long: 1.33 × your usual time or distance for that activity (and at least 45 min), or a long absolute time (runs: 75 min). Walks, yoga and stretching are not training unless they are hard or long. An activity only counts toward recovery once it has been shown to move your markers (see Recovery › Easy days). {tidy(`max heart rate used: ${a.refs.hrMax} bpm (${a.refs.hrMaxNote})`)}.
           </p>
         </Disclosure>
       </section>

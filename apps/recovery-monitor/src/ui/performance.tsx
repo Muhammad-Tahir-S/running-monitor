@@ -1,0 +1,578 @@
+// Performance: how each run went and how running is changing. Descriptive only: what happened and how it compares,
+// never advice. Every number comes from analysis.performance; a card appears only when its data exists.
+import { useMemo } from 'react';
+import type { Analysis } from '../engine/types';
+import type { Performance, RunPerf } from '../engine/performance';
+import { CLASS_NAME, dayFromIso, fixed, fmtDate, fmtMonth, isoFromDay, plural } from './format';
+import { ClassTag, Icon, InfoTip } from './kit';
+import { Bars, TimeChart } from './charts';
+import type { Go } from './route';
+
+const COUZENS_DEC = 'http://alancouzens.blogspot.com/2009/10/science-of-decoupling.html';
+const COUZENS_EF = 'https://alancouzens.com/blog/kona_conditions.html';
+const COUZENS_CURVE = 'https://alancouzens.com/endurancecorner/2015/09/fatigue-curves/';
+
+export const pace = (secKm: number) => {
+  if (!Number.isFinite(secKm) || secKm <= 0) return '—';
+  const s = Math.round(secKm);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+const kmhOf = (secKm: number) => (secKm > 0 ? 3600 / secKm : NaN);
+export const clock = (sec: number) => {
+  if (!Number.isFinite(sec)) return '—';
+  const s = Math.round(sec);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}` : `${m}:${String(r).padStart(2, '0')}`;
+};
+const shortSec = (sec: number) => (sec < 60 ? `${sec.toFixed(1)} s` : clock(sec));
+const ZONE_COLORS = ['var(--cls-easy)', 'var(--cls-long)', 'var(--cls-hardlong)', 'var(--warn)', 'var(--cls-hard)'];
+
+function perf(a: Analysis): Performance | null {
+  const p = a.performance;
+  return p && p.runs.length ? p : null;
+}
+
+function Empty({ text }: { text: string }) {
+  return (
+    <section className="card empty">
+      <Icon name="gauge" size={28} className="muted" />
+      <h3>No runs yet</h3>
+      <p className="foot">{text}</p>
+    </section>
+  );
+}
+
+/* ───────────────────────── Run ───────────────────────── */
+export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
+  const p = perf(a);
+  if (!p) return <Empty text="Performance appears once the export has a running workout." />;
+  const runs = p.runs;
+  const idx = Math.max(0, id ? runs.findIndex((r) => String(r.workoutId) === id) : runs.length - 1);
+  const r = runs[idx === -1 ? runs.length - 1 : idx];
+  const asOf = a.generatedFor.asOf;
+  const pick = (k: number) => go({ section: 'performance', sub: 'run', id: String(runs[k].workoutId) });
+  const isLatest = r === runs[runs.length - 1];
+  const records = p.records.filter((x) => x.workoutId === r.workoutId);
+  const recent = runs.slice(-60).reverse();
+  return (
+    <div className="stack">
+      <div className="runpick">
+        <button className="iconbtn" aria-label="Earlier run" disabled={idx <= 0} onClick={() => pick(idx - 1)}>
+          <Icon name="back" />
+        </button>
+        <select aria-label="Choose a run" value={r.workoutId} onChange={(e) => go({ section: 'performance', sub: 'run', id: e.target.value })}>
+          {(recent.includes(r) ? recent : [r, ...recent]).map((x) => (
+            <option key={x.workoutId} value={x.workoutId}>
+              {fmtDate(x.date, asOf)} · {fixed(x.distKm, 2)} km{x.runWalk ? ` · run–walk ${x.runWalk.kind}` : ''}
+            </option>
+          ))}
+        </select>
+        <button className="iconbtn" aria-label="Later run" disabled={idx >= runs.length - 1} onClick={() => pick(idx + 1)}>
+          <Icon name="chev" />
+        </button>
+      </div>
+
+      <section className="card">
+        <div className="card-head">
+          <div className="rowline wrap">
+            <h3>
+              {fmtDate(r.date, asOf)}, {r.time}
+            </h3>
+            <ClassTag cls={r.cls} />
+            {r.runWalk && <span className="tag">Run–walk {r.runWalk.kind}</span>}
+            {isLatest && <span className="tag">Latest run</span>}
+          </div>
+        </div>
+        <div className="statgrid">
+          <Stat label="Distance" value={`${fixed(r.distKm, 2)} km`} />
+          <Stat label="Time" value={clock(r.durationMin * 60)} sub={r.movingMin > 0 ? `${clock(r.movingMin * 60)} moving` : undefined} />
+          <Stat label="Pace" value={`${pace(r.paceSecKm)} /km`} sub={Number.isFinite(kmhOf(r.paceSecKm)) ? `${fixed(kmhOf(r.paceSecKm), 1)} km/h` : undefined} />
+          <Stat label="Heart rate" value={Number.isFinite(r.hrAvg) ? `${Math.round(r.hrAvg)} bpm` : ''} sub={Number.isFinite(r.hrMax) ? `max ${Math.round(r.hrMax)}` : undefined} />
+          <Stat label="Power" value={Number.isFinite(r.powerW) ? `${Math.round(r.powerW)} W` : ''} />
+          <Stat label="Efficiency" value={Number.isFinite(r.efSpeed) ? fixed(r.efSpeed, 2) : ''} sub="metres per beat" tip="ef" />
+          <Stat label="Decoupling" value={Number.isFinite(r.decSpeed) ? `${r.decSpeed >= 0 ? '+' : '−'}${Math.abs(r.decSpeed).toFixed(1)}%` : ''} sub={r.steady ? 'steady run' : 'not steady'} tip="dec" />
+          <Stat label="Elevation gain" value={Number.isFinite(r.elevM) ? `${Math.round(r.elevM)} m` : ''} />
+          <Stat label="Weather" value={Number.isFinite(r.tempC) ? `${Math.round(r.tempC)} °C` : ''} sub={Number.isFinite(r.humidity) ? `${Math.round(r.humidity)}% humidity` : undefined} />
+          <Stat label="Energy" value={Number.isFinite(r.kcal) ? `${Math.round(r.kcal)} kcal` : ''} />
+        </div>
+        {r.speedSource !== 'samples' && <p className="foot">{r.speedSource === 'gps' ? 'Pace from the GPS route (no running-speed samples for this run).' : 'No speed data for this run: totals only.'}</p>}
+      </section>
+
+      {isLatest && p.latest && p.latest.metrics.length > 0 && <Compare r={r} p={p} />}
+
+      {r.trace.min.length > 3 && <Traces r={r} />}
+
+      {r.zonesSec.some((x) => x > 0) && <Zones r={r} p={p} hrMax={Number(a.refs.hrMax)} />}
+
+      {r.splits.length > 0 && (
+        <section className="card flush">
+          <div className="card-head pad">
+            <h3>Kilometre splits</h3>
+          </div>
+          <div className="table-wrap">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Km</th>
+                  <th className="num">Time</th>
+                  <th className="num">Speed</th>
+                  <th className="num">Heart rate</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r.splits.map((s) => (
+                  <tr key={s.km}>
+                    <td>{s.km}</td>
+                    <td className="num">{clock(s.sec)}</td>
+                    <td className="num">{fixed(3600 / s.sec, 1)} km/h</td>
+                    <td className="num">{Number.isFinite(s.hr) ? Math.round(s.hr) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {r.runWalk && (
+        <section className="card flush">
+          <div className="card-head pad">
+            <h3>Run–walk: {plural(r.runWalk.pairs, 'piece')}</h3>
+            <p className="sub">
+              Run pieces at {pace(r.runWalk.runPaceSecKm)} /km and {Math.round(r.runWalk.runHr)} bpm on average. Heart rate falls {Math.round(r.runWalk.hrDrop)} bpm on each walk (run average to the walk's lowest).
+            </p>
+          </div>
+          <div className="table-wrap">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Piece</th>
+                  <th className="num">Run</th>
+                  <th className="num">Pace</th>
+                  <th className="num">Run HR</th>
+                  <th className="num">Walk low</th>
+                  <th className="num">Drop</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r.runWalk.pieces.map((x, i) => (
+                  <tr key={i}>
+                    <td>{i + 1}</td>
+                    <td className="num">{fixed(x.runMin, 1)} min</td>
+                    <td className="num">{pace(x.paceSecKm)}</td>
+                    <td className="num">{Number.isFinite(x.runHr) ? Math.round(x.runHr) : '—'}</td>
+                    <td className="num">{Number.isFinite(x.walkHrMin) ? Math.round(x.walkHrMin) : '—'}</td>
+                    <td className="num">{Number.isFinite(x.drop) ? Math.round(x.drop) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {(Number.isFinite(r.gctMs) || Number.isFinite(r.strideM) || Number.isFinite(r.voCm)) && (
+        <section className="card">
+          <div className="card-head">
+            <h3>Running form</h3>
+          </div>
+          <div className="statgrid">
+            <Stat label="Ground contact" value={Number.isFinite(r.gctMs) ? `${Math.round(r.gctMs)} ms` : ''} />
+            <Stat label="Stride length" value={Number.isFinite(r.strideM) ? `${fixed(r.strideM, 2)} m` : ''} />
+            <Stat label="Vertical bounce" value={Number.isFinite(r.voCm) ? `${fixed(r.voCm, 1)} cm` : ''} />
+          </div>
+        </section>
+      )}
+
+      {Object.keys(r.bestSec).length > 0 && (
+        <section className="card">
+          <div className="card-head">
+            <h3>Best efforts in this run</h3>
+            {records.length > 0 && <p className="sub">Records set in this run: {records.map((x) => x.label).join(', ')}.</p>}
+          </div>
+          <div className="statgrid">
+            {p.records
+              .filter((x) => Number.isFinite(r.bestSec[x.key]))
+              .map((x) => (
+                <Stat key={x.key} label={x.label} value={shortSec(r.bestSec[x.key])} sub={x.workoutId === r.workoutId ? 'record' : `record ${shortSec(x.sec)}`} />
+              ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function Stat({ label, value, sub, tip }: { label: string; value: string; sub?: string; tip?: 'ef' | 'dec' }) {
+  if (!value) return null;
+  return (
+    <div>
+      <span>
+        {label}
+        {tip === 'ef' && (
+          <InfoTip title="Efficiency factor" href={COUZENS_EF} source="Couzens, Kona conditions">
+            Speed in metres per minute divided by heart rate, on moving seconds. Compare it only between similar efforts: heat and hills lower it without any loss of fitness.
+          </InfoTip>
+        )}
+        {tip === 'dec' && (
+          <InfoTip title="Decoupling" href={COUZENS_DEC} source="Couzens, The Science of Decoupling">
+            How much speed per heartbeat fell from the first half of the run to the second. Within about ±5% on a steady run is normal tiredness; a larger swing either way is worth noticing. It means little on intervals.
+          </InfoTip>
+        )}
+      </span>
+      <b>{value}</b>
+      {sub && <em>{sub}</em>}
+    </div>
+  );
+}
+
+function Compare({ r, p }: { r: RunPerf; p: Performance }) {
+  const L = p.latest!;
+  const label: Record<string, string> = { paceSecKm: 'Pace', hrAvg: 'Heart rate', efSpeed: 'Efficiency', efPower: 'Power per beat', decSpeed: 'Decoupling (size)' };
+  const fmt = (k: string, v: number) => (k === 'paceSecKm' ? `${pace(v)} /km` : k === 'hrAvg' ? `${Math.round(v)} bpm` : k === 'decSpeed' ? `${v.toFixed(1)}%` : v.toFixed(2));
+  const word = (k: string, m: { higherIsBetter: boolean }) => (k === 'paceSecKm' ? 'faster than' : k === 'hrAvg' ? 'lower than' : k === 'decSpeed' ? 'steadier than' : m.higherIsBetter ? 'higher than' : 'lower than');
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h3>Against similar runs</h3>
+        <p className="sub">
+          {plural(L.peers, 'earlier run')} in the last 4 months of the same kind ({CLASS_NAME[r.cls]?.toLowerCase()}) and similar length.
+        </p>
+      </div>
+      <ul className="cmprows">
+        {L.metrics.map((m) => (
+          <li key={m.key}>
+            <b>{label[m.key] ?? m.key}</b>
+            <span className="num">
+              {fmt(m.key, m.value)} <span className="muted">· usual {fmt(m.key, m.peerMedian)}</span>
+            </span>
+            <span className="foot">
+              {word(m.key, m)} {Math.round(m.betterThanPct)}% of them
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Traces({ r }: { r: RunPerf }) {
+  const pts = (ys: (number | null)[]) => r.trace.min.map((x, i) => ({ x, y: ys[i] }));
+  const hasPower = r.trace.power.some((x) => x !== null);
+  const hasPace = r.trace.paceSecKm.some((x) => x !== null);
+  const tickMin = (x: number) => `${Math.round(x)} min`;
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h3>Minute by minute</h3>
+      </div>
+      {hasPace && (
+        <TimeChart
+          series={[{ name: 'Pace', points: pts(r.trace.paceSecKm), color: 'var(--s1)', maxGap: 2 }]}
+          unit="pace, min per km"
+          yFmt={pace}
+          invert
+          xTickFmt={tickMin}
+          xTipFmt={(x) => `${x.toFixed(1)} min`}
+          ariaLabel="Pace through the run"
+          height={160}
+        />
+      )}
+      {r.trace.hr.some((x) => x !== null) && (
+        <TimeChart
+          series={[{ name: 'Heart rate', points: pts(r.trace.hr), color: 'var(--cls-hard)', maxGap: 2 }]}
+          unit="heart rate, bpm"
+          decimals={0}
+          xTickFmt={tickMin}
+          xTipFmt={(x) => `${x.toFixed(1)} min`}
+          ariaLabel="Heart rate through the run"
+          height={160}
+        />
+      )}
+      {hasPower && (
+        <TimeChart
+          series={[{ name: 'Power', points: pts(r.trace.power), color: 'var(--cls-hardlong)', maxGap: 2 }]}
+          unit="power, W"
+          decimals={0}
+          xTickFmt={tickMin}
+          xTipFmt={(x) => `${x.toFixed(1)} min`}
+          ariaLabel="Power through the run"
+          height={160}
+        />
+      )}
+    </section>
+  );
+}
+
+function Zones({ r, p, hrMax }: { r: RunPerf; p: Performance; hrMax: number }) {
+  const total = r.zonesSec.reduce((x, y) => x + y, 0);
+  const edges = p.zonesPct.map((f) => Math.round(f * hrMax));
+  const names = [`Under ${edges[0]}`, ...edges.slice(0, -1).map((e, i) => `${e}–${edges[i + 1] - 1}`), `${edges[edges.length - 1]} and up`];
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h3>Time by heart rate</h3>
+        <p className="sub">Bands are 60, 70, 80 and 90% of your max heart rate ({Math.round(hrMax)} bpm).</p>
+      </div>
+      <div className="zonebar" role="img" aria-label={names.map((n, i) => `${n} bpm ${Math.round((100 * r.zonesSec[i]) / total)}%`).join(', ')}>
+        {r.zonesSec.map((s, i) => (s > 0 ? <i key={i} style={{ width: `${(100 * s) / total}%`, background: ZONE_COLORS[i] }} /> : null))}
+      </div>
+      <div className="zonekey">
+        {names.map((n, i) => (
+          <span key={n}>
+            <i style={{ background: ZONE_COLORS[i] }} />
+            {n} bpm: {clock(r.zonesSec[i])} ({Math.round((100 * r.zonesSec[i]) / total)}%)
+          </span>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* ───────────────────────── Progress ───────────────────────── */
+export function Progress({ a }: { a: Analysis }) {
+  const p = perf(a);
+  const asOf = a.generatedFor.asOf;
+  const data = useMemo(() => {
+    if (!p) return null;
+    const wk = p.weeks.slice(-52);
+    const mo = p.months;
+    const t = p.trends;
+    const x = (m: string) => dayFromIso(m + '-15');
+    const line = (get: (r: (typeof t)[number]) => number) => t.map((r) => ({ x: x(r.month), y: Number.isFinite(get(r)) ? get(r) : null }));
+    return { wk, mo, t, x, line };
+  }, [p]);
+  if (!p || !data) return <Empty text="Progress appears once the export has running workouts." />;
+  const { wk, mo, t, line } = data;
+  const thisWeek = wk[wk.length - 1], lastWeek = wk[wk.length - 2];
+  const avg4 = wk.slice(-5, -1).reduce((s, w) => s + w.runKm, 0) / Math.max(1, Math.min(4, wk.length - 1));
+  const mticks = t.map((r) => dayFromIso(r.month + '-01'));
+  const monthTick = (x: number, first: boolean) => fmtMonth(isoFromDay(x), first);
+  const monthTip = (x: number) => fmtMonth(isoFromDay(x), true);
+  const weekTick = (k: string, first: boolean) => {
+    const i = wk.findIndex((w) => w.key === k);
+    return i === 0 || wk[i - 1].key.slice(0, 7) !== k.slice(0, 7) ? fmtMonth(isoFromDay(dayFromIso(k) + 6), first) : '';
+  };
+  const has = (get: (r: (typeof t)[number]) => number) => t.filter((r) => Number.isFinite(get(r))).length >= 2;
+  return (
+    <div className="stack">
+      <section className="card">
+        <div className="card-head">
+          <h3>Mileage</h3>
+        </div>
+        <div className="headline-num">
+          <span>
+            <b className="num">{fixed(thisWeek?.runKm ?? 0, 1)} km</b> <span className="muted">this week</span>
+          </span>
+          <span className="muted">
+            last week {fixed(lastWeek?.runKm ?? 0, 1)} km · 4-week average {fixed(avg4, 1)} km
+          </span>
+        </div>
+        <Bars
+          data={wk.map((w) => ({ x: w.key, value: w.runKm, sub: `${plural(w.runs, 'run')} · ${Math.round(w.runMin)} min · longest ${fixed(w.longestKm, 1)} km` }))}
+          unit="km per week"
+          decimals={1}
+          xTickFmt={weekTick}
+          xTipFmt={(x) => `Week of ${fmtDate(x, asOf, { weekday: false })}`}
+          highlight={thisWeek?.key}
+          ariaLabel="Running distance per week for the last year"
+        />
+      </section>
+      {mo.length > 2 && (
+        <section className="card">
+          <div className="card-head">
+            <h3>Distance by month</h3>
+            <p className="sub">Every run in the export, including those before the watch.</p>
+          </div>
+          <Bars
+            data={mo.map((m) => ({ x: m.key, value: m.runKm, sub: `${plural(m.runs, 'run')} · ${Math.round(m.runMin / 60)} h` }))}
+            unit="km per month"
+            decimals={0}
+            xTickFmt={(x, first) => (x.endsWith('-01') || first ? fmtMonth(x + '-01', true) : '')}
+            xTipFmt={(x) => fmtMonth(x + '-01', true)}
+            ariaLabel="Running distance per month"
+          />
+        </section>
+      )}
+      {has((r) => r.efSpeed) && (
+        <section className="card">
+          <div className="card-head">
+            <div className="rowline">
+              <h3>Efficiency on easy runs</h3>
+              <InfoTip title="Comparing like with like" href={COUZENS_EF} source="Couzens, Kona conditions">
+                Efficiency only means something between similar efforts, so this uses steady easy runs only. Higher is better. Hot months can read lower without any loss of fitness.
+              </InfoTip>
+            </div>
+            <p className="sub">Metres per heartbeat, monthly median of steady easy runs.</p>
+          </div>
+          <TimeChart series={[{ name: 'Efficiency', points: line((r) => r.efSpeed), style: 'line-dots', color: 'var(--s1)', maxGap: 45 }]} unit="metres per beat" decimals={2} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Efficiency on easy runs by month" />
+          {has((r) => r.efPower) && (
+            <TimeChart series={[{ name: 'Power per beat', points: line((r) => r.efPower), style: 'line-dots', color: 'var(--cls-hardlong)', maxGap: 45 }]} unit="watts per beat" decimals={2} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Power per beat on easy runs by month" />
+          )}
+        </section>
+      )}
+      {has((r) => r.easyPaceSecKm) && (
+        <section className="card">
+          <div className="card-head">
+            <h3>Easy runs: pace and heart rate</h3>
+            <p className="sub">Monthly median of steady easy runs.</p>
+          </div>
+          <TimeChart series={[{ name: 'Pace', points: line((r) => r.easyPaceSecKm), style: 'line-dots', color: 'var(--s1)', maxGap: 45 }]} unit="pace, min per km" yFmt={pace} invert xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Easy-run pace by month" />
+          <TimeChart series={[{ name: 'Heart rate', points: line((r) => r.easyHr), style: 'line-dots', color: 'var(--cls-hard)', maxGap: 45 }]} unit="bpm" decimals={0} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Easy-run heart rate by month" />
+        </section>
+      )}
+      {has((r) => r.decSpeed) && (
+        <section className="card">
+          <div className="card-head">
+            <div className="rowline">
+              <h3>Durability</h3>
+              <InfoTip title="Decoupling on long steady runs" href={COUZENS_DEC} source="Couzens, The Science of Decoupling">
+                Steady runs of 40 minutes or more. Inside about ±5% means pace and heart rate stayed together to the end.
+              </InfoTip>
+            </div>
+            <p className="sub">Decoupling, monthly median of steady runs of 40 minutes or more. The band is ±5%.</p>
+          </div>
+          <TimeChart series={[{ name: 'Decoupling', points: line((r) => r.decSpeed), style: 'line-dots', color: 'var(--s1)', maxGap: 45 }]} band={{ lo: -5, hi: 5, label: '±5%' }} refs={[{ y: 0, label: '0' }]} unit="% decoupling" decimals={1} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Decoupling on long steady runs by month" />
+        </section>
+      )}
+      {has((r) => r.gctMs) && (
+        <section className="card">
+          <div className="card-head">
+            <h3>Running form</h3>
+            <p className="sub">Monthly median of every run with these readings.</p>
+          </div>
+          <TimeChart series={[{ name: 'Ground contact', points: line((r) => r.gctMs), style: 'line-dots', color: 'var(--s1)', maxGap: 45 }]} unit="ground contact, ms" decimals={0} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Ground contact time by month" />
+          {has((r) => r.strideM) && <TimeChart series={[{ name: 'Stride', points: line((r) => r.strideM), style: 'line-dots', color: 'var(--cls-long)', maxGap: 45 }]} unit="stride length, m" decimals={2} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Stride length by month" />}
+          {has((r) => r.voCm) && <TimeChart series={[{ name: 'Bounce', points: line((r) => r.voCm), style: 'line-dots', color: 'var(--cls-hardlong)', maxGap: 45 }]} unit="vertical bounce, cm" decimals={1} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Vertical oscillation by month" />}
+        </section>
+      )}
+    </div>
+  );
+}
+
+/* ───────────────────────── Records ───────────────────────── */
+export function Records({ a, go }: { a: Analysis; go: Go }) {
+  const p = perf(a);
+  if (!p) return <Empty text="Records appear once the export has running workouts." />;
+  const asOf = a.generatedFor.asOf;
+  const f = p.fatigue.speed;
+  return (
+    <div className="stack">
+      <section className="card flush">
+        <div className="card-head pad">
+          <h3>Best times</h3>
+          <p className="sub">Short efforts come from Apple's running-speed samples, with no walking inside them. From 1 km up, a whole run that covers the distance also counts.</p>
+        </div>
+        <div className="table-wrap">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Distance</th>
+                <th className="num">Time</th>
+                <th className="num">Pace</th>
+                <th>Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {p.records.map((r) => (
+                <tr key={r.key}>
+                  <td>{r.label}</td>
+                  <td className="num">{shortSec(r.sec)}</td>
+                  <td className="num">
+                    {pace(r.paceSecKm)} /km
+                    <div className="muted foot">{fixed(kmhOf(r.paceSecKm), 1)} km/h</div>
+                  </td>
+                  <td>
+                    <button className="textbtn small" onClick={() => go({ section: 'performance', sub: 'run', id: String(r.workoutId) })}>
+                      {fmtDate(r.date, asOf, { weekday: false })}
+                    </button>
+                    {r.source === 'whole run' && <div className="muted foot">whole run</div>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {p.peakSpeed && (
+          <p className="foot pad-x">
+            Peak speed: {fixed(p.peakSpeed.kmh, 1)} km/h on {fmtDate(p.peakSpeed.date, asOf)} (one sample).
+          </p>
+        )}
+      </section>
+      {p.mmp.some((m) => Number.isFinite(m.speedKmh)) && (
+        <section className="card flush">
+          <div className="card-head pad">
+            <div className="rowline">
+              <h3>Best for each duration</h3>
+              <InfoTip title="Fatigue curve" href={COUZENS_CURVE} source="Couzens, Fatigue Curves">
+                Your best average speed for each length of effort, fitted as a straight line on log scales. The fall when the duration doubles describes how well you hold pace; smaller is flatter.
+              </InfoTip>
+            </div>
+            {f && (
+              <p className="sub">
+                When the effort doubles in length, your best speed falls about {f.fadePct.toFixed(0)}%. The fitted 1-hour pace is {pace(3600 / f.hourValue)} /km.
+              </p>
+            )}
+          </div>
+          <div className="table-wrap">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Duration</th>
+                  <th className="num">Pace</th>
+                  <th className="num">Speed</th>
+                  <th className="num">Power</th>
+                </tr>
+              </thead>
+              <tbody>
+                {p.mmp.map((m) => (
+                  <tr key={m.min}>
+                    <td>{m.min} min</td>
+                    <td className="num">{pace(3600 / m.speedKmh)} /km</td>
+                    <td className="num">{fixed(m.speedKmh, 1)} km/h</td>
+                    <td className="num">{Number.isFinite(m.powerW) ? `${Math.round(m.powerW)} W` : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="foot pad-x">Stops count as zero speed, so a window never joins two efforts across a walk.</p>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** Compact card for Today: the latest run and how it compares. */
+export function LatestRunCard({ a, go }: { a: Analysis; go: Go }) {
+  const p = perf(a);
+  if (!p) return null;
+  const r = p.runs[p.runs.length - 1];
+  const asOf = a.generatedFor.asOf;
+  const pc = p.latest?.metrics.find((m) => m.key === 'paceSecKm');
+  const ef = p.latest?.metrics.find((m) => m.key === 'efSpeed');
+  return (
+    <section className="card">
+      <button className="row flushrow" onClick={() => go({ section: 'performance', sub: 'run', id: String(r.workoutId) })}>
+        <span className="row-main">
+          <span className="row-title">
+            Latest run · {fmtDate(r.date, asOf)}
+            {r.runWalk ? ` · run–walk ${r.runWalk.kind}` : ''}
+          </span>
+          <span className="headline-num">
+            <b className="num">{fixed(r.distKm, 2)} km</b>
+            <span className="muted num">
+              {clock(r.durationMin * 60)} · {pace(r.paceSecKm)} /km{Number.isFinite(r.hrAvg) ? ` · ${Math.round(r.hrAvg)} bpm` : ''}
+            </span>
+          </span>
+          {(pc || ef) && (
+            <span className="row-sub">
+              {[pc && `Pace faster than ${Math.round(pc.betterThanPct)}% of similar runs`, ef && `efficiency higher than ${Math.round(ef.betterThanPct)}%`].filter(Boolean).join('; ')}.
+            </span>
+          )}
+        </span>
+        <Icon name="chev" size={16} className="muted" />
+      </button>
+    </section>
+  );
+}
