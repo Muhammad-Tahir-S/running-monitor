@@ -214,7 +214,7 @@ function MarkersTile({ flags, onOpen }: { flags: Flag[]; onOpen: () => void }) {
           {normal}/{flags.length}
         </b>
       </span>
-      <span className="segbar" aria-hidden="true">
+      <span className="mk-seg" aria-hidden="true">
         {flags.map((f) => (
           <i key={f.marker} style={{ background: LEVEL_TONE[f.level], opacity: f.tier === 'dependable' ? 1 : 0.55 }} />
         ))}

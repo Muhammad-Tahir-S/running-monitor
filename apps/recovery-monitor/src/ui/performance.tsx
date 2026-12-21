@@ -63,7 +63,7 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
         <select aria-label="Choose a run" value={r.workoutId} onChange={(e) => go({ section: 'performance', sub: 'run', id: e.target.value })}>
           {(recent.includes(r) ? recent : [r, ...recent]).map((x) => (
             <option key={x.workoutId} value={x.workoutId}>
-              {fmtDate(x.date, asOf)} · {fixed(x.distKm, 2)} km{x.runWalk ? ` · run–walk ${x.runWalk.kind}` : ''}
+              {fmtDate(x.date, asOf)} · {fixed(x.distKm, 2)} km{x.runWalk ? ` · ${x.runWalk.kind}` : ''}
             </option>
           ))}
         </select>

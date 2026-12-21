@@ -2793,12 +2793,12 @@ button.gtile {
 .ring .ring-bg {
   stroke: var(--line-2);
 }
-.segbar {
+.mk-seg {
   display: flex;
   gap: 3px;
   height: 8px;
 }
-.segbar i {
+.mk-seg i {
   display: block;
   flex: 1;
   height: 8px;
@@ -2989,4 +2989,17 @@ button.gtile {
   display: block;
   height: 100%;
   border-radius: 3px;
+}
+
+/* log rows: the date never wraps; the right-hand figures give way first */
+.loglist .rowline.between > .rowline > b:first-child {
+  white-space: nowrap;
+}
+.loglist .rowline.between > .num {
+  text-align: right;
+}
+/* chip rows that scroll sideways fade at the edge, so it's clear there is more */
+.fchips {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 }
