@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deviation, fmtDate, levelWord, relDays, splitAdvice, tidy } from '../src/ui/format';
-import { parseHash, toHash } from '../src/ui/route';
+import { isAuthHash, parseHash, toHash } from '../src/ui/route';
 
 const REF = '2026-12-20';
 
@@ -73,6 +73,12 @@ describe('routes', () => {
     expect(toHash(parseHash('#method'))).toBe('#data/method');
     expect(toHash(parseHash('#plan'))).toBe('#training/plan');
     expect(toHash(parseHash(''))).toBe('#today');
+  });
+  it('leaves sign-in redirects alone', () => {
+    expect(isAuthHash('#access_token=abc&expires_in=3600&refresh_token=def&type=magiclink')).toBe(true);
+    expect(isAuthHash('#error=access_denied&error_code=otp_expired')).toBe(true);
+    expect(isAuthHash('#insights/markers')).toBe(false);
+    expect(parseHash('#access_token=abc').section).toBe('today');
   });
   it('keeps marker detail ids', () => {
     expect(parseHash('#insights/markers/night_resp')).toEqual({ section: 'insights', sub: 'markers', id: 'night_resp' });

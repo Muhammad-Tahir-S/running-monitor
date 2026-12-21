@@ -7,7 +7,7 @@ import type { Progress } from './app/runAnalysis';
 import { cloudEnabled, currentSession, onAuthChange, loadAnalysis, loadPlan, saveAnalysis, savePlan, signOut } from './app/cloud';
 import { deviceToday, fmtDate, isoDiff } from './ui/format';
 import { Icon, Logo, Segmented, Sheet, Toast } from './ui/kit';
-import { SECTIONS, parseHash, toHash, type Go, type Route, type Section } from './ui/route';
+import { SECTIONS, isAuthHash, parseHash, toHash, type Go, type Route, type Section } from './ui/route';
 import { Today } from './ui/today';
 import { Markers, Recovery, Trends } from './ui/insights';
 import { Log, PlanView } from './ui/training';
@@ -92,7 +92,7 @@ export default function App() {
   // routing: canonical hashes, legacy redirects, back button
   useEffect(() => {
     const canon = toHash(parseHash(location.hash));
-    if (location.hash && location.hash !== canon) history.replaceState(null, '', canon);
+    if (location.hash && !isAuthHash(location.hash) && location.hash !== canon) history.replaceState(null, '', canon);
     const on = () => setRoute(parseHash(location.hash));
     addEventListener('hashchange', on);
     return () => removeEventListener('hashchange', on);
@@ -100,7 +100,7 @@ export default function App() {
   const go: Go = (r) => {
     const next = parseHash(toHash({ sub: '', ...r }));
     const h = toHash(next);
-    if (h !== location.hash) {
+    if (h !== location.hash && !isAuthHash(location.hash)) {
       try {
         history.pushState(null, '', h);
       } catch {
