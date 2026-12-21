@@ -3,15 +3,22 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 
 const calls: { table: string; op: string; rows: Record<string, unknown>[]; opts?: unknown }[] = [];
+const stored: Record<string, Record<string, unknown>[]> = {};
 function table(name: string) {
   const q: Record<string, unknown> = {};
   const done = (data: unknown) => Object.assign(Promise.resolve({ data, error: null }), q);
   Object.assign(q, {
     upsert: (rows: unknown, opts?: unknown) => {
-      calls.push({ table: name, op: 'upsert', rows: (Array.isArray(rows) ? rows : [rows]) as Record<string, unknown>[], opts });
+      const rs = (Array.isArray(rows) ? rows : [rows]) as Record<string, unknown>[];
+      calls.push({ table: name, op: 'upsert', rows: rs, opts });
+      (stored[name] ||= []).push(...rs);
       return Object.assign(done(null), { select: () => ({ single: () => Promise.resolve({ data: { id: 7 }, error: null }) }) });
     },
-    select: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }), eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }),
+    select: () => ({
+      maybeSingle: () => Promise.resolve({ data: null, error: null }),
+      eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }),
+      range: (a: number, b: number) => Promise.resolve({ data: (stored[name] ?? []).slice(a, b + 1), error: null }),
+    }),
   });
   return q;
 }
@@ -20,8 +27,8 @@ vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ from: table, au
 const COLS: Record<string, string[]> = {
   exports: ['user_id', 'input_fingerprint', 'as_of', 'engine_version', 'config_hash', 'file_name', 'file_bytes'],
   analyses_v2: ['user_id', 'export_id', 'as_of', 'engine_version', 'config_hash', 'result', 'updated_at'],
-  daily_facts: ['user_id', 'day', 'facts', 'export_id'],
-  sessions: ['user_id', 'started_at', 'day', 'cls', 'run_min', 'run_km', 'hr_avg', 'trimp', 'detail', 'export_id'],
+  daily_facts: ['user_id', 'day', 'facts', 'hash', 'export_id'],
+  sessions: ['user_id', 'started_at', 'day', 'cls', 'run_min', 'run_km', 'hr_avg', 'trimp', 'detail', 'hash', 'export_id'],
   advice_log: ['user_id', 'as_of', 'engine_version', 'config_hash', 'level', 'advice', 'reasons', 'flags', 'export_id'],
 };
 const REQUIRED: Record<string, string[]> = {
@@ -53,5 +60,11 @@ describe.skipIf(!existsSync(SAMPLE))('saveAnalysis payloads', () => {
     const ses = calls.filter((c) => c.table === 'sessions').flatMap((c) => c.rows);
     expect(new Set(ses.map((d) => d.started_at)).size).toBe(ses.length);
     expect(JSON.stringify(calls.find((c) => c.table === 'analyses_v2')!.rows[0]).length).toBeLessThan(2_000_000);
+  });
+  it('uploads nothing again when the same analysis is saved twice', async () => {
+    const { saveAnalysis } = await import('../src/app/cloud');
+    const a = JSON.parse(readFileSync(SAMPLE, 'utf8'));
+    const r = await saveAnalysis('u-1', a, { name: 'export.zip', size: 1 });
+    expect(r.uploaded).toEqual({ days: 0, sessions: 0 });
   });
 });

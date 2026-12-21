@@ -4,6 +4,7 @@
 import { createClient, type SupabaseClient, type Session as AuthSession } from '@supabase/supabase-js';
 import type { Analysis } from '../engine/types';
 import type { Plan } from '../engine/plan';
+import { hashString } from '../engine/stats';
 import { ENGINE_VERSION } from '../engine/config';
 
 // The publishable key is meant to be public; access is enforced by row-level security in the database.
@@ -84,6 +85,20 @@ export async function savePlan(user_id: string, plan: Plan | null): Promise<void
   if (error) throw error;
 }
 
+/** Every row of a column pair for this user, paged (the API returns at most 1,000 rows per request). */
+async function allRows(table: string, cols: string): Promise<Record<string, string | null>[]> {
+  const out: Record<string, string | null>[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb().from(table).select(cols).range(from, from + 999);
+    if (error) throw error;
+    out.push(...((data ?? []) as unknown as Record<string, string | null>[]));
+    if (!data || data.length < 1000) return out;
+  }
+}
+
+/** A short hash of a row's content, so unchanged rows are not uploaded again. */
+export const rowHash = (x: unknown) => hashString(JSON.stringify(x)).toString(36);
+
 function chunks<T>(xs: T[], n: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n));
@@ -95,7 +110,7 @@ function chunks<T>(xs: T[], n: number): T[][] {
  * so loading an older export never overwrites newer results. Daily values and sessions are upserted; the advice
  * for the export's last day is added to the add-only log.
  */
-export async function saveAnalysis(user_id: string, a: Analysis, file?: { name: string; size: number }): Promise<{ replacedLatest: boolean }> {
+export async function saveAnalysis(user_id: string, a: Analysis, file?: { name: string; size: number }): Promise<{ replacedLatest: boolean; uploaded: { days: number; sessions: number } }> {
   const c = sb();
   const meta = { user_id, input_fingerprint: a.inputFingerprint, as_of: a.generatedFor.asOf, engine_version: a.engineVersion, config_hash: a.configHash };
   const ex = await c
@@ -122,16 +137,24 @@ export async function saveAnalysis(user_id: string, a: Analysis, file?: { name: 
     if (r.error) throw r.error;
   }
 
-  const days = a.daily.map((d) => {
-    const { day, ...facts } = d as Record<string, unknown> & { day: string };
-    return { user_id, day, facts, export_id };
-  });
+  // only rows whose content changed since the last upload are sent
+  const [haveDays, haveSessions] = await Promise.all([allRows('daily_facts', 'day,hash'), allRows('sessions', 'started_at,hash')]);
+  const dayHash = new Map(haveDays.map((r) => [String(r.day), r.hash]));
+  const sessHash = new Map(haveSessions.map((r) => [new Date(String(r.started_at)).toISOString(), r.hash]));
+  const days = a.daily
+    .map((d) => {
+      const { day, ...facts } = d as Record<string, unknown> & { day: string };
+      return { user_id, day, facts, hash: rowHash(facts), export_id };
+    })
+    .filter((r) => dayHash.get(r.day) !== r.hash);
   for (const part of chunks(days, 500)) {
     const r = await c.from('daily_facts').upsert(part, { onConflict: 'user_id,day' });
     if (r.error) throw r.error;
   }
-  const sessions = a.sessions.map((s) => ({
+  const sessions = [...(a.earlierSessions ?? []), ...a.sessions]
+    .map((s) => ({
     user_id,
+    hash: rowHash(s),
     started_at: new Date(s.start * 1000).toISOString(),
     day: s.date,
     cls: s.cls,
@@ -141,7 +164,8 @@ export async function saveAnalysis(user_id: string, a: Analysis, file?: { name: 
     trimp: Number.isFinite(s.trimp) ? s.trimp : null,
     detail: s,
     export_id,
-  }));
+  }))
+    .filter((r) => sessHash.get(r.started_at) !== r.hash);
   for (const part of chunks(sessions, 300)) {
     const r = await c.from('sessions').upsert(part, { onConflict: 'user_id,started_at' });
     if (r.error) throw r.error;
@@ -162,7 +186,7 @@ export async function saveAnalysis(user_id: string, a: Analysis, file?: { name: 
     { onConflict: 'user_id,as_of,engine_version,config_hash', ignoreDuplicates: true },
   );
   if (log.error) throw log.error;
-  return { replacedLatest };
+  return { replacedLatest, uploaded: { days: days.length, sessions: sessions.length } };
 }
 
 export interface AdviceRow {
