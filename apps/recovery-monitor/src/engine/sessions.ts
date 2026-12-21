@@ -146,7 +146,24 @@ export function buildSessions(
   };
 
   // 3. per-session metrics
-  const sessions: Session[] = groups.map((g, id) => {
+  /** Apple's average and peak heart rate, or, when a workout has dense samples but no such statistic, the same
+   * figures from the samples (time-weighted, as for TRIMP). */
+  const withHrStats = (w: RawWorkout): RawWorkout => {
+    if (Number.isFinite(w.hrAvg)) return w;
+    const a = lowerBound(hr.t, w.t), b = lowerBound(hr.t, w.t2 + 1);
+    const inst = Array.from(hr.span.subarray(a, b)).filter((x) => x < 5).length;
+    if (!(w.durationMin > 0 && inst / w.durationMin >= 4)) return w;
+    let sum = 0, tot = 0, peak = -Infinity;
+    for (let i = a; i < b; i++) {
+      const dt = Math.min(i + 1 < b ? hr.t[i + 1] - hr.t[i] : 5, 30);
+      sum += hr.v[i] * dt;
+      tot += dt;
+      peak = Math.max(peak, hr.v[i]);
+    }
+    return tot > 0 ? { ...w, hrAvg: sum / tot, hrMax: peak } : w;
+  };
+  const sessions: Session[] = groups.map((g0, id) => {
+    const g = g0.map(withHrStats);
     const runs = g.filter((w) => w.type === 'Running');
     const runMin = runs.reduce((s, w) => s + w.durationMin, 0);
     const withHr = runs.filter((w) => Number.isFinite(w.hrAvg));
@@ -203,7 +220,7 @@ export function buildSessions(
     let trimp = 0, trimpSource: Session['trimpSource'] = 'none', hrMode: Session['hrMode'] = 'none';
     const minAbove: Record<string, number> = {};
     const fracs = [0.75, 0.8, 0.85, 0.9];
-    let denseAll = true, anyHr = false;
+    let denseAll = true, anyHr = false, anyDense = false;
     const hists = new Map<number, number[]>();
     const partTrimp = new Map<number, number>();
     for (const w of g) {
@@ -213,6 +230,7 @@ export function buildSessions(
       const dense = w.durationMin > 0 && inst / w.durationMin >= 4;
       if (dense) {
         anyHr = true;
+        anyDense = true;
         const secs = new Map<number, number>();
         let tr = 0;
         for (let i = a; i < b; i++) {
@@ -242,10 +260,11 @@ export function buildSessions(
       }
     }
     if (anyHr) {
-      trimpSource = denseAll ? 'samples' : 'workout-average';
+      trimpSource = denseAll ? 'samples' : anyDense ? 'mixed' : 'workout-average';
       hrMode = denseAll ? 'dense' : 'averaged';
     }
-    if (hrMode !== 'dense') for (const k of Object.keys(minAbove)) delete minAbove[k];
+    // minutes above thresholds come from the parts with dense samples only; in a mixed session they are a lower
+    // bound, which is still enough for the intensity criterion to fire
     // dominant activity group and its own minutes, distance and heart rate
     const effs = new Map(g.map((w) => [w.id, effortFor(w)]));
     const mins = new Map<ActivityGroup, number>();
@@ -258,9 +277,13 @@ export function buildSessions(
     const gw = g.filter((w) => groupOf(w.type) === group);
     const gwHr = gw.filter((w) => Number.isFinite(w.hrAvg));
     const groupMain = [...gwHr].sort((x, y) => y.durationMin - x.durationMin || x.id - y.id)[0];
-    const groupMin = group === 'run' ? runMin : gw.reduce((s2, w) => s2 + w.durationMin, 0);
+    // runs use the GPS-checked running figures; other run-group types (track and field, wheelchair run pace) add theirs
+    const runOther = gw.filter((w) => w.type !== 'Running');
+    const otherKm = runOther.map((w) => w.distKm).filter(Number.isFinite);
+    const groupMin = group === 'run' ? runMin + runOther.reduce((s2, w) => s2 + w.durationMin, 0) : gw.reduce((s2, w) => s2 + w.durationMin, 0);
     const gKm = gw.map((w) => w.distKm).filter(Number.isFinite);
-    const groupKm = group === 'run' ? runKm : gKm.length ? gKm.reduce((x, y) => x + y, 0) : NaN;
+    const groupKm = group === 'run' ? runKm + otherKm.reduce((x, y) => x + y, 0) : gKm.length ? gKm.reduce((x, y) => x + y, 0) : NaN;
+    const mainRun = main ?? [...runOther.filter((w) => Number.isFinite(w.hrAvg))].sort((x, y) => y.durationMin - x.durationMin || x.id - y.id)[0];
     const effList = g.filter((w) => groupOf(w.type) !== 'recovery').map((w) => effs.get(w.id)!).filter((e) => e.src !== 'none');
     const effBest = effList.sort((x, y) => (x.src === y.src ? y.v - x.v : x.src === 'you' ? -1 : 1))[0];
     const first = g[0];
@@ -287,7 +310,8 @@ export function buildSessions(
       runMin,
       runKm,
       runHrAvg,
-      mainHrAvg: group === 'run' ? (main ? main.hrAvg : NaN) : groupMain ? groupMain.hrAvg : NaN,
+      mainHrAvg: group === 'run' ? (mainRun ? mainRun.hrAvg : NaN) : groupMain ? groupMain.hrAvg : NaN,
+      mainMin: group === 'run' ? (mainRun ? mainRun.durationMin : NaN) : groupMain ? groupMain.durationMin : NaN,
       runHrMax,
       fastMin: fastSec / 60,
       best60Kmh: best60 * 3.6,
@@ -340,7 +364,7 @@ export function buildSessions(
       s.cls = s.group === 'walk' ? 'other' : 'nodata';
       continue;
     }
-    s.crit.sustained = Number.isFinite(s.mainHrAvg) && s.mainHrAvg >= k.sustainedHrFrac * hrMax && s.groupMin >= k.sustainedMinMin;
+    s.crit.sustained = Number.isFinite(s.mainHrAvg) && s.mainHrAvg >= k.sustainedHrFrac * hrMax && s.mainMin >= k.sustainedMinMin;
     s.crit.repeated = s.group === 'run' && s.runHrMax >= k.repeatedPeakFrac * hrMax && s.fastMin >= k.repeatedFastMin;
     s.crit.intensity = (s.minAbove[`p${Math.round(k.intensityFrac * 100)}`] ?? 0) >= k.intensityMin;
     s.crit.effort = Number.isFinite(s.effort) && s.effort >= k.effortHard;
@@ -358,3 +382,12 @@ export function buildSessions(
 }
 
 export const DEMANDING: SessionClass[] = ['hard', 'hard+long', 'long'];
+
+/** Training load of a session: TRIMP of every part except yoga, stretching and cooldowns, which are never load.
+ * The one definition used by the weekly, monthly and 7-day/28-day load figures. */
+export function trainingLoad(s: Session): number {
+  if (!s.parts?.length) return Number.isFinite(s.trimp) && s.group !== 'recovery' ? s.trimp : 0;
+  let t = 0;
+  for (const p of s.parts) if (groupOf(p.type) !== 'recovery' && Number.isFinite(p.trimp)) t += p.trimp;
+  return t;
+}

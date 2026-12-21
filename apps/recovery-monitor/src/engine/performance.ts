@@ -4,7 +4,7 @@
 import type { Config } from './config';
 import type { RawData, RawWorkout, Series, Session } from './types';
 import type { HrSamples, Refs, RunGps } from './sessions';
-import { lowerBound } from './sessions';
+import { lowerBound, trainingLoad } from './sessions';
 import { dayToIso, localDay, monthKey, weekStart } from './time';
 import { mean, median, sd } from './stats';
 
@@ -541,13 +541,18 @@ export function analyzePerformance(raw: RawData, workouts: RawWorkout[], session
   return { runs, records, peakSpeed, mmp, fatigue, weeks, months, trends, latest, zonesPct: p.zonePct };
 }
 
-/** Training load by day: the last 7 days' TRIMP (acute) and the weekly average of the last 28 days (chronic). */
-export function loadSeries(sessions: Session[]): { day: string; acute: number; chronic: number; trimp: number }[] {
+/** Training load by day: the last 7 days' TRIMP (acute) and the weekly average of the last 28 days (chronic).
+ * Load is `trainingLoad` (every workout except yoga and stretching), and the series runs to `lastDay` so rest days
+ * after the last workout lower it. */
+export function loadSeries(sessions: Session[], lastDay: number): { day: string; acute: number; chronic: number; trimp: number }[] {
   const byDay = new Map<number, number>();
-  for (const s of sessions) if (s.cls !== 'other' && Number.isFinite(s.trimp) && s.trimp > 0) byDay.set(s.day, (byDay.get(s.day) ?? 0) + s.trimp);
+  for (const s of sessions) {
+    const t = trainingLoad(s);
+    if (t > 0) byDay.set(s.day, (byDay.get(s.day) ?? 0) + t);
+  }
   if (!byDay.size) return [];
   const days = [...byDay.keys()];
-  const d0 = Math.min(...days), d1 = Math.max(...days);
+  const d0 = Math.min(...days), d1 = Math.max(lastDay, ...days);
   const out: { day: string; acute: number; chronic: number; trimp: number }[] = [];
   for (let d = d0; d <= d1; d++) {
     let a = 0, c = 0;

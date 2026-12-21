@@ -45,11 +45,11 @@ export function toStandardUnit(type: string, v: number, unit: string | undefined
   }
 }
 const statSpeed = (a: Record<string, string>) => toStandardUnit('RunningSpeed', parseFloat(a.average), a.unit);
-function distKmOf(a: Record<string, string>): number {
-  let d = parseFloat(a.sum);
-  if (a.unit === 'mi') d *= 1.609344;
-  else if (a.unit === 'm') d /= 1000;
-  return d;
+/** km per unit for the distance units Apple writes (pool swims can be in yards); an unknown unit gives NaN. */
+const KM_PER: Record<string, number> = { km: 1, m: 0.001, mi: 1.609344, yd: 0.0009144, ft: 0.0003048 };
+export function distKmOf(a: Record<string, string>): number {
+  const k = KM_PER[a.unit ?? 'km'];
+  return k === undefined ? NaN : parseFloat(a.sum) * k;
 }
 
 function shortType(t: string): string {

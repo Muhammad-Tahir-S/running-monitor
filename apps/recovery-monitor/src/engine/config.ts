@@ -62,6 +62,8 @@ export const defaultConfig = {
     tierMinSessions: 8,
     dependableMinStdEffect: 0.25,
     supportingMinStdEffect: 0.15,
+    groupCleanDays: 2, // an activity is tested only on days with no counted demanding session this many days either side
+    maxGroupPasses: 3, // re-evaluations after adding an activity to the counted set
   },
   easyRun: {
     windowMin: 15,

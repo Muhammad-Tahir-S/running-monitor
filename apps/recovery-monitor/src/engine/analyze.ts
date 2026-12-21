@@ -3,7 +3,7 @@
 import { configHash, defaultConfig, ENGINE_VERSION, SCHEMA_VERSION, type Config } from './config';
 import type { Analysis, MarkerEval, RawData, Session, Trajectory } from './types';
 import { dedupeWorkouts, homeTimezone, travelDays } from './clean';
-import { buildSessions, runGps, watchHr, DEMANDING } from './sessions';
+import { buildSessions, runGps, trainingLoad, watchHr, DEMANDING } from './sessions';
 import { buildNights, dailyValues } from './nights';
 import { easyRunAnalysis } from './easyrun';
 import { MARKERS, markerById } from './markers';
@@ -105,7 +105,9 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   // 5–7. evaluate markers and recovery gaps. Which activity groups count as recovery load is itself decided from
   // the data: the main activity (most minutes) always counts; another group counts once its hard or long sessions
   // move a dependable marker (pooled nights 1–2, in the expected direction, CI excluding zero, at least the
-  // "supporting" effect size). One extra pass at most, so the result stays deterministic.
+  // "supporting" effect size). Only "clean" days are tested: no counted demanding session of another activity from
+  // two days before to two days after, so a group is never credited with the main activity's effect. Passes repeat
+  // until no group is added (at most `maxGroupPasses`), so the result stays deterministic.
   const span = lastDay - firstDay + 1;
   const training = sessions.filter((s) => s.cls !== 'other');
   const minutesBy = new Map<string, number>();
@@ -188,48 +190,67 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     return { er, ev, evaluation, trajectories, dl, recoveryGaps };
   };
   let pass = runPass();
-  const groupTests: { group: string; sessions: number; counts: boolean; reason: string; responses: { marker: string; mean: number; lo: number; hi: number; n: number; std: number }[] }[] = [];
+  const groupTests: { group: string; sessions: number; clean: number; counts: boolean; reason: string; responses: { marker: string; mean: number; lo: number; hi: number; n: number; std: number }[] }[] = [];
+  const isDem = (cls: string) => (DEMANDING as string[]).includes(cls);
+  const why = new Map<string, string>();
   const testGroups = () => {
     groupTests.length = 0;
     let added = false;
     for (const g of [...minutesBy.keys()].sort()) {
-      const days = [...new Set(training.filter((s) => s.group === g && (DEMANDING as string[]).includes(s.cls)).map((s) => s.day))];
+      const days = [...new Set(training.filter((s) => s.group === g && isDem(s.cls)).map((s) => s.day))].sort((x, y) => x - y);
+      // days with a counted demanding session of another activity: their effects overlap g's nights 1–2
+      const busy = new Set(sessions.filter((s) => s.counts && s.group !== g && isDem(s.cls)).map((s) => s.day));
+      const w = c.evaluation.groupCleanDays;
+      const cleanDays = days.filter((d) => !Array.from({ length: 2 * w + 1 }, (_, i) => i - w).some((k) => busy.has(d + k)));
       const responses = pass.evaluation
         .filter((e) => e.tier === 'dependable' && markerById(e.id).kind !== 'run')
         .map((e) => {
-          const r = pass.ev.pooledResponse(markerById(e.id), days, `group:${g}`);
+          const r = pass.ev.pooledResponse(markerById(e.id), g === primaryGroup ? days : cleanDays, `group:${g}`);
           return { marker: e.id, ...r, std: e.noiseSd > 0 ? r.mean / e.noiseSd : NaN };
         });
       if (g === primaryGroup) {
-        groupTests.push({ group: g, sessions: days.length, counts: true, reason: 'your main activity', responses });
+        groupTests.push({ group: g, sessions: days.length, clean: days.length, counts: true, reason: 'your main activity', responses });
         continue;
       }
       const moves = responses.filter((r) => {
         const dir = markerById(r.marker).dir;
         return r.n >= c.evaluation.tierMinSessions && (dir > 0 ? r.lo > 0 : dir < 0 ? r.hi < 0 : r.lo > 0 || r.hi < 0) && Math.abs(r.std) >= c.evaluation.supportingMinStdEffect;
       });
-      const counts = moves.length > 0;
-      if (counts && !counted.has(g)) {
+      if (moves.length && !counted.has(g)) {
         counted.add(g);
+        why.set(g, `its hard or long sessions move ${moves.map((m) => m.marker).join(', ')}`);
         added = true;
       }
       groupTests.push({
         group: g,
         sessions: days.length,
-        counts,
-        reason: counts
-          ? `its hard or long sessions move ${moves.map((m) => m.marker).join(', ')}`
-          : days.length < c.evaluation.tierMinSessions
-            ? `only ${days.length} hard or long sessions so far`
+        clean: cleanDays.length,
+        counts: counted.has(g),
+        reason: counted.has(g)
+          ? (why.get(g) ?? '')
+          : cleanDays.length < c.evaluation.tierMinSessions
+            ? `only ${cleanDays.length} hard or long sessions away from your other training so far`
             : 'its hard or long sessions do not move your dependable markers',
         responses,
       });
     }
     return added;
   };
-  if (testGroups()) {
-    pass = runPass();
-    testGroups();
+  // once added, a group stays counted for this analysis; the reported tests always match the sessions' flags
+  for (let i = 0; i < c.evaluation.maxGroupPasses && testGroups(); i++) pass = runPass();
+  for (const s of sessions) s.counts = counted.has(s.group);
+  for (const t of groupTests) t.counts = counted.has(t.group);
+  // With no dependable marker nothing can be measured, so no activity can earn its place by evidence. Rather than
+  // treat hard sessions of other activities as free, every training activity then counts, and recovery uses the
+  // research-default easy days (see the recovery gaps above).
+  const noEvidence = !pass.evaluation.some((e) => e.tier === 'dependable');
+  if (noEvidence) {
+    for (const s of sessions) s.counts = s.group !== 'recovery';
+    for (const t of groupTests)
+      if (!t.counts) {
+        t.counts = true;
+        t.reason = 'no marker is dependable yet, so every activity counts, with research-default easy days';
+      }
   }
   const { er, ev, evaluation, trajectories, dl, recoveryGaps } = pass;
   // 8. status and plan
@@ -251,18 +272,18 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     return mean(xs);
   };
   const weekly = [...weeks.entries()].map(([w, ss]) => {
-    const runs = ss.filter((s) => s.cls !== 'other');
+    const runs = ss.filter((s) => s.cls !== 'other' && s.group === 'run');
     const dense = ss.filter((s) => s.hrMode === 'dense' && s.cls !== 'other');
     return {
       week: dayToIso(w),
       runMin: runs.reduce((a, s) => a + s.runMin, 0),
       runKm: runs.reduce((a, s) => a + s.runKm, 0),
       runs: runs.length,
-      hard: runs.filter((s) => s.cls === 'hard').length,
+      hard: runs.filter((s) => s.cls === 'hard' || s.cls === 'hard+long').length,
       hardLong: runs.filter((s) => s.cls === 'hard+long').length,
       long: runs.filter((s) => s.cls === 'long').length,
       easy: runs.filter((s) => s.cls === 'easy').length,
-      trimp: ss.reduce((a, s) => a + s.trimp, 0),
+      trimp: ss.reduce((a, s) => a + trainingLoad(s), 0),
       minAbove80: dense.length ? dense.reduce((a, s) => a + (s.minAbove.p80 || 0), 0) : NaN,
       nightHr: nightAvg(w, w + 7, 'night_hr'),
       nightResp: nightAvg(w, w + 7, 'night_resp'),
@@ -280,7 +301,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const monthly = [...months.entries()].map(([m, o]) => ({
     month: m,
     runMinPerWeek: (o.ss.filter((s) => s.cls !== 'other').reduce((a, s) => a + s.runMin, 0) / o.days) * 7,
-    trimpPerWeek: (o.ss.reduce((a, s) => a + s.trimp, 0) / o.days) * 7,
+    trimpPerWeek: (o.ss.reduce((a, s) => a + trainingLoad(s), 0) / o.days) * 7,
     hardSessions: o.ss.filter((s) => s.cls === 'hard' || s.cls === 'hard+long').length,
     nightHr: nightAvg(o.first, o.last + 1, 'night_hr'),
     nightResp: nightAvg(o.first, o.last + 1, 'night_resp'),
@@ -381,7 +402,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     sessions,
     earlierSessions,
     available: dataAvailable(raw, kept),
-    load: loadSeries([...earlierSessions, ...sessions]),
+    load: loadSeries([...earlierSessions, ...sessions], lastDay),
     performance: analyzePerformance(raw, kept, [...earlierSessions, ...sessions], hr, gps, refs, c),
     markers: MARKERS,
     daily,

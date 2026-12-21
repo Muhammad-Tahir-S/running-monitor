@@ -206,7 +206,7 @@ function Figures({ a, st, shown, today, go }: { a: Analysis; st: Status; shown: 
       value: active ? `${done}/${r.easyDaysNeeded}` : '✓',
       fill: r.easyDaysNeeded ? done / r.easyDaysNeeded : 1,
       tone: active ? 'var(--warn)' : 'var(--good)',
-      note: active && hardIn !== null ? `hard OK ${hardIn === 1 ? 'tomorrow' : fmtDate(r.earliestHard!, today)}` : 'recovered',
+      note: active && hardIn !== null ? `hard OK ${hardIn === 1 ? 'tomorrow' : fmtDate(r.earliestHard!, today)}` : st.recommendation.level === 'none' ? 'by research defaults' : 'recovered',
     },
     {
       label: 'Markers',

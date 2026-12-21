@@ -117,13 +117,15 @@ export interface Session {
   runMin: number;
   runKm: number;
   runHrAvg: number; // duration-weighted over running workouts
-  mainHrAvg: number; // HR avg of the longest running workout
+  mainHrAvg: number; // HR avg of the longest running workout (other groups: the longest workout of the group with HR)
+  /** minutes of that main workout: the "sustained" rule needs it at high heart rate for long enough */
+  mainMin: number;
   runHrMax: number;
   fastMin: number;
   best60Kmh: number;
   medMovingKmh: number;
   trimp: number;
-  trimpSource: 'samples' | 'workout-average' | 'none';
+  trimpSource: 'samples' | 'mixed' | 'workout-average' | 'none';
   minAbove: Record<string, number>; // minutes above HR thresholds (dense HR only)
   hrMode: 'dense' | 'averaged' | 'none';
   tempC: number;
@@ -249,7 +251,7 @@ export interface Analysis {
   /** the activity group with the most training minutes */
   primaryGroup?: string;
   /** per activity group: do its hard/long sessions move the dependable markers (and so count as recovery load)? */
-  groupTests?: { group: string; sessions: number; counts: boolean; reason: string; responses: { marker: string; mean: number; lo: number; hi: number; n: number; std: number }[] }[];
+  groupTests?: { group: string; sessions: number; clean?: number; counts: boolean; reason: string; responses: { marker: string; mean: number; lo: number; hi: number; n: number; std: number }[] }[];
   status: Record<string, unknown>;
   weekly: Record<string, number | string>[];
   monthly: Record<string, number | string>[];

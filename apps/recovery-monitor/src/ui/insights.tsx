@@ -518,8 +518,8 @@ export function Recovery({ a }: { a: Analysis }) {
       {a.groupTests && a.groupTests.length > 0 && (
         <section className="card flush">
           <div className="card-head pad">
-            <h3>Which activities count as recovery load</h3>
-            <p className="sub">Every workout is classified within its own activity. An activity counts toward recovery once its hard or long sessions move your dependable markers over the next two nights. Your main activity always counts.</p>
+            <h3>Which activities count toward recovery</h3>
+            <p className="sub">Every workout is classified within its own activity. An activity counts toward recovery once its hard or long sessions move your dependable markers over the next two nights, tested only on days at least {(a.config as { evaluation: { groupCleanDays?: number } }).evaluation.groupCleanDays ?? 2} days from your other counted hard sessions. Your main activity always counts. With no dependable marker, every activity counts.</p>
           </div>
           <ul className="grouptests">
             {[...a.groupTests].sort((x, y) => Number(y.counts) - Number(x.counts) || y.sessions - x.sessions).map((g) => (
@@ -535,7 +535,7 @@ export function Recovery({ a }: { a: Analysis }) {
                   )}
                 </div>
                 <span className="foot">
-                  {/so far$/.test(g.reason) ? tidy(g.reason) : `${plural(g.sessions, 'hard or long session')} · ${tidy(g.reason)}`}
+                  {/so far$|dependable yet/.test(g.reason) ? tidy(g.reason) : `${plural(g.sessions, 'hard or long session')}${g.clean !== undefined && g.clean !== g.sessions ? `, ${g.clean} tested` : ''} · ${tidy(g.reason)}`}
                 </span>
                 {g.responses
                   .filter((r) => r.n > 0 && Number.isFinite(r.mean))
@@ -643,8 +643,8 @@ export function Trends({ a }: { a: Analysis }) {
       )}
       <section className="card">
         <div className="card-head">
-          <h3>Weekly training load (all workouts)</h3>
-          <p className="sub">Minutes weighted by how high heart rate sits between resting ({String(a.refs.hrRest)}) and max ({String(a.refs.hrMax)} bpm).</p>
+          <h3>Weekly training load</h3>
+          <p className="sub">Every workout except yoga and stretching: minutes weighted by how high heart rate sits between resting ({String(a.refs.hrRest)}) and max ({String(a.refs.hrMax)} bpm). Today's "Load, 7 days" uses the same measure.</p>
         </div>
         <Bars
           data={wk.map((w) => ({ x: String(w.week), value: Number(w.trimp), sub: `${fixed(w.minAbove80, 0)} min above 80% of max HR` }))}

@@ -13,6 +13,11 @@ const WEEKS = 12; // the comparison window: last 12 weeks against the 12 before
 const CHART_WEEKS = 26;
 const DISTANCE: ActivityGroup[] = ['run', 'walk', 'cycle', 'swim'];
 
+interface Span {
+  recent: number; // weeks of data in the recent window
+  before: number; // weeks of data in the window before it
+}
+
 interface Part {
   day: number;
   week: number;
@@ -43,26 +48,32 @@ const weighted = (ps: { min: number; hrAvg: number; effort: number }[], key: 'hr
   return w ? sum / w : NaN;
 };
 
+/** Whether the activity's hard or long sessions count toward recovery (easy days), as the sessions themselves are flagged. */
 function loadStatus(a: Analysis, g: string): { text: string; tone: string } {
-  if (g === 'recovery') return { text: 'recovery time, never load', tone: 'muted' };
+  if (g === 'recovery') return { text: 'recovery time, never training load', tone: 'muted' };
   const t = a.groupTests?.find((x) => x.group === g);
-  if (t?.counts)
-    return {
-      text: t.reason === 'your main activity' ? 'counts as load · main activity' : 'counts as load',
-      tone: 'good-text',
-    };
-  if (t) return { text: "doesn't count as load yet", tone: 'muted' };
-  if (g === 'walk') return { text: 'load only when hard or long', tone: 'muted' };
-  return { text: 'too few hard or long sessions to test', tone: 'muted' };
+  if (t?.counts) return { text: t.reason === 'your main activity' ? 'counts toward recovery · main activity' : 'counts toward recovery', tone: 'good-text' };
+  if (t) return { text: "doesn't count toward recovery yet", tone: 'muted' };
+  if (g === 'walk') return { text: 'counts only when hard or long', tone: 'muted' };
+  return { text: 'no hard or long sessions yet', tone: 'muted' };
 }
 
 export function Activities({ a }: { a: Analysis }) {
   const asOf = a.generatedFor.asOf;
-  const now = weekStart(dayFromIso(asOf));
+  const asOfDay = dayFromIso(asOf);
+  const now = weekStart(asOfDay);
   const from = now - (2 * WEEKS - 1) * 7;
+  const all = useMemo(() => [...(a.earlierSessions ?? []), ...a.sessions], [a]);
+  // the recent window runs to the export date, so this week counts only its elapsed days; the window before it
+  // counts only the days the export covers
+  const dataFrom = Math.min(dayFromIso(a.generatedFor.firstDay), ...all.map((s) => s.day));
+  const span: Span = {
+    recent: (asOfDay - (now - (WEEKS - 1) * 7) + 1) / 7,
+    before: Math.max(0, now - (WEEKS - 1) * 7 - Math.max(from, dataFrom)) / 7,
+  };
   const parts = useMemo(() => {
     const by = new Map<ActivityGroup, Part[]>();
-    for (const s of a.sessions) {
+    for (const s of all) {
       if (s.day < now - (CHART_WEEKS + WEEKS) * 7) continue;
       for (const p of s.parts ?? []) {
         const g = groupOf(p.type);
@@ -81,7 +92,7 @@ export function Activities({ a }: { a: Analysis }) {
       }
     }
     return by;
-  }, [a, now]);
+  }, [all, now]);
   const recent = (ps: Part[]) => ps.filter((p) => p.week > now - WEEKS * 7);
   const before = (ps: Part[]) => ps.filter((p) => p.week <= now - WEEKS * 7 && p.week >= from);
   const groups = [...parts.keys()]
@@ -114,9 +125,9 @@ export function Activities({ a }: { a: Analysis }) {
           />
         </div>
         {pick ? (
-          <Detail a={a} g={pick} ps={parts.get(pick)!} now={now} recent={recent} before={before} />
+          <Detail a={a} g={pick} ps={parts.get(pick)!} now={now} span={span} recent={recent} before={before} />
         ) : (
-          <Table a={a} groups={groups} parts={parts} now={now} recent={recent} onPick={setSel} />
+          <Table a={a} groups={groups} parts={parts} now={now} span={span} recent={recent} onPick={setSel} />
         )}
       </section>
     </div>
@@ -128,6 +139,7 @@ function Table({
   groups,
   parts,
   now,
+  span,
   recent,
   onPick,
 }: {
@@ -135,6 +147,7 @@ function Table({
   groups: ActivityGroup[];
   parts: Map<ActivityGroup, Part[]>;
   now: number;
+  span: Span;
   recent: (ps: Part[]) => Part[];
   onPick: (g: string) => void;
 }) {
@@ -148,7 +161,7 @@ function Table({
       {groups.map((g) => {
         const r = recent(parts.get(g)!);
         const sessions = new Set(r.map((p) => p.session.id)).size;
-        const perWeek = r.reduce((s, p) => s + p.min, 0) / WEEKS;
+        const perWeek = r.reduce((s, p) => s + p.min, 0) / span.recent;
         const st = loadStatus(a, g);
         const weeks = Array.from({ length: WEEKS }, (_, i) => now - (WEEKS - 1 - i) * 7);
         const mins = weeks.map((w) => r.filter((p) => p.week === w).reduce((s, p) => s + p.min, 0));
@@ -163,7 +176,7 @@ function Table({
             <span className="lt-name" role="cell">
               <b>{GROUP_NAME[g] ?? g}</b>
               <span className="foot">
-                {fixed(sessions / WEEKS, 1)} a week · <span className={st.tone}>{st.text}</span>
+                {fixed(sessions / span.recent, 1)} a week · <span className={st.tone}>{st.text}</span>
               </span>
             </span>
             <span className="lt-val num" role="cell">
@@ -196,31 +209,36 @@ function MiniBars({ values }: { values: number[] }) {
   );
 }
 
-function Detail({ a, g, ps, now, recent, before }: { a: Analysis; g: ActivityGroup; ps: Part[]; now: number; recent: (ps: Part[]) => Part[]; before: (ps: Part[]) => Part[] }) {
+function Detail({ a, g, ps, now, span, recent, before }: { a: Analysis; g: ActivityGroup; ps: Part[]; now: number; span: Span; recent: (ps: Part[]) => Part[]; before: (ps: Part[]) => Part[] }) {
   const asOf = a.generatedFor.asOf;
   const hrMax = Number(a.refs.hrMax);
   const r = recent(ps),
     b = before(ps);
   const dist = DISTANCE.includes(g) && r.some((p) => Number.isFinite(p.km) && p.km > 0);
   const hasHist = r.some((p) => p.hrHist.length > 1);
-  const stat = (xs: Part[]) => {
+  const stat = (xs: Part[], weeks: number) => {
     const min = xs.reduce((s, p) => s + p.min, 0);
+    const covered = xs.filter((p) => p.hrHist.length > 1).reduce((s, p) => s + p.min, 0);
     const km = xs.reduce((s, p) => s + (Number.isFinite(p.km) ? p.km : 0), 0);
     const kmMin = xs.filter((p) => Number.isFinite(p.km) && p.km > 0).reduce((s, p) => s + p.min, 0);
     return {
-      sessions: new Set(xs.map((p) => p.session.id)).size / WEEKS,
-      min: min / WEEKS,
-      km: km / WEEKS,
+      sessions: new Set(xs.map((p) => p.session.id)).size / weeks,
+      min: min / weeks,
+      km: km / weeks,
       kmh: kmMin ? km / (kmMin / 60) : NaN,
       hr: weighted(xs, 'hrAvg'),
       effort: weighted(xs, 'effort'),
-      high: xs.reduce((s, p) => s + secAbove(p.hrHist, 0.8 * hrMax), 0) / 60 / WEEKS,
+      // from workouts with second-by-second heart rate only, so a lower bound when some lack it
+      high: xs.reduce((s, p) => s + secAbove(p.hrHist, 0.8 * hrMax), 0) / 60 / weeks,
+      coverage: min ? covered / min : 0,
       n: xs.length,
     };
   };
-  const now12 = stat(r),
-    prev12 = stat(b);
-  const vs = (prev: number, d: number, unit = '') => (b.length && Number.isFinite(prev) ? `${fixed(prev, d)}${unit} the ${WEEKS} weeks before` : `last ${WEEKS} weeks`);
+  const now12 = stat(r, span.recent),
+    prev12 = stat(b, span.before || 1);
+  // compare only with at least 4 weeks of data before the recent window
+  const cmp = span.before >= 4 && b.length > 0;
+  const vs = (prev: number, d: number, unit = '') => (cmp && Number.isFinite(prev) ? `${fixed(prev, d)}${unit} the ${Math.round(span.before)} weeks before` : `last ${WEEKS} weeks`);
   const figs: { label: string; value: string; unit?: string; note: string }[] = [
     {
       label: 'Sessions',
@@ -239,14 +257,14 @@ function Detail({ a, g, ps, now, recent, before }: { a: Analysis; g: ActivityGro
           label: 'Distance',
           value: fixed(now12.km, 1),
           unit: 'km/wk',
-          note: Number.isFinite(now12.kmh) ? `${fixed(now12.kmh, 1)} km/h average` : vs(prev12.km, 1, ' km'),
+          note: Number.isFinite(now12.kmh) ? `${fixed(now12.kmh, 1)} km/h average, moving` : vs(prev12.km, 1, ' km'),
         }
       : hasHist
         ? {
             label: 'At 80%+ max HR',
             value: String(Math.round(now12.high)),
             unit: 'min/wk',
-            note: vs(prev12.high, 0, ' min'),
+            note: now12.coverage < 0.9 ? `from the ${Math.round(now12.coverage * 100)}% of time with second-by-second HR` : vs(prev12.high, 0, ' min'),
           }
         : {
             label: 'Effort',
@@ -258,7 +276,7 @@ function Detail({ a, g, ps, now, recent, before }: { a: Analysis; g: ActivityGro
       label: 'Heart rate',
       value: fixed(now12.hr, 0),
       unit: 'bpm',
-      note: Number.isFinite(prev12.hr) && b.length ? `${fixed(prev12.hr, 0)} bpm before` : 'average while active',
+      note: cmp && Number.isFinite(prev12.hr) ? `${fixed(prev12.hr, 0)} bpm before` : 'average while active',
     },
   ];
   const weeks = Array.from({ length: CHART_WEEKS }, (_, i) => now - (CHART_WEEKS - 1 - i) * 7);
@@ -297,8 +315,8 @@ function Detail({ a, g, ps, now, recent, before }: { a: Analysis; g: ActivityGro
       <p className="foot pad act-status">
         <span className={st.tone}>{st.text[0].toUpperCase() + st.text.slice(1)}.</span>{' '}
         {g === 'recovery'
-          ? 'Yoga, Pilates, stretching and cooldowns are kept apart from training load.'
-          : 'An activity counts toward recovery only once its hard or long sessions are shown to move your dependable markers (Recovery › Easy days).'}
+          ? 'Yoga, Pilates, stretching and cooldowns are kept apart from training load and never call for easy days.'
+          : 'Its sessions always add to your training load. Its hard or long sessions call for easy days only once they are shown to move your dependable markers, or while no marker is dependable (Recovery › Easy days).'}
       </p>
       <div className="act-chart">
         <Bars

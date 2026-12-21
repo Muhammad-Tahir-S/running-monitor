@@ -34,17 +34,19 @@ This is the specification an independent reviewer should check the code against.
   - HR max = the `hrMaxRank`-th highest session peak (2nd by default: robust to one bad reading).
   - Resting HR = median of Apple resting HR.
   - Fast = the `fastSpeedQuantile` quantile of moving GPS speed (> `movingSpeedMs`).
-- **Heart rate within a session**: dense samples (≥ 4 per minute) give TRIMP, minutes above 75/80/85/90% of HR max (all non-recovery workouts) and a per-workout heart-rate histogram (seconds at each bpm). Otherwise TRIMP comes from the workout average.
+- **Heart rate within a session**: dense samples (≥ 4 per minute) give TRIMP, minutes above 75/80/85/90% of HR max (all non-recovery workouts) and a per-workout heart-rate histogram (seconds at each bpm). Otherwise TRIMP comes from the workout average. In a session that mixes the two, the minutes above thresholds come from the dense parts (a lower bound) and the TRIMP source is `mixed`. A workout with dense samples but no Apple average gets its average and peak from the samples.
+- **Training load** = TRIMP of every workout part except the recovery group (yoga, Pilates, stretching, cool-downs), easy walks included. It is the one measure behind the weekly and monthly load and the 7-day/28-day comparison, and the daily series runs to the export's last day, so rest days lower it.
 - **Effort**: the workout effort score (1–10) Apple stores per workout; your own rating is used over Apple's estimate.
 - **Typical length** = median minutes (and km, for distance activities) of the same group's sessions in the previous `typicalWindowDays` days (fallback: all earlier sessions of that group).
 - **Hard** (any group) if one of:
-  - *Sustained*: main-workout average HR ≥ `sustainedHrFrac` × HR max over ≥ `sustainedMinMin` minutes.
+  - *Sustained*: main-workout average HR ≥ `sustainedHrFrac` × HR max, with that main workout lasting ≥ `sustainedMinMin` minutes.
   - *Intensity*: ≥ `intensityMin` minutes at ≥ `intensityFrac` × HR max (per-second HR).
   - *Effort*: effort score ≥ `effortHard`.
   - *Repeated* (runs only): peak ≥ `repeatedPeakFrac` × HR max with ≥ `repeatedFastMin` minutes in fast bouts ≥ `fastBoutSec`.
 - **Long**: minutes ≥ `longRel` × typical (and ≥ `longMinMin`; not for walks), or km ≥ `longRel` × typical km (and ≥ the group's distance floor), or minutes ≥ the group's absolute limit (`longAbsMin` for runs, `longAbsMinByGroup` for others).
 - **Classes**: hard + long → `hard+long`; hard → `hard`; long → `long`; otherwise `easy`. No heart rate and no effort → `nodata`. "Demanding" = hard, hard+long, long; when one day holds several, the most demanding one counts.
-- **Which groups count as recovery load** (`analyze.ts`): the group with the most training minutes always counts. Each other group counts once its hard or long sessions move a dependable overnight marker over nights 1–2 (expected direction, 95% CI excluding zero, ≥ `supportingMinStdEffect` × noise, at least `tierMinSessions` sessions). If a group is added, the evaluation runs once more with it included. Sessions of groups that don't count are still classified and shown, and still used for plan tracking.
+- **Which groups count toward recovery** (`analyze.ts`): the group with the most training minutes always counts. Each other group counts once its hard or long sessions move a dependable overnight marker over nights 1–2 (expected direction, 95% CI excluding zero, ≥ `supportingMinStdEffect` × noise, at least `tierMinSessions` sessions). Only clean days are tested: no counted demanding session of another group within `groupCleanDays` days either side, so a group is never credited with the main activity's effect. When a group is added, the evaluation runs again with it included, up to `maxGroupPasses` times, until nothing more is added; a group once added stays counted, and the reported tests always match the sessions' flags. If no marker is dependable, nothing can be measured, so every training group counts and recovery uses the research-default easy days. Sessions of groups that don't count are still classified, shown, added to training load and used for plan tracking.
+- Run-group types other than Running (track and field, wheelchair run pace) add their own minutes and distance to a run session. Distances are read in km, m, mi, yd and ft; any other unit is treated as missing.
 
 ## 4. Nights and daily values (`nights.ts`)
 
@@ -120,7 +122,7 @@ z = (mean of the last `windowNights` values − baseline) × direction ÷ sd3.
 
 **Illness screen.** Latest wrist temperature ≥ `illnessTempC` above its 28-night median, with sleeping HR, breathing rate, resting HR or HRV in caution or worse.
 
-**Recovery window.** Earliest hard day = last demanding session + its easy days + 1.
+**Recovery window.** Each demanding session sets an earliest hard day = its day + its easy days + 1; the latest of these binds, so an earlier hard+long session can outlast a later long one.
 
 **Advice.** Only dependable markers change it; supporting markers out of range are listed as "watch". The first rule that matches decides:
 
@@ -151,3 +153,6 @@ z = (mean of the last `windowNights` values − baseline) × direction ÷ sd3.
 - Dense workout HR exists only from about Aug 2025 in this export, so minutes-in-zone and sample TRIMP are missing before that.
 - Many markers are tested at several lags. The two-method rule for "dependable" is the guard against chance findings; "supporting" is deliberately weaker.
 - Easy-run HR needs GPS. Runs on a treadmill or without a route are not scored.
+- HR max is one value for every activity and in practice comes from runs, so outside running "hard" is usually reached through the effort score rather than heart rate.
+- Heart-rate TRIMP under-rates strength work (about 0.4 per minute against about 1.2 for runs in one export). A session with no heart rate adds no load, and gaps over 30 s between samples are not counted.
+- The activity test uses one method (the pooled response) at the "supporting" effect size, with no correction for testing several markers.

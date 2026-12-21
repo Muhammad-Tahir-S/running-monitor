@@ -115,14 +115,7 @@ export function computeStatus(
   }
   // recovery window after the last demanding session
   const events = eventsByDay(sessions);
-  const lastDem = [...events.entries()].filter(([d, cls]) => d <= asOfDay && (DEMANDING as string[]).includes(cls)).sort((a, b) => b[0] - a[0])[0];
-  let recovery: Status['recovery'] = { lastDemanding: null, easyDaysNeeded: 0, earliestHard: null, daysUntil: 0 };
-  if (lastDem) {
-    const g = gaps.find((x) => x.cls === lastDem[1]);
-    const need = g ? g.easyDays : 1;
-    const earliest = lastDem[0] + need + 1;
-    recovery = { lastDemanding: { date: dayToIso(lastDem[0]), cls: lastDem[1] }, easyDaysNeeded: need, earliestHard: dayToIso(earliest), daysUntil: earliest - asOfDay };
-  }
+  const recovery = recoveryWindow(events, gaps, asOfDay);
   // recommendation (decision table, first match wins). Only dependable markers change the advice;
   // supporting markers that are out of range are listed as things to watch.
   const dep = flags.filter((f) => f.tier === 'dependable');
@@ -177,4 +170,16 @@ export function computeStatus(
     }
   }
   return { asOf: dayToIso(asOfDay), asOfDay, flags, illness, recovery, recommendation: rec, volumeGate: { ok, detail } };
+}
+
+/** The recovery window: every demanding session up to `asOfDay` sets its own earliest hard day (its day + its easy
+ * days + 1), and the latest of those binds, so an earlier hard+long session can outlast a later long one. */
+export function recoveryWindow(events: Map<number, string>, gaps: RecoveryGap[], asOfDay: number): Status['recovery'] {
+  const need = (cls: string) => gaps.find((x) => x.cls === cls)?.easyDays ?? 1;
+  const binding = [...events.entries()]
+    .filter(([d, cls]) => d <= asOfDay && (DEMANDING as string[]).includes(cls))
+    .map(([d, cls]) => ({ d, cls, earliest: d + need(cls) + 1 }))
+    .sort((a, b) => b.earliest - a.earliest || b.d - a.d)[0];
+  if (!binding) return { lastDemanding: null, easyDaysNeeded: 0, earliestHard: null, daysUntil: 0 };
+  return { lastDemanding: { date: dayToIso(binding.d), cls: binding.cls }, easyDaysNeeded: need(binding.cls), earliestHard: dayToIso(binding.earliest), daysUntil: binding.earliest - asOfDay };
 }
