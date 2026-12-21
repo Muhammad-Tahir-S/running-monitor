@@ -152,9 +152,14 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
         recoveryGaps.push({ cls, easyDays: def0, source: 'research default', detail: `only ${n} ${cls} sessions; using the default of ${def0}` });
         continue;
       }
+      const dependable = evaluation.filter((x) => x.tier === 'dependable');
+      if (!dependable.length) {
+        recoveryGaps.push({ cls, easyDays: def0, source: 'research default', detail: `no dependable marker to measure recovery with; using the default of ${def0}` });
+        continue;
+      }
       let need = 0;
       const why: string[] = [];
-      for (const e of evaluation.filter((x) => x.tier === 'dependable')) {
+      for (const e of dependable) {
         const def = markerById(e.id);
         if (def.kind === 'run') {
           if (cls === 'long') continue;

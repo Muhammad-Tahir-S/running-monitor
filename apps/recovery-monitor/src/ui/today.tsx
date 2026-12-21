@@ -1,5 +1,6 @@
 // Today: the day at a glance (headline and three numbers), the markers as small charts, the week, the latest run.
 import { useState } from 'react';
+import { shownEvals } from './avail';
 import type { Analysis, Session } from '../engine/types';
 import type { Status } from '../engine/status';
 import type { Plan, PlanResult } from '../engine/plan';
@@ -92,7 +93,7 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
             <i className="mk-band" /> your normal · up = further off · supporting markers don't change the status
           </span>
           <button className="textbtn" onClick={() => go({ section: 'recovery', sub: 'markers' })}>
-            All {a.evaluation.length} markers <Icon name="chev" size={16} />
+            All {shownEvals(a).length} markers <Icon name="chev" size={16} />
           </button>
         </div>
       </section>
@@ -153,6 +154,7 @@ function reasons(a: Analysis, st: Status): Reason[] {
     const g = a.recoveryGaps.find((x) => x.cls === r.lastDemanding!.cls);
     out.push({ icon: 'cal', tone: 'plain', text: `${CLASS_NAME[r.lastDemanding.cls] ?? r.lastDemanding.cls} session ${fmtDate(r.lastDemanding.date, asOf)}: ${plural(r.easyDaysNeeded, 'easy day')} before the next (${g?.source === 'your data' ? 'from your data' : 'research default'})` });
   }
+  if (st.recommendation.level === 'none') out.push({ icon: 'eye', tone: 'muted', text: tidy(cap(st.recommendation.reasons[0] ?? ''), asOf) });
   for (const f of st.flags.filter((x) => x.tier !== 'dependable' && (x.level === 'amber' || x.level === 'red'))) {
     const def = markerById(f.marker);
     out.push({ icon: 'eye', tone: 'muted', text: `Watching ${shortLabel(f.label)} ${deviation(f.value, f.unit, def.decimals)} (supporting)` });
@@ -168,8 +170,11 @@ function headline(st: Status, asOf: string, today: string): string {
   if (off.length) return `${off.length === 1 ? 'A dependable marker is' : 'Dependable markers are'} off your normal`;
   const r = st.recovery;
   if (r.lastDemanding && r.earliestHard && r.earliestHard > today) return `Recovering from ${isoDiff(today, r.lastDemanding.date) === 0 ? "today's" : weekdayLong(r.lastDemanding.date) + "'s"} ${(CLASS_NAME[r.lastDemanding.cls] ?? r.lastDemanding.cls).toLowerCase()} session`;
+  if (st.recommendation.level === 'none') return 'Not enough evidence for a readiness call';
   return 'Recovered, markers in your normal range';
 }
+
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 const weekdayLong = (iso: string) => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
 
@@ -191,6 +196,8 @@ function Figures({ a, st, shown, today, go }: { a: Analysis; st: Status; shown: 
   const active = !!r.lastDemanding && hardIn !== null && hardIn > 0;
   const done = active ? Math.min(r.easyDaysNeeded, Math.max(0, isoDiff(today, r.lastDemanding!.date))) : r.easyDaysNeeded;
   const normal = shown.filter((f) => f.level === 'green').length;
+  // only dependable markers decide the status; without one, a count of supporting markers would read as an all-clear
+  const noCall = !shown.some((f) => f.tier === 'dependable');
   const load = (a.load ?? []).at(-1);
   const pct = load && load.chronic > 0 ? Math.round((load.acute / load.chronic - 1) * 100) : null;
   const figs: Fig[] = [
@@ -203,10 +210,10 @@ function Figures({ a, st, shown, today, go }: { a: Analysis; st: Status; shown: 
     },
     {
       label: 'Markers',
-      value: `${normal}/${shown.length}`,
-      fill: shown.length ? normal / shown.length : 0,
+      value: noCall ? '—' : `${normal}/${shown.length}`,
+      fill: noCall ? 0 : shown.length ? normal / shown.length : 0,
       tone: normal === shown.length ? 'var(--good)' : 'var(--warn)',
-      note: 'in your normal',
+      note: noCall ? 'none dependable yet' : 'in your normal',
       onOpen: () => go({ section: 'recovery', sub: 'markers' }),
     },
   ];

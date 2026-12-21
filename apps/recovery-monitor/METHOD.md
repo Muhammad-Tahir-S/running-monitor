@@ -107,7 +107,7 @@ For each demanding type with ≥ `recovery.minSessionsForPersonal` sessions, eas
 - overnight markers: mean beyond SWC in the expected direction, with the interval excluding zero;
 - easy-run HR: the bin mean beyond SWC, with its lower bound above zero.
 
-The result is clipped to 1…`maxEasyDays`. Session types with fewer sessions use `defaultEasyDays`.
+The result is clipped to 1…`maxEasyDays`. Session types with fewer sessions use `defaultEasyDays`, and so does every type when no marker is dependable (there is nothing to measure recovery with).
 
 ## 9. Today (`status.ts`)
 
@@ -127,9 +127,10 @@ z = (mean of the last `windowNights` values − baseline) × direction ÷ sd3.
 1. illness → no hard training;
 2. any red → easy today and push the next hard session back;
 3. inside the recovery window → easy only, with the date;
-4. two cautions → keep today easy or shorten;
-5. one caution → train as planned, controlled;
-6. otherwise → clear.
+4. no dependable marker with a reading in the last `windowNights` nights → no readiness call ("go by how you feel");
+5. two cautions → keep today easy or shorten;
+6. one caution → train as planned, controlled;
+7. otherwise → clear.
 
 **Volume gate.** For each of the last two complete weeks, each dependable overnight marker's weekly mean must be within SWC of its baseline. If there is no dependable overnight marker, the gate fails ("nothing to gate on").
 

@@ -78,7 +78,13 @@ describe('engine on a runner with no response', async () => {
     expect(a.evaluation.filter((e) => e.tier === 'dependable').map((e) => e.id)).toEqual([]);
   });
   it('falls back to research defaults for the recovery gap', () => {
-    expect(a.recoveryGaps.find((g) => g.cls === 'hard')!.easyDays).toBeGreaterThanOrEqual(1);
+    for (const g of a.recoveryGaps) expect(g.source).toBe('research default');
+    expect(a.recoveryGaps.find((g) => g.cls === 'hard')!.easyDays).toBe(2);
+  });
+  it('makes no readiness call instead of an all-clear', () => {
+    const rec = (a.status as { recommendation: { level: string; text: string } }).recommendation;
+    expect(rec.level).toBe('none');
+    expect(rec.text).toMatch(/^No readiness call/);
   });
 });
 

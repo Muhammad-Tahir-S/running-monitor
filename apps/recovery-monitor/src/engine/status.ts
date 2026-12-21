@@ -22,7 +22,8 @@ export interface Status {
   flags: Flag[];
   illness: { flag: boolean; detail: string };
   recovery: { lastDemanding: { date: string; cls: string } | null; easyDaysNeeded: number; earliestHard: string | null; daysUntil: number };
-  recommendation: { level: 'green' | 'amber' | 'red'; text: string; reasons: string[] };
+  /** 'none': no dependable marker has a recent reading, so the markers can't make a readiness call. */
+  recommendation: { level: 'green' | 'amber' | 'red' | 'none'; text: string; reasons: string[] };
   volumeGate: { ok: boolean; detail: string[] };
 }
 
@@ -130,7 +131,17 @@ export function computeStatus(
   let rec: Status['recommendation'];
   if (illness.flag) rec = { level: 'red', text: 'Possible illness: no hard training until you have two normal nights.', reasons: [illness.detail] };
   else if (reds.length) rec = { level: 'red', text: 'Make today easy and move the next hard session back a day.', reasons: reds.map((f) => `${f.label}: ${f.detail}`) };
-  else if (recovery.daysUntil > 0) rec = { level: 'amber', text: `Easy running only; the next hard session can be on ${fmtDayW(isoToDay(recovery.earliestHard!))}.`, reasons: [`${recovery.lastDemanding!.cls} session on ${recovery.lastDemanding!.date}: your data says ${recovery.easyDaysNeeded} easy day(s) before the next hard one`, ...ambers.map((f) => `${f.label}: ${f.detail}`)] };
+  else if (recovery.daysUntil > 0) rec = { level: 'amber', text: `Easy training only; the next hard session can be on ${fmtDayW(isoToDay(recovery.earliestHard!))}.`, reasons: [`${recovery.lastDemanding!.cls} session on ${recovery.lastDemanding!.date}: your data says ${recovery.easyDaysNeeded} easy day(s) before the next hard one`, ...ambers.map((f) => `${f.label}: ${f.detail}`)] };
+  else if (!dep.some((f) => f.level !== 'na'))
+    rec = {
+      level: 'none',
+      text: 'No readiness call: no dependable marker has a recent reading. Go by how you feel.',
+      reasons: [
+        dep.length
+          ? `no reading from ${dep.map((f) => f.label.toLowerCase()).join(' or ')} in the last ${s.windowNights} nights`
+          : 'no marker is dependable yet: none moves consistently enough after your hard sessions to judge recovery by',
+      ],
+    };
   else if (ambers.length >= 2) rec = { level: 'amber', text: 'Keep today easy; if a hard session is planned, shorten it or move it a day.', reasons: ambers.map((f) => `${f.label}: ${f.detail}`) };
   else if (ambers.length === 1) rec = { level: 'amber', text: 'One marker is up: train as planned but keep hard work controlled, and recheck tomorrow.', reasons: ambers.map((f) => `${f.label}: ${f.detail}`) };
   else rec = { level: 'green', text: 'Clear for planned training.', reasons: ['all dependable markers are within your normal range'] };

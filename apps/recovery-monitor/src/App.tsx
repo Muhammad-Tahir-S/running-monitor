@@ -7,7 +7,9 @@ import type { Progress } from './app/runAnalysis';
 import { cloudEnabled, currentSession, onAuthChange, loadAnalysis, loadPlan, saveAnalysis, savePlan, signOut } from './app/cloud';
 import { deviceToday, fmtDate, isoDiff } from './ui/format';
 import { Icon, Logo, Segmented, Sheet, Toast } from './ui/kit';
-import { SECTIONS, isAuthHash, parseHash, toHash, type Go, type Route, type Section } from './ui/route';
+import { SECTIONS, isAuthHash, parseHash, toHash, visibleSubs, type Go, type Route, type Section } from './ui/route';
+import { hasRunPerf } from './ui/avail';
+import { Activities } from './ui/activities';
 import { Today } from './ui/today';
 import { Markers, Recovery, Trends } from './ui/insights';
 import { Log, PlanView } from './ui/training';
@@ -351,7 +353,10 @@ export default function App() {
   const asOf = a.generatedFor.asOf;
   const age = isoDiff(today, asOf);
   const sec = SECTIONS.find((s) => s.id === route.section)!;
-  const detailOnPhone = route.section === 'recovery' && route.sub === 'markers' && !!route.id;
+  const subs = visibleSubs(route.section, hasRunPerf(a));
+  // a view this export has no data for (e.g. Run without runs) falls through to the first view it has
+  const sub = subs.some((x) => x.id === route.sub) ? route.sub : (subs[0]?.id ?? '');
+  const detailOnPhone = route.section === 'recovery' && sub === 'markers' && !!route.id;
   const badge: Partial<Record<Section, boolean>> = {
     today: st.recommendation.level === 'red',
     plan: !![...(planResult?.todayItems ?? []), ...(planResult?.upcoming ?? [])].some((u) => u.warnings.length > 0),
@@ -382,8 +387,8 @@ export default function App() {
                 {badge[s.id] && <i className="badge" aria-label="needs attention" />}
               </button>
               {route.section === s.id &&
-                s.subs.map((x) => (
-                  <button key={x.id} className={`side-sub${route.sub === x.id ? ' on' : ''}`} aria-current={route.sub === x.id ? 'page' : undefined} onClick={() => go({ section: s.id, sub: x.id })}>
+                subs.map((x) => (
+                  <button key={x.id} className={`side-sub${sub === x.id ? ' on' : ''}`} aria-current={sub === x.id ? 'page' : undefined} onClick={() => go({ section: s.id, sub: x.id })}>
                     {x.label}
                   </button>
                 ))}
@@ -396,9 +401,9 @@ export default function App() {
           <h1>{sec.label}</h1>
           {fresh}
         </header>
-        {sec.subs.length > 0 && !detailOnPhone && (
+        {subs.length > 0 && !detailOnPhone && (
           <div className="segbar">
-            <Segmented label={`${sec.label} views`} value={route.sub} onChange={(v) => go({ section: sec.id, sub: v })} items={sec.subs.map((x) => ({ id: x.id, label: x.label }))} />
+            <Segmented label={`${sec.label} views`} value={sub} onChange={(v) => go({ section: sec.id, sub: v })} items={subs.map((x) => ({ id: x.id, label: x.label }))} />
           </div>
         )}
         <main id="main">
@@ -409,13 +414,13 @@ export default function App() {
             </div>
           )}
           {route.section === 'today' && <Today a={a} plan={planResult} raw={plan} today={today} go={go} openUpdate={() => setSheet(true)} />}
-          {route.section === 'recovery' && route.sub === 'markers' && <Markers a={a} id={route.id} go={go} />}
-          {route.section === 'recovery' && route.sub === 'days' && <Recovery a={a} />}
-          {route.section === 'recovery' && route.sub === 'trends' && <Trends a={a} />}
-          {route.section === 'recovery' && route.sub === 'journal' && <Journal store={journalStore} today={today} />}
-          {route.section === 'performance' && route.sub === 'run' && <RunView a={a} id={route.id} go={go} />}
-          {route.section === 'performance' && route.sub === 'progress' && <ProgressView a={a} />}
-          {route.section === 'performance' && route.sub === 'records' && <Records a={a} go={go} />}
+          {route.section === 'recovery' && sub === 'markers' && <Markers a={a} id={route.id} go={go} />}
+          {route.section === 'recovery' && sub === 'days' && <Recovery a={a} />}
+          {route.section === 'recovery' && sub === 'trends' && <Trends a={a} />}
+          {route.section === 'recovery' && sub === 'journal' && <Journal store={journalStore} today={today} />}
+          {route.section === 'performance' && sub === 'run' && <RunView a={a} id={route.id} go={go} />}
+          {route.section === 'performance' && sub === 'progress' && <ProgressView a={a} />}
+          {route.section === 'performance' && sub === 'records' && <Records a={a} go={go} />}
           {route.section === 'plan' && (
             <PlanView
               a={a}
@@ -431,8 +436,9 @@ export default function App() {
               openUpdate={() => setSheet(true)}
             />
           )}
-          {route.section === 'performance' && route.sub === 'log' && <Log a={a} />}
-          {route.section === 'data' && route.sub === 'yours' && (
+          {route.section === 'performance' && sub === 'activities' && <Activities a={a} />}
+          {route.section === 'performance' && sub === 'log' && <Log a={a} />}
+          {route.section === 'data' && sub === 'yours' && (
             <YourData
               a={a}
               source={source}
@@ -445,7 +451,7 @@ export default function App() {
               }
             />
           )}
-          {route.section === 'data' && route.sub === 'method' && <HowItWorks a={a} />}
+          {route.section === 'data' && sub === 'method' && <HowItWorks a={a} />}
         </main>
       </div>
       <nav className="tabbar" aria-label="Sections">

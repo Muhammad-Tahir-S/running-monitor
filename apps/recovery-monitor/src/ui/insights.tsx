@@ -1,5 +1,6 @@
 // Insights: which markers respond (Markers), how long recovery takes (Recovery), and the long view (Trends).
 import { useEffect, useMemo, useState } from 'react';
+import { hasRuns, shownEvals } from './avail';
 import type { Analysis, MarkerEval, Trajectory } from '../engine/types';
 import type { Status } from '../engine/status';
 import { markerById } from '../engine/markers';
@@ -45,7 +46,7 @@ function plainLine(m: MarkerEval): string {
 }
 
 function sortedEvals(a: Analysis) {
-  return [...a.evaluation].sort((x, y) => TIER_ORDER.indexOf(x.tier) - TIER_ORDER.indexOf(y.tier) || y.bestStdEffect - x.bestStdEffect);
+  return [...shownEvals(a)].sort((x, y) => TIER_ORDER.indexOf(x.tier) - TIER_ORDER.indexOf(y.tier) || y.bestStdEffect - x.bestStdEffect);
 }
 
 /* ───────────────────────── Markers ───────────────────────── */
@@ -551,6 +552,7 @@ export function Recovery({ a }: { a: Analysis }) {
           </ul>
         </section>
       )}
+      {hasRuns(a) && (
       <section className="card">
         <div className="card-head">
           <h3>Easy-run heart rate after demanding sessions</h3>
@@ -571,6 +573,7 @@ export function Recovery({ a }: { a: Analysis }) {
           <p className="foot">{tidy(er.note, asOf)}. The per-year term only absorbs slow fitness drift inside the fitting period; it is not a forecast.</p>
         </Disclosure>
       </section>
+      )}
     </div>
   );
 }
@@ -623,9 +626,10 @@ export function Trends({ a }: { a: Analysis }) {
           <p>{tidy(capacity.text, asOf)}</p>
         </section>
       )}
-      <section className="card">
-        <div className="card-head">
-          <h3>Weekly running time</h3>
+      {hasRuns(a) && (
+        <section className="card">
+          <div className="card-head">
+            <h3>Weekly running time</h3>
         </div>
         <Bars
           data={wk.map((w) => ({ x: String(w.week), value: Number(w.runMin), sub: `${fixed(w.runKm, 1)} km · ${plural(Number(w.runs), 'run')} · ${w.hard} hard` }))}
@@ -635,7 +639,8 @@ export function Trends({ a }: { a: Analysis }) {
           highlight={String(wk[wk.length - 1]?.week)}
           ariaLabel="Running minutes per week for the last year; the last bar is this week"
         />
-      </section>
+        </section>
+      )}
       <section className="card">
         <div className="card-head">
           <h3>Weekly training load (all workouts)</h3>
