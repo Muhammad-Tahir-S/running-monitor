@@ -16,37 +16,18 @@ export function fileFromTransfer(dt: DataTransfer | null): File | null {
   return null;
 }
 
-const NO_FILE =
-  "No file came through with that paste. Copy the export again (in Health: Export All Health Data, then Copy) and paste it here, or choose the file below.";
+/** iPhone and iPad: Safari never hands a page a pasted file unless it is a picture, so paste is not offered there. */
+export const IOS = typeof navigator !== 'undefined' && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
-/** Turns clipboard items (from the Paste button) into a file, if any of them is one. */
-async function fileFromClipboard(): Promise<{ file: File | null; types: string[] }> {
-  const items = await navigator.clipboard.read();
-  const types: string[] = [];
-  for (const it of items) {
-    types.push(...it.types);
-    const t = it.types.find((x) => !x.startsWith('text/'));
-    if (t) {
-      const blob = await it.getType(t);
-      return { file: new File([blob], t.includes('zip') ? 'export.zip' : 'pasted', { type: t }), types };
-    }
-    if (it.types.includes('text/plain')) {
-      const text = (await (await it.getType('text/plain')).text()).trim();
-      if (text.startsWith('{')) return { file: new File([text], 'pasted.json', { type: 'application/json' }), types };
-    }
-  }
-  return { file: null, types };
-}
+const NO_FILE =
+  "No file came through with that paste. Copy the export file again and paste it here, or choose the file below.";
 
 /**
- * Where a copied export can be pasted. An editable area (like a chat composer), because iOS only offers Paste there
- * and Safari only hands pasted files to editable areas, not to plain text boxes:
- * tap it, then tap again (or hold) and choose Paste. The Paste button reads the clipboard directly where the browser
- * allows it. Either way, if no file arrives the message says so and points to the file picker.
+ * Where a copied export can be pasted on a computer. An editable area, like a chat box, so the browser offers Paste
+ * and hands over pasted files. Not shown on iPhone (see IOS). If no file arrives the message says so.
  */
 export function PasteTarget({ onFile, onError, tall }: { onFile: (f: File) => void; onError: (m: string) => void; tall?: boolean }) {
   const [hot, setHot] = useState(false);
-  const canRead = typeof navigator !== 'undefined' && !!navigator.clipboard && typeof navigator.clipboard.read === 'function';
   return (
     <div className={`dropzone${tall ? ' tall' : ''}${hot ? ' hot' : ''}`}>
       <span className="dz-in">
@@ -60,7 +41,7 @@ export function PasteTarget({ onFile, onError, tall }: { onFile: (f: File) => vo
         aria-multiline="false"
         contentEditable
         suppressContentEditableWarning
-        data-placeholder="Tap here, then tap again and choose Paste"
+        data-placeholder="Click here and paste"
         onBeforeInput={(e) => e.preventDefault()}
         onInput={(e) => {
           e.currentTarget.textContent = '';
@@ -88,23 +69,6 @@ export function PasteTarget({ onFile, onError, tall }: { onFile: (f: File) => vo
           if (f) onFile(f);
         }}
       />
-      {canRead && (
-        <button
-          type="button"
-          className="btn secondary small"
-          onClick={async () => {
-            try {
-              const { file, types } = await fileFromClipboard();
-              if (file) onFile(file);
-              else onError(NO_FILE + (types.length ? ` (The clipboard offered: ${types.join(', ')}.)` : ''));
-            } catch {
-              onError("The browser didn't allow reading the clipboard here. Tap the box above and use Paste, or choose the file.");
-            }
-          }}
-        >
-          Paste
-        </button>
-      )}
     </div>
   );
 }
@@ -175,16 +139,24 @@ export function UpdatePanel({ busy, err, onFile, onError, cloud, first }: { busy
           <li>
             <span className="num-badge">2</span>
             <span>
-              Tap <b>Copy</b> (or Save to Files).
+              {IOS ? (
+                <>
+                  Tap <b>Save to Files</b>.
+                </>
+              ) : (
+                <>
+                  Tap <b>Copy</b> (or save the file).
+                </>
+              )}
             </span>
           </li>
           <li>
             <span className="num-badge">3</span>
-            <span>Come back and paste it below, or choose the file.</span>
+            <span>{IOS ? <>Come back and tap <b>Choose export.zip</b>.</> : 'Come back and paste it below, or choose the file.'}</span>
           </li>
         </ol>
       )}
-      <PasteTarget onFile={onFile} onError={onError} tall={first} />
+      {!IOS && <PasteTarget onFile={onFile} onError={onError} tall={first} />}
       <label className="btn primary block">
         <Icon name="upload" size={18} /> Choose export.zip
         <input type="file" accept=".zip,.xml,.json" hidden onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deviation, fmtDate, levelWord, relDays, splitAdvice, tidy } from '../src/ui/format';
+import { deviation, fmtDate, levelWord, relDays, tidy } from '../src/ui/format';
 import { isAuthHash, parseHash, toHash } from '../src/ui/route';
 
 const REF = '2026-12-20';
@@ -30,19 +30,6 @@ describe('tidy: engine sentences for display', () => {
   it('tidies plan warnings and volume-gate lines', () => {
     expect(tidy('only 1 easy day(s) after the planned Short tune-up on 2027-01-08; your data suggests 2', REF)).toBe('Only 1 easy day after the planned Short tune-up on Fri 8 Jan; your data suggests 2');
     expect(tidy('Breathing rate during sleep, week of 2026-11-30: +0.62 /min (above ±0.38)', REF)).toBe('Breathing rate during sleep, week of Mon 30 Nov: +0.62 /min (above ±0.38)');
-  });
-  it('covers every recommendation text in the decision table', () => {
-    const texts = [
-      'Possible illness: no hard training until you have two normal nights.',
-      'Make today easy and move the next hard session back a day.',
-      'Easy running only; the next hard session can be on Tue 22 Dec 2026.',
-      'Keep today easy; if a hard session is planned, shorten it or move it a day.',
-      'One marker is up: train as planned but keep hard work controlled, and recheck tomorrow.',
-      'Clear for planned training.',
-    ];
-    const heads = texts.map((t) => splitAdvice(t, REF).head);
-    expect(heads).toEqual(['Possible illness', 'Make today easy and move the next hard session back a day', 'Easy running only', 'Keep today easy', 'One marker is up', 'Clear for planned training']);
-    expect(splitAdvice(texts[2], REF).rest).toBe('The next hard session can be on Tue 22 Dec.');
   });
 });
 

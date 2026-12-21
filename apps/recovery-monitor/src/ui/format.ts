@@ -69,15 +69,6 @@ export function tidy(s: string, ref?: string): string {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
-/** Split the engine's advice into a headline and a follow-up sentence at the first ";" or ":". */
-export function splitAdvice(text: string, ref?: string): { head: string; rest: string } {
-  const i = text.search(/[;:]/);
-  if (i < 0) return { head: tidy(text.replace(/\.$/, ''), ref), rest: '' };
-  const head = text.slice(0, i).trim();
-  const rest = text.slice(i + 1).trim();
-  return { head: tidy(head, ref), rest: tidy(rest, ref) };
-}
-
 export const signed = (v: number, d = 1) => (Number.isFinite(v) ? `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(d)}` : '—');
 export const fixed = (v: unknown, d = 1) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : '—');
 export const percent = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? `${Math.round(v * 100)}%` : '—');
@@ -116,7 +107,7 @@ export function compactLabel(l: string): string {
     .replace('Breathing disturbances', 'Breathing disturb.');
 }
 
-export const LEVEL_NAME: Record<string, string> = { green: 'Clear', amber: 'Caution', red: 'Back off', na: 'No data' };
+export const LEVEL_NAME: Record<string, string> = { green: 'Clear', amber: 'Caution', red: 'Alert', na: 'No data' };
 export const TIER_NAME: Record<string, string> = { dependable: 'Dependable', supporting: 'Supporting', 'too-noisy': 'Too noisy', insufficient: 'Not enough data' };
 export const CLASS_NAME: Record<string, string> = { hard: 'Hard', 'hard+long': 'Hard + long', long: 'Long', easy: 'Easy', nodata: 'No HR data', 'run-nodata': 'No HR data', other: 'Not training' };
 export const GROUP_NAME: Record<string, string> = { run: 'Running', walk: 'Walking', cycle: 'Cycling', swim: 'Swimming', cardio: 'Cardio', strength: 'Strength', intervals: 'Intervals', sport: 'Sport', recovery: 'Yoga and stretching', other: 'Other' };

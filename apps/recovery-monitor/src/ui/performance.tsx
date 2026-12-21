@@ -553,26 +553,42 @@ export function LatestRunCard({ a, go }: { a: Analysis; go: Go }) {
   const ef = p.latest?.metrics.find((m) => m.key === 'efSpeed');
   return (
     <section className="card">
-      <button className="row flushrow" onClick={() => go({ section: 'performance', sub: 'run', id: String(r.workoutId) })}>
-        <span className="row-main">
+      <button className="latest" onClick={() => go({ section: 'performance', sub: 'run', id: String(r.workoutId) })}>
+        <span className="row-between">
           <span className="row-title">
             Latest run · {fmtDate(r.date, asOf)}
             {r.runWalk ? ` · run–walk ${r.runWalk.kind}` : ''}
           </span>
-          <span className="headline-num">
-            <b className="num">{fixed(r.distKm, 2)} km</b>
-            <span className="muted num">
-              {clock(r.durationMin * 60)} · {pace(r.paceSecKm)} /km{Number.isFinite(r.hrAvg) ? ` · ${Math.round(r.hrAvg)} bpm` : ''}
-            </span>
-          </span>
-          {(pc || ef) && (
-            <span className="row-sub">
-              {[pc && `Pace faster than ${Math.round(pc.betterThanPct)}% of similar runs`, ef && `efficiency higher than ${Math.round(ef.betterThanPct)}%`].filter(Boolean).join('; ')}.
-            </span>
-          )}
+          <Icon name="chev" size={16} className="muted" />
         </span>
-        <Icon name="chev" size={16} className="muted" />
+        <span className="lr-stats">
+          <span><b className="num">{fixed(r.distKm, 2)}</b> km</span>
+          <span><b className="num">{clock(r.durationMin * 60)}</b> time</span>
+          <span><b className="num">{pace(r.paceSecKm)}</b> /km</span>
+          {Number.isFinite(r.hrAvg) && <span><b className="num">{Math.round(r.hrAvg)}</b> bpm</span>}
+        </span>
+        {(pc || ef) && (
+          <span className="lr-ranks">
+            {pc && <Rank label="Pace" pct={pc.betterThanPct} />}
+            {ef && <Rank label="Efficiency" pct={ef.betterThanPct} />}
+          </span>
+        )}
       </button>
     </section>
+  );
+}
+
+/** Where this run sits among similar runs: the bar fills to the share it beat. */
+function Rank({ label, pct }: { label: string; pct: number }) {
+  return (
+    <span className="rank">
+      <span className="rank-top">
+        {label} <b className="num">better than {Math.round(pct)}%</b>
+      </span>
+      <span className="rank-bar" aria-hidden="true">
+        <i style={{ width: `${Math.max(2, Math.min(100, pct))}%`, background: pct >= 50 ? 'var(--good)' : 'var(--axis)' }} />
+      </span>
+      <span className="foot">of similar runs</span>
+    </span>
   );
 }

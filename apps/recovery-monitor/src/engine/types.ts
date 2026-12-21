@@ -217,6 +217,8 @@ export interface Flag {
   z: number;
   level: 'green' | 'amber' | 'red' | 'na';
   detail: string;
+  /** The same reading for each recent day (nightly markers) or easy run (easy_hr), oldest first, for charts. */
+  recent?: { day: string; value: number; z: number }[];
 }
 
 export interface Analysis {

@@ -511,49 +511,6 @@ export function Forest(props: { rows: { id: string; label: string; v: number; lo
   );
 }
 
-/** Where a marker sits relative to its alert lines (z in units of its usual 3-night variation). */
-export function RangeStrip(props: { z: number; amber: number; red: number; level: string; label: string }) {
-  const lo = -2, hi = Math.max(props.red + 1, Number.isFinite(props.z) ? props.z + 0.3 : 0);
-  const pos = (v: number) => `${((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * 100}%`;
-  const out = Number.isFinite(props.z) && (props.z > hi || props.z < lo);
-  return (
-    <div className="strip" role="img" aria-label={props.label}>
-      <div className="strip-track">
-        <span className="strip-zone warn" style={{ left: pos(props.amber), width: `calc(${pos(props.red)} - ${pos(props.amber)})` }} />
-        <span className="strip-zone crit" style={{ left: pos(props.red), right: 0 }} />
-        <span className="strip-zero" style={{ left: pos(0) }} />
-        {Number.isFinite(props.z) && <span className={`strip-dot ${props.level}${out ? ' out' : ''}`} style={{ left: pos(props.z) }} />}
-      </div>
-    </div>
-  );
-}
-
-/** Tiny line of recent values with the usual value as a dashed line (laptop rows). */
-export function Spark(props: { values: (number | null)[]; base?: number }) {
-  const W = 112, H = 28;
-  const v = props.values.map((x) => (x === null || !Number.isFinite(x) ? null : x));
-  const ys = [...(v.filter((x) => x !== null) as number[]), ...(props.base !== undefined && Number.isFinite(props.base) ? [props.base] : [])];
-  if (ys.length < 2) return <svg width={W} height={H} aria-hidden />;
-  const lo = Math.min(...ys), hi = Math.max(...ys);
-  const sx = (i: number) => 2 + (i / (v.length - 1)) * (W - 4);
-  const sy = (y: number) => 3 + (1 - (y - lo) / (hi - lo || 1)) * (H - 6);
-  let d = '', pen = false;
-  v.forEach((y, i) => {
-    if (y === null) {
-      pen = false;
-      return;
-    }
-    d += `${pen ? 'L' : 'M'}${sx(i).toFixed(1)},${sy(y).toFixed(1)}`;
-    pen = true;
-  });
-  return (
-    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="spark" aria-hidden>
-      {props.base !== undefined && Number.isFinite(props.base) && <line x1={0} x2={W} y1={sy(props.base)} y2={sy(props.base)} className="ref" />}
-      <path d={d} fill="none" stroke="var(--s1)" strokeWidth={1.75} />
-    </svg>
-  );
-}
-
 export function Legend(props: { items: { name: string; color: string; dashed?: boolean }[] }) {
   return (
     <div className="legend">

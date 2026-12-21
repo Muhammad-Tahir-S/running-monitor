@@ -26,6 +26,9 @@ export interface Status {
   volumeGate: { ok: boolean; detail: string[] };
 }
 
+/** How much history each flag carries for charts. Display only: no rule reads it, so it is not part of the config hash. */
+const RECENT = { days: 14, runDays: 42, runs: 8 };
+
 export function computeStatus(
   ev: MarkerEvaluator,
   evals: MarkerEval[],
@@ -39,19 +42,32 @@ export function computeStatus(
   const flags: Flag[] = [];
   const usable = evals.filter((e) => e.tier === 'dependable' || e.tier === 'supporting');
   const levelOf = (z: number, amber: number, red: number): Flag['level'] => (!Number.isFinite(z) ? 'na' : z >= red ? 'red' : z >= amber ? 'amber' : 'green');
+  /** The flag's reading as it would have been on `end`: the window's mean against the baseline before it. */
+  const readingOn = (end: number, def: ReturnType<typeof markerById>, sd3: number) => {
+    const vals: number[] = [];
+    for (let d = end - s.windowNights + 1; d <= end; d++) {
+      const v = ev.value(d, def.id);
+      if (Number.isFinite(v)) vals.push(v);
+    }
+    const base = ev.baseline(end - s.windowNights + 1, def);
+    if (vals.length < s.minNightsInWindow || !Number.isFinite(base)) return null;
+    const dev = mean(vals) - base;
+    return { dev, z: (def.dir === 0 ? Math.abs(dev) : dev * def.dir) / sd3, n: vals.length };
+  };
   for (const e of usable) {
     const def = markerById(e.id);
     if (def.kind === 'run') continue;
-    const days: number[] = [];
-    for (let d = asOfDay - s.windowNights + 1; d <= asOfDay; d++) days.push(d);
-    const vals = days.map((d) => ev.value(d, e.id)).filter(Number.isFinite);
-    const base = ev.baseline(asOfDay - s.windowNights + 1, def);
-    if (vals.length < s.minNightsInWindow || !Number.isFinite(base)) {
+    const recent: NonNullable<Flag['recent']> = [];
+    for (let d = asOfDay - RECENT.days + 1; d <= asOfDay; d++) {
+      const r = readingOn(d, def, e.sd3);
+      if (r) recent.push({ day: dayToIso(d), value: r.dev, z: r.z });
+    }
+    const now = readingOn(asOfDay, def, e.sd3);
+    if (!now) {
       flags.push({ marker: e.id, label: e.label, tier: e.tier, value: NaN, unit: e.unit, z: NaN, level: 'na', detail: `fewer than ${s.minNightsInWindow} recent values` });
       continue;
     }
-    const dev = mean(vals) - base;
-    const z = (def.dir === 0 ? Math.abs(dev) : dev * def.dir) / e.sd3;
+    const { dev, z, n } = now;
     flags.push({
       marker: e.id,
       label: e.label,
@@ -60,16 +76,21 @@ export function computeStatus(
       unit: e.unit,
       z,
       level: levelOf(z, s.amberZ, s.redZ),
-      detail: `last ${vals.length} ${def.kind === 'daily' ? 'days' : 'nights'} average ${dev >= 0 ? '+' : ''}${dev.toFixed(def.decimals)} ${e.unit} vs your recent baseline; ${s.amberZ} × its 3-night noise (${(s.amberZ * e.sd3).toFixed(def.decimals)}) is the alert line`,
+      recent,
+      detail: `last ${n} ${def.kind === 'daily' ? 'days' : 'nights'} average ${dev >= 0 ? '+' : ''}${dev.toFixed(def.decimals)} ${e.unit} vs your recent baseline; ${s.amberZ} × its 3-night noise (${(s.amberZ * e.sd3).toFixed(def.decimals)}) is the alert line`,
     });
   }
   const easy = usable.find((e) => e.id === 'easy_hr');
   if (easy) {
     const last = [...er.residualByRun].reverse().find((r) => r.day <= asOfDay && r.day > asOfDay - s.runLookbackDays);
+    const recent = er.residualByRun
+      .filter((r) => r.day <= asOfDay && r.day > asOfDay - RECENT.runDays)
+      .slice(-RECENT.runs)
+      .map((r) => ({ day: dayToIso(r.day), value: r.resid, z: r.resid / er.noiseSd }));
     if (last) {
       const z = last.resid / er.noiseSd;
       flags.push({
-        marker: 'easy_hr', label: easy.label, tier: easy.tier, value: last.resid, unit: 'bpm', z, level: levelOf(z, s.runAmberZ, s.runRedZ),
+        marker: 'easy_hr', label: easy.label, tier: easy.tier, value: last.resid, unit: 'bpm', z, level: levelOf(z, s.runAmberZ, s.runRedZ), recent,
         detail: `easy run on ${dayToIso(last.day)} was ${last.resid >= 0 ? '+' : ''}${last.resid.toFixed(1)} bpm vs expected at its speed and weather (${last.daysSince === Infinity ? '—' : last.daysSince} days after a demanding session)`,
       });
     } else flags.push({ marker: 'easy_hr', label: easy.label, tier: easy.tier, value: NaN, unit: 'bpm', z: NaN, level: 'na', detail: `no easy run with GPS in the last ${s.runLookbackDays} days` });

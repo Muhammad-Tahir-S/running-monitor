@@ -5,8 +5,8 @@ import type { Status } from '../engine/status';
 import { markerById } from '../engine/markers';
 import { CLASS_NAME, GROUP_NAME, clsVar, compactLabel, dayFromIso, fixed, fmtDate, fmtMonth, isLn, isoFromDay, lnToPct, percent, plural, signed, tidy, deviation, levelWord, type Level } from './format';
 import { Chip, ClassTag, Disclosure, FilterChips, Icon, TierTag, useMedia } from './kit';
-import { Bars, Forest, RangeStrip, ResponseChart, TimeChart } from './charts';
-import { flagScale, shortLabel } from './today';
+import { Bars, Forest, ResponseChart, TimeChart } from './charts';
+import { MiniBand, flagScale, shortLabel } from './today';
 import type { Go } from './route';
 
 const TIER_ORDER = ['dependable', 'supporting', 'too-noisy', 'insufficient'];
@@ -267,7 +267,12 @@ export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onB
                 {deviation(flag.value, flag.unit, def.decimals)} <span className={`fr-word ${flag.level}`}>{levelWord(flag.level as Level, def.dir, flag.value)}</span>
               </span>
             </div>
-            {Number.isFinite(flag.z) && <RangeStrip z={flag.z} amber={sc.amber} red={sc.red} level={flag.level} label={`${levelWord(flag.level as Level, def.dir, flag.value)}`} />}
+            {(flag.recent?.length ?? 0) >= 2 && Number.isFinite(sc.sd) && (
+              <div className="rn-chart">
+                <MiniBand pts={flag.recent!} band={sc.amber * sc.sd} lvl={(z) => (z >= sc.red ? 'red' : z >= sc.amber ? 'amber' : 'green')} runs={def.kind === 'run'} />
+                <span className="foot">{def.kind === 'run' ? 'Recent easy runs' : 'Last 14 days'}; the shaded band is your normal range.</span>
+              </div>
+            )}
           </div>
         )}
       </section>

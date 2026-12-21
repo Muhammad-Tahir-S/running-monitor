@@ -1,12 +1,11 @@
-// Today: the answer first (hero), then this week around today, then the markers behind the answer.
+// Today: the day at a glance (headline and three numbers), the markers as small charts, the week, the latest run.
 import { useState } from 'react';
 import type { Analysis, Session } from '../engine/types';
 import type { Status } from '../engine/status';
 import type { Plan, PlanResult } from '../engine/plan';
 import { markerById } from '../engine/markers';
-import { CLASS_NAME, GROUP_NAME, deviation, fmtDate, isoAdd, isoDiff, levelWord, lnToPct, isLn, plural, relDays, splitAdvice, tidy, weekdayShort, dayOfMonth, clsVar, type Level } from './format';
+import { CLASS_NAME, GROUP_NAME, compactLabel, deviation, fmtDate, isoAdd, isoDiff, levelWord, lnToPct, isLn, plural, tidy, weekdayShort, dayOfMonth, clsVar, type Level } from './format';
 import { Checks, Chip, ClassTag, Disclosure, Icon, StatusPill, TierTag } from './kit';
-import { RangeStrip, Spark } from './charts';
 import { KIND_SHORT, kindCls, planRows, statusChip, splitDetail, actualText, type PlanRow } from './plandays';
 import type { Go } from './route';
 import { LatestRunCard } from './performance';
@@ -22,84 +21,78 @@ export function flagScale(a: Analysis, marker: string) {
   return { amber: run ? s.runAmberZ : s.amberZ, red: run ? s.runRedZ : s.redZ, sd };
 }
 
-/** "26% lower than usual" for HRV, "+0.6 /min" otherwise. */
-export function deviationWords(value: number, unit: string, decimals: number): string {
-  if (!Number.isFinite(value)) return 'no recent data';
-  if (isLn(unit)) {
-    const p = lnToPct(value);
-    return `${Math.abs(p).toFixed(0)}% ${p < 0 ? 'lower' : 'higher'} than usual`;
-  }
-  return `${deviation(value, unit, decimals)} vs usual`;
-}
+type Flag = Status['flags'][number];
+const LEVEL_TONE: Record<string, string> = { green: 'var(--good)', amber: 'var(--warn)', red: 'var(--crit)', na: 'var(--axis)' };
 
-interface Reason {
-  icon: 'thermo' | 'alert' | 'cal' | 'eye' | 'check';
-  tone: 'crit' | 'warn' | 'muted' | 'plain';
-  text: string;
-}
-
+/** Today: the state of the day at a glance (headline and three numbers), the markers as small charts, the week, the latest run. */
 export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; plan: PlanResult | null; raw: Plan | null; today: string; go: Go; openUpdate: () => void }) {
   const st = a.status as unknown as Status;
   const asOf = a.generatedFor.asOf;
   const age = Math.max(0, isoDiff(today, asOf));
   const stale = age >= 7;
-  const rec = st.recommendation;
-  const { head, rest } = splitAdvice(rec.text, asOf);
   const rows = planRows(plan, raw);
-
-  const reasons: Reason[] = [];
-  if (st.illness.flag) reasons.push({ icon: 'thermo', tone: 'crit', text: `Possible illness: ${tidy(st.illness.detail, asOf).replace(/^./, (c) => c.toLowerCase())}` });
-  for (const f of st.flags.filter((x) => x.tier === 'dependable' && (x.level === 'amber' || x.level === 'red'))) {
-    const def = markerById(f.marker);
-    reasons.push({ icon: 'alert', tone: f.level === 'red' ? 'crit' : 'warn', text: `${shortLabel(f.label)}: ${levelWord(f.level, def.dir, f.value).toLowerCase()} (${deviation(f.value, f.unit, def.decimals)})` });
-  }
-  const r = st.recovery;
-  if (r.lastDemanding && r.daysUntil > 0) {
-    const g = a.recoveryGaps.find((x) => x.cls === r.lastDemanding!.cls);
-    const who = g?.source === 'your data' ? 'your data says' : 'the research default is';
-    reasons.push({ icon: 'cal', tone: 'plain', text: `${CLASS_NAME[r.lastDemanding.cls] ?? r.lastDemanding.cls} session on ${fmtDate(r.lastDemanding.date, asOf)}: ${who} ${plural(r.easyDaysNeeded, 'easy day')} before the next one` });
-  }
-  if (rec.level === 'green') reasons.push({ icon: 'check', tone: 'plain', text: 'All dependable markers are within your normal range' });
-  for (const f of st.flags.filter((x) => x.tier !== 'dependable' && (x.level === 'amber' || x.level === 'red'))) {
-    const def = markerById(f.marker);
-    reasons.push({ icon: 'eye', tone: 'muted', text: `Watch: ${shortLabel(f.label)} ${deviationWords(f.value, f.unit, def.decimals)} (supporting marker, doesn't change the advice)` });
-  }
-
+  const shown = st.flags.filter((f) => f.level !== 'na');
   const dep = st.flags.filter((f) => f.tier === 'dependable');
   const sup = st.flags.filter((f) => f.tier !== 'dependable');
 
   return (
     <div className="today-grid">
-      <section className={`hero ${rec.level}${stale ? ' stale' : ''}`} aria-labelledby="hero-head">
+      <section className={`hero ${st.recommendation.level}${stale ? ' stale' : ''}`} aria-labelledby="hero-head">
         <div className="hero-top">
-          <StatusPill level={rec.level} />
-          {age >= 1 && <span className="hero-asof">{stale ? `Status from ${fmtDate(asOf, today)}` : `Based on data to ${fmtDate(asOf, today)}`}</span>}
+          <StatusPill level={st.recommendation.level} />
+          {age >= 1 && <span className="hero-asof">Data to {fmtDate(asOf, today)}</span>}
         </div>
-        <h2 id="hero-head">{head}</h2>
-        {rest && <p className="hero-sub">{rest.replace(/\.$/, '') + '.'}</p>}
+        <h2 id="hero-head">{headline(st, asOf, today)}</h2>
         {stale && (
           <div className="hero-stale">
-            <span>This export is {age} days old. Load a newer one for today's advice.</span>
+            <span>This export is {age} days old.</span>
             <button className="btn secondary small" onClick={openUpdate}>
               Update data
             </button>
           </div>
         )}
+        <div className="glance">
+          <RecoveryTile st={st} today={today} />
+          <MarkersTile flags={shown} onOpen={() => go({ section: 'recovery', sub: 'markers' })} />
+          <LoadTile a={a} onOpen={() => go({ section: 'recovery', sub: 'trends' })} />
+        </div>
         <ul className="reasons">
-          {reasons.slice(0, 3).map((x) => (
+          {reasons(a, st).map((x) => (
             <li key={x.text} className={x.tone}>
-              <Icon name={x.icon} size={18} />
+              <Icon name={x.icon} size={16} />
               <span>{x.text}</span>
             </li>
           ))}
         </ul>
         <Disclosure summary="Show the numbers" className="hero-more">
           <ul className="verbatim">
-            {rec.reasons.map((t) => (
+            {st.recommendation.reasons.map((t) => (
               <li key={t}>{t}</li>
             ))}
           </ul>
         </Disclosure>
+      </section>
+
+      <section className="card today-markers" aria-labelledby="mk-h">
+        <div className="card-head row-between">
+          <h3 id="mk-h">Markers</h3>
+          <span className="foot">last 3 nights vs your normal</span>
+        </div>
+        <div className="mtiles">
+          {[...dep, ...sup].map((f) => (
+            <MarkerTile key={f.marker} a={a} f={f} onOpen={() => go({ section: 'recovery', sub: 'markers', id: f.marker })} />
+          ))}
+        </div>
+        <div className="mkey foot">
+          <span><i className="mk-band" /> your normal range, 14 days</span>
+          <span><i className="dot big" style={{ background: 'var(--good)' }} /> normal</span>
+          <span><i className="dot big" style={{ background: 'var(--warn)' }} /> off</span>
+          <span><i className="dot big" style={{ background: 'var(--crit)' }} /> far off</span>
+          <span>Supporting markers don't change the status.</span>
+        </div>
+        <button className="textbtn" onClick={() => go({ section: 'recovery', sub: 'markers' })}>
+          All {a.evaluation.length} markers <Icon name="chev" size={16} />
+        </button>
       </section>
 
       <Week a={a} rows={rows} plan={plan} today={today} go={go} openUpdate={openUpdate} />
@@ -107,42 +100,17 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
         <LatestRunCard a={a} go={go} />
       </div>
 
-      <section className="card today-markers">
-        <div className="card-head">
-          <h3>Your markers</h3>
-          <p className="sub">Last 3 nights compared with your usual. Only dependable markers change today's advice.</p>
-        </div>
-        <ul className="flaglist">
-          {dep.map((f) => (
-            <FlagRow key={f.marker} a={a} f={f} go={go} />
-          ))}
-        </ul>
-        {sup.length > 0 && (
-          <>
-            <div className="group-label">Watching (supporting)</div>
-            <ul className="flaglist">
-              {sup.map((f) => (
-                <FlagRow key={f.marker} a={a} f={f} go={go} />
-              ))}
-            </ul>
-          </>
-        )}
-        <button className="textbtn" onClick={() => go({ section: 'recovery', sub: 'markers' })}>
-          All {a.evaluation.length} markers <Icon name="chev" size={16} />
-        </button>
-      </section>
-
-      <div className="today-side">
+      <div className="today-side checks2">
         <section className="card compact">
           <Disclosure
             summary={
               <span className="rowline">
-                {st.illness.flag ? <Chip tone="crit" icon="x">Possible illness</Chip> : <Icon name="check" className="good-text" />}
-                <span>Illness check: {st.illness.flag ? 'possible illness' : 'clear'}</span>
+                <Icon name={st.illness.flag ? 'thermo' : 'check'} className={st.illness.flag ? 'crit-text' : 'good-text'} />
+                <span>Illness <b>{st.illness.flag ? 'possible' : 'clear'}</b></span>
               </span>
             }
           >
-            <p className="foot">{tidy(st.illness.detail, asOf)}. The check looks for wrist temperature up together with sleeping heart rate, breathing rate, resting heart rate or HRV.</p>
+            <p className="foot">{tidy(st.illness.detail, asOf)}. Flags wrist temperature up together with sleeping heart rate, breathing rate, resting heart rate or HRV.</p>
           </Disclosure>
         </section>
         <section className="card compact">
@@ -150,7 +118,7 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
             summary={
               <span className="rowline">
                 <Icon name={st.volumeGate.ok ? 'check' : 'pause'} className={st.volumeGate.ok ? 'good-text' : 'muted'} />
-                <span>{st.volumeGate.ok ? 'Ready to add volume: the last two weeks were absorbed' : 'Add volume? Not yet: hold it steady this week'}</span>
+                <span>More volume <b>{st.volumeGate.ok ? 'absorbed' : 'not yet'}</b></span>
               </span>
             }
           >
@@ -159,7 +127,7 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
                 <li key={d}>{tidy(d, asOf)}</li>
               ))}
             </ul>
-            <p className="foot">Volume can go up when every dependable overnight marker stayed inside its normal range in each of the last two full weeks.</p>
+            <p className="foot">Shows absorbed when every dependable overnight marker stayed in its normal range in each of the last two full weeks.</p>
           </Disclosure>
         </section>
       </div>
@@ -167,33 +135,174 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
   );
 }
 
-function FlagRow({ a, f, go }: { a: Analysis; f: Status['flags'][number]; go: Go }) {
-  const def = markerById(f.marker);
-  const e = a.evaluation.find((x) => x.id === f.marker);
-  const sc = flagScale(a, f.marker);
-  const word = levelWord(f.level as Level, def.dir, f.value);
-  const alert = sc.amber * sc.sd * (def.dir || 1);
-  const alertTxt = isLn(f.unit) ? `${lnToPct(alert) >= 0 ? '+' : '−'}${Math.abs(lnToPct(alert)).toFixed(0)}%` : deviation(alert, f.unit, def.decimals);
-  const runDay = f.marker === 'easy_hr' ? f.detail.match(/\d{4}-\d{2}-\d{2}/)?.[0] : undefined;
-  const vals = a.daily.slice(-21).map((d) => (typeof d[f.marker] === 'number' ? (d[f.marker] as number) : null));
+interface Reason {
+  icon: 'thermo' | 'alert' | 'cal' | 'eye' | 'check';
+  tone: 'crit' | 'warn' | 'muted' | 'plain';
+  text: string;
+}
+
+/** The facts behind the headline, one short line each. */
+function reasons(a: Analysis, st: Status): Reason[] {
+  const asOf = a.generatedFor.asOf;
+  const out: Reason[] = [];
+  if (st.illness.flag) out.push({ icon: 'thermo', tone: 'crit', text: tidy(st.illness.detail, asOf) });
+  for (const f of st.flags.filter((x) => x.tier === 'dependable' && (x.level === 'amber' || x.level === 'red'))) {
+    const def = markerById(f.marker);
+    out.push({ icon: 'alert', tone: f.level === 'red' ? 'crit' : 'warn', text: `${shortLabel(f.label)} ${deviation(f.value, f.unit, def.decimals)}, ${levelWord(f.level, def.dir, f.value).toLowerCase()}` });
+  }
+  const r = st.recovery;
+  if (r.lastDemanding && r.daysUntil > 0) {
+    const g = a.recoveryGaps.find((x) => x.cls === r.lastDemanding!.cls);
+    out.push({ icon: 'cal', tone: 'plain', text: `${CLASS_NAME[r.lastDemanding.cls] ?? r.lastDemanding.cls} session ${fmtDate(r.lastDemanding.date, asOf)}: ${plural(r.easyDaysNeeded, 'easy day')} before the next (${g?.source === 'your data' ? 'from your data' : 'research default'})` });
+  }
+  for (const f of st.flags.filter((x) => x.tier !== 'dependable' && (x.level === 'amber' || x.level === 'red'))) {
+    const def = markerById(f.marker);
+    out.push({ icon: 'eye', tone: 'muted', text: `Watching ${shortLabel(f.label)} ${deviation(f.value, f.unit, def.decimals)} (supporting)` });
+  }
+  return out;
+}
+
+/** One short, descriptive line: what the data says, never what to do. */
+function headline(st: Status, asOf: string, today: string): string {
+  const off = st.flags.filter((f) => f.tier === 'dependable' && (f.level === 'amber' || f.level === 'red'));
+  if (st.illness.flag) return 'Signs of possible illness';
+  if (off.some((f) => f.level === 'red')) return 'Your markers say you may not be ready';
+  if (off.length) return `${off.length === 1 ? 'A dependable marker is' : 'Dependable markers are'} off your normal`;
+  const r = st.recovery;
+  if (r.lastDemanding && r.earliestHard && r.earliestHard > today) return `Recovering from ${isoDiff(today, r.lastDemanding.date) === 0 ? "today's" : weekdayLong(r.lastDemanding.date) + "'s"} ${(CLASS_NAME[r.lastDemanding.cls] ?? r.lastDemanding.cls).toLowerCase()} session`;
+  return 'Recovered, markers in your normal range';
+}
+
+const weekdayLong = (iso: string) => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+
+function Ring({ done, of, tone }: { done: number; of: number; tone: string }) {
+  const c = 2 * Math.PI * 15;
+  const f = of > 0 ? Math.min(1, done / of) : 1;
   return (
-    <li>
-      <button className="flagrow" onClick={() => go({ section: 'recovery', sub: 'markers', id: f.marker })}>
-        <span className="fr-name">
-          {shortLabel(f.label)} <TierTag tier={f.tier} />
-        </span>
-        <span className="fr-val num">{deviation(f.value, f.unit, def.decimals)}</span>
-        {Number.isFinite(f.z) && <RangeStrip z={f.z} amber={sc.amber} red={sc.red} level={f.level} label={`${deviation(f.value, f.unit, def.decimals)}, ${word.toLowerCase()}; alert at ${alertTxt}`} />}
-        <span className={`fr-word ${f.level}`}>
-          {word}
-          {runDay && <span className="muted"> · run {fmtDate(runDay, a.generatedFor.asOf)}</span>}
-        </span>
-        <span className="fr-spark">
-          <Spark values={vals} base={def.kind === 'run' ? 0 : e?.typical} />
-        </span>
-        <Icon name="chev" size={16} className="fr-chev" />
-      </button>
-    </li>
+    <svg viewBox="0 0 36 36" className="ring" aria-hidden="true">
+      <circle cx="18" cy="18" r="15" className="ring-bg" />
+      <circle cx="18" cy="18" r="15" stroke={tone} strokeDasharray={`${f * c} ${c}`} transform="rotate(-90 18 18)" />
+    </svg>
+  );
+}
+
+/** Counted from today, not from the last day of data: the easy days after the session are the days before hard is OK again. */
+function RecoveryTile({ st, today }: { st: Status; today: string }) {
+  const r = st.recovery;
+  const hardIn = r.earliestHard ? isoDiff(r.earliestHard, today) : null;
+  const active = !!r.lastDemanding && hardIn !== null && hardIn > 0;
+  const done = active ? Math.min(r.easyDaysNeeded, Math.max(0, isoDiff(today, r.lastDemanding!.date))) : r.easyDaysNeeded;
+  return (
+    <div className="gtile">
+      <span className="gt-label">{active ? 'Easy day today' : 'Easy days'}</span>
+      <span className="gt-main">
+        <Ring done={done} of={r.easyDaysNeeded || 1} tone={active ? 'var(--warn)' : 'var(--good)'} />
+        <b className="num">{active ? `${done}/${r.easyDaysNeeded}` : <Icon name="check" size={22} />}</b>
+      </span>
+      <span className="gt-sub">{active && hardIn !== null && hardIn > 0 ? `hard OK ${hardIn === 1 ? 'tomorrow, ' : ''}${fmtDate(r.earliestHard!, today)}` : 'recovered'}</span>
+    </div>
+  );
+}
+
+function MarkersTile({ flags, onOpen }: { flags: Flag[]; onOpen: () => void }) {
+  const normal = flags.filter((f) => f.level === 'green').length;
+  return (
+    <button className="gtile" onClick={onOpen}>
+      <span className="gt-label">Markers</span>
+      <span className="gt-main">
+        <b className="num">
+          {normal}/{flags.length}
+        </b>
+      </span>
+      <span className="segbar" aria-hidden="true">
+        {flags.map((f) => (
+          <i key={f.marker} style={{ background: LEVEL_TONE[f.level], opacity: f.tier === 'dependable' ? 1 : 0.55 }} />
+        ))}
+      </span>
+      <span className="gt-sub">normal</span>
+    </button>
+  );
+}
+
+function LoadTile({ a, onOpen }: { a: Analysis; onOpen: () => void }) {
+  const l = (a.load ?? []).slice(-28);
+  const last = l[l.length - 1];
+  if (!last || !(last.chronic > 0)) return <div className="gtile" />;
+  const pct = Math.round((last.acute / last.chronic - 1) * 100);
+  return (
+    <button className="gtile" onClick={onOpen}>
+      <span className="gt-label">Load, 7 days</span>
+      <span className="gt-main">
+        <b className="num">
+          {pct > 0 ? '+' : pct < 0 ? '−' : ''}
+          {Math.abs(pct)}%
+        </b>
+      </span>
+      <LoadSpark l={l} />
+      <span className="gt-sub">vs your usual week</span>
+    </button>
+  );
+}
+
+function LoadSpark({ l }: { l: { acute: number; chronic: number }[] }) {
+  const W = 100, H = 22;
+  const max = Math.max(...l.map((x) => Math.max(x.acute, x.chronic))) || 1;
+  const x = (i: number) => (i / Math.max(1, l.length - 1)) * W;
+  const y = (v: number) => H - 2 - (v / max) * (H - 4);
+  const line = (k: 'acute' | 'chronic') => l.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[k]).toFixed(1)}`).join('');
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="gspark" preserveAspectRatio="none" aria-hidden="true">
+      <path d={line('chronic')} className="gs-base" />
+      <path d={line('acute')} className="gs-line" />
+    </svg>
+  );
+}
+
+/** A marker as a number and a 14-day chart: the shaded band is its normal range (inside the alert line). */
+function MarkerTile({ a, f, onOpen }: { a: Analysis; f: Flag; onOpen: () => void }) {
+  const def = markerById(f.marker);
+  const sc = flagScale(a, f.marker);
+  const na = f.level === 'na' || !Number.isFinite(f.value);
+  const pts = (f.recent ?? []).filter((p) => Number.isFinite(p.value));
+  const lvl = (z: number) => (z >= sc.red ? 'red' : z >= sc.amber ? 'amber' : 'green');
+  const band = sc.amber * sc.sd;
+  const runDay = def.kind === 'run' ? f.recent?.[f.recent.length - 1]?.day : undefined;
+  const word = na ? 'no recent data' : levelWord(f.level as Level, def.dir, f.value).toLowerCase();
+  return (
+    <button className={`mtile ${f.level}${f.tier === 'dependable' ? '' : ' sup'}`} onClick={onOpen} aria-label={`${f.label}: ${na ? 'no recent data' : deviation(f.value, f.unit, def.decimals) + ', ' + word}`}>
+      <span className="mt-name">{compactLabel(f.label)}</span>
+      <b className="mt-val num" style={{ color: na ? undefined : `var(--${f.level === 'green' ? 'good' : f.level === 'amber' ? 'warn' : 'crit'}-text)` }}>
+        {na ? '—' : isLn(f.unit) ? `${lnToPct(f.value) >= 0 ? '+' : '−'}${Math.abs(lnToPct(f.value)).toFixed(0)}%` : deviation(f.value, f.unit, def.decimals)}
+      </b>
+      {pts.length >= 2 && Number.isFinite(band) && band > 0 ? <MiniBand pts={pts} band={band} lvl={lvl} runs={def.kind === 'run'} /> : <span className="mt-empty" />}
+      <span className="mt-word">
+        {word}
+        {runDay && <span className="muted"> · run {fmtDate(runDay, a.generatedFor.asOf)}</span>}
+        {f.tier !== 'dependable' && <span className="muted"> · supporting</span>}
+      </span>
+    </button>
+  );
+}
+
+export function MiniBand({ pts, band, lvl, runs }: { pts: { value: number; z: number }[]; band: number; lvl: (z: number) => string; runs: boolean }) {
+  const W = 120, H = 40;
+  const top = Math.max(band * 1.9, ...pts.map((p) => Math.abs(p.value) * 1.1));
+  const n = pts.length;
+  const x = (i: number) => 4 + (i / Math.max(1, n - 1)) * (W - 8);
+  const y = (v: number) => H / 2 - (v / top) * (H / 2 - 4);
+  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join('');
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="mband" aria-hidden="true">
+      <rect x="0" y={y(band)} width={W} height={y(-band) - y(band)} rx="4" className="mb-band" />
+      <line x1="0" x2={W} y1={y(0)} y2={y(0)} className="mb-zero" />
+      {!runs && <path d={path} className="mb-line" />}
+      {pts.map((p, i) => {
+        const l = lvl(p.z);
+        const lastPt = i === n - 1;
+        if (!lastPt && l === 'green' && !runs) return null;
+        return <circle key={i} cx={x(i)} cy={y(p.value)} r={lastPt ? 4.5 : runs ? 3 : 2.5} fill={LEVEL_TONE[l]} className={lastPt ? 'mb-last' : ''} />;
+      })}
+    </svg>
   );
 }
 
@@ -212,14 +321,10 @@ function Week({ a, rows, plan, today, go, openUpdate }: { a: Analysis; rows: Pla
   const warnings = [...(plan?.todayItems ?? []), ...(plan?.upcoming ?? [])].flatMap((u) => u.warnings.map((w) => ({ date: u.date, title: u.title, w })));
   const selPlan = rows.filter((x) => x.date === sel);
   const selSess = sessByDay.get(sel) ?? [];
-  const hardIn = r.earliestHard ? isoDiff(r.earliestHard, today) : null;
   return (
     <section className="card week" aria-labelledby="week-h">
       <div className="card-head row-between">
         <h3 id="week-h">Your week</h3>
-        {r.earliestHard && hardIn !== null && (
-          <span className="foot">{hardIn > 0 ? `Hard OK from ${fmtDate(r.earliestHard, today)} (${relDays(hardIn)})` : 'Hard sessions OK'}</span>
-        )}
       </div>
       <div className="strip7" role="group" aria-label="Seven days around today">
         {days.map((d) => {
