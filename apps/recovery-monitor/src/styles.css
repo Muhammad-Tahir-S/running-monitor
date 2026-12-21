@@ -2222,35 +2222,37 @@ pre.code {
 }
 .dropzone {
   display: grid;
-  place-items: center;
-  min-height: 96px;
-  padding: 12px;
+  justify-items: center;
+  gap: 8px;
+  padding: 14px;
   border: 1.5px dashed var(--line-2);
   border-radius: var(--r-card);
   background: var(--surface-2);
-  color: var(--text);
-  cursor: text;
-  caret-color: transparent;
   text-align: center;
-  outline: none;
 }
-.dropzone.tall {
-  min-height: 132px;
-}
-.dropzone:focus,
-.dropzone.hot {
+.dropzone.hot,
+.dropzone:focus-within {
   border-color: var(--accent);
   background: var(--accent-bg);
 }
 .dz-in {
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 .dz-in .icon {
   color: var(--accent);
-  margin-bottom: 4px;
+}
+.dz-field {
+  width: 100%;
+  min-height: 52px;
+  resize: none;
+  text-align: center;
+  font: 400 16px/22px var(--font);
+  caret-color: transparent;
+}
+.dropzone.tall .dz-field {
+  min-height: 72px;
 }
 .privacy {
   display: flex;

@@ -16,48 +16,89 @@ export function fileFromTransfer(dt: DataTransfer | null): File | null {
   return null;
 }
 
-/** A tap target that accepts a pasted or dropped export (or pasted JSON text). */
+const NO_FILE =
+  "Your iPhone didn't pass the copied file to the browser (iOS only lets web pages paste text and pictures). In Health, choose Save to Files instead of Copy, then tap Choose export.zip below.";
+
+/** Turns clipboard items (from the Paste button) into a file, if any of them is one. */
+async function fileFromClipboard(): Promise<{ file: File | null; types: string[] }> {
+  const items = await navigator.clipboard.read();
+  const types: string[] = [];
+  for (const it of items) {
+    types.push(...it.types);
+    const t = it.types.find((x) => !x.startsWith('text/'));
+    if (t) {
+      const blob = await it.getType(t);
+      return { file: new File([blob], t.includes('zip') ? 'export.zip' : 'pasted', { type: t }), types };
+    }
+    if (it.types.includes('text/plain')) {
+      const text = (await (await it.getType('text/plain')).text()).trim();
+      if (text.startsWith('{')) return { file: new File([text], 'pasted.json', { type: 'application/json' }), types };
+    }
+  }
+  return { file: null, types };
+}
+
+/**
+ * Where a copied export can be pasted. A real text box, because iOS only offers Paste on a focused text field:
+ * tap it, then tap again (or hold) and choose Paste. The Paste button reads the clipboard directly where the browser
+ * allows it. Either way, if no file arrives the message says so and points to the file picker.
+ */
 export function PasteTarget({ onFile, onError, tall }: { onFile: (f: File) => void; onError: (m: string) => void; tall?: boolean }) {
   const [hot, setHot] = useState(false);
+  const canRead = typeof navigator !== 'undefined' && !!navigator.clipboard && typeof navigator.clipboard.read === 'function';
   return (
-    <div
-      className={`dropzone${tall ? ' tall' : ''}${hot ? ' hot' : ''}`}
-      contentEditable
-      suppressContentEditableWarning
-      role="textbox"
-      aria-label="Paste or drop an export here"
-      inputMode="none"
-      onPaste={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const f = fileFromTransfer(e.clipboardData);
-        if (f) return onFile(f);
-        const text = e.clipboardData.getData('text/plain').trim();
-        if (text.startsWith('{')) return onFile(new File([text], 'pasted.json', { type: 'application/json' }));
-        onError('The clipboard had no file in it. In Health, tap Copy on the export sheet, then paste here, or choose the file.');
-      }}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setHot(true);
-      }}
-      onDragLeave={() => setHot(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setHot(false);
-        const f = fileFromTransfer(e.dataTransfer);
-        if (f) onFile(f);
-      }}
-      onBeforeInput={(e) => e.preventDefault()}
-      onKeyDown={(e) => {
-        if (!(e.metaKey || e.ctrlKey)) e.preventDefault();
-      }}
-    >
-      <span className="dz-in" contentEditable={false}>
+    <div className={`dropzone${tall ? ' tall' : ''}${hot ? ' hot' : ''}`}>
+      <span className="dz-in">
         <Icon name="clip" size={22} />
-        <b>Tap here, then choose Paste</b>
-        <span className="foot">Health → your picture → Export All Health Data → Copy</span>
+        <b>Paste the copied export here</b>
       </span>
+      <textarea
+        className="dz-field"
+        aria-label="Paste the export here"
+        placeholder="Tap here, then tap again and choose Paste"
+        rows={2}
+        value=""
+        onChange={() => undefined}
+        onPaste={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const f = fileFromTransfer(e.clipboardData);
+          if (f) return onFile(f);
+          const text = e.clipboardData.getData('text/plain').trim();
+          if (text.startsWith('{')) return onFile(new File([text], 'pasted.json', { type: 'application/json' }));
+          const types = Array.from(e.clipboardData.types || []).join(', ');
+          onError(NO_FILE + (types ? ` (The clipboard offered: ${types}.)` : ''));
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setHot(true);
+        }}
+        onDragLeave={() => setHot(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setHot(false);
+          const f = fileFromTransfer(e.dataTransfer);
+          if (f) onFile(f);
+        }}
+      />
+      {canRead && (
+        <button
+          type="button"
+          className="btn secondary small"
+          onClick={async () => {
+            try {
+              const { file, types } = await fileFromClipboard();
+              if (file) onFile(file);
+              else onError(NO_FILE + (types.length ? ` (The clipboard offered: ${types.join(', ')}.)` : ''));
+            } catch {
+              onError("The browser didn't allow reading the clipboard here. Tap the box above and use Paste, or choose the file.");
+            }
+          }}
+        >
+          Paste
+        </button>
+      )}
     </div>
   );
 }
@@ -105,12 +146,12 @@ export function UpdatePanel({ busy, err, onFile, onError, cloud, first }: { busy
           <li>
             <span className="num-badge">2</span>
             <span>
-              Tap <b>Copy</b> (or save the file).
+              Tap <b>Save to Files</b>. (Copy only works on a computer: iOS doesn't let web pages paste files.)
             </span>
           </li>
           <li>
             <span className="num-badge">3</span>
-            <span>Come back and paste it below, or choose the file.</span>
+            <span>Come back and tap <b>Choose export.zip</b>.</span>
           </li>
         </ol>
       )}
