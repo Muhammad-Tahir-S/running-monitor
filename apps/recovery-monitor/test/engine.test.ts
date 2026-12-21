@@ -47,6 +47,15 @@ describe('engine on a synthetic runner with planted effects', async () => {
     expect(c.byClass.hard).toBeGreaterThan(20);
     expect(c.byClass.easy).toBeGreaterThan(40);
   });
+  it('gives each part of a session its own load, adding up to the session total', () => {
+    const dense = a.sessions.filter((s) => s.trimpSource === 'samples' && s.trimp > 0);
+    expect(dense.length).toBeGreaterThan(10);
+    for (const s of dense) {
+      const parts = s.parts.reduce((x, p) => x + (Number.isFinite(p.trimp) ? p.trimp : 0), 0);
+      expect(parts).toBeGreaterThan(0);
+      expect(Math.abs(parts - s.trimp)).toBeLessThan(0.01 * s.trimp + 0.01);
+    }
+  });
   it('finds the planted sleeping-HR and breathing-rate responses', () => {
     expect(tier('night_hr')).toBe('dependable');
     expect(tier('night_resp')).toBe('dependable');

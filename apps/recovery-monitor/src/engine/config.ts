@@ -84,7 +84,8 @@ export const defaultConfig = {
     runRedZ: 1.5,
     runLookbackDays: 7,
   },
-  trimp: { maleCoeff: 1.92, a: 0.64 },
+  // Banister TRIMP: a × x × e^(b·x). b is 1.92 in Banister's male data and 1.67 in the female data; set it per person.
+  trimp: { b: 1.92, a: 0.64 },
 };
 
 export type Config = typeof defaultConfig;

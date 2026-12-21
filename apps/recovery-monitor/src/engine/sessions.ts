@@ -69,7 +69,7 @@ export function runGps(raw: RawData, workouts: RawWorkout[]): Map<number, RunGps
 
 export function trimpRate(hr: number, rest: number, max: number, c: Config): number {
   const x = Math.min(1, Math.max(0, (hr - rest) / (max - rest)));
-  return x * c.trimp.a * Math.exp(c.trimp.maleCoeff * x);
+  return x * c.trimp.a * Math.exp(c.trimp.b * x);
 }
 
 export interface Refs {
@@ -219,7 +219,9 @@ export function buildSessions(
           const dt = Math.min(i + 1 < b ? hr.t[i + 1] - hr.t[i] : 5, 30) / 60;
           const bpm = Math.round(hr.v[i]);
           secs.set(bpm, (secs.get(bpm) || 0) + dt * 60);
-          trimp += dt * trimpRate(hr.v[i], hrRest, hrMax, c);
+          const add = dt * trimpRate(hr.v[i], hrRest, hrMax, c);
+          trimp += add;
+          tr += add;
           if (groupOf(w.type) !== 'recovery')
             for (const f of fracs) if (hr.v[i] >= f * hrMax) minAbove[`p${Math.round(f * 100)}`] = (minAbove[`p${Math.round(f * 100)}`] || 0) + dt;
         }

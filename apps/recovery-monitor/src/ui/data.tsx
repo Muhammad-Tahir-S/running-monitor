@@ -199,7 +199,7 @@ export function YourData(props: {
 }
 
 const GLOSSARY: [string, string][] = [
-  ['Your usual (baseline)', 'The median of your previous 14 clean days (28 if data is sparse).'],
+  ['Your usual (baseline)', 'The mean of your previous 14 days, leaving out the two nights after each demanding session (28 days if data is sparse).'],
   ['Usual variation', 'How much a marker moves on clean days, as a standard deviation. "× usual variation" compares a change with that.'],
   ['Normal range', '± half the usual variation (the smallest worthwhile change). Changes inside it are treated as nothing.'],
   ['Alert line', '1.2 × the usual 3-night variation for Caution, 2 × for Back off (1 × and 1.5 × for easy-run heart rate).'],
