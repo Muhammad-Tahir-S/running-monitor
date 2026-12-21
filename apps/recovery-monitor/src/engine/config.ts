@@ -84,6 +84,32 @@ export const defaultConfig = {
     runRedZ: 1.5,
     runLookbackDays: 7,
   },
+  performance: {
+    moveKmh: 4.5, // a second counts as moving at or above this speed
+    maxKmh: 35, // speed samples above this are sensor faults
+    hrMin: 30, // heart-rate samples outside 30–230 bpm are sensor faults
+    hrMax: 230,
+    powerMin: 20,
+    powerMax: 1000,
+    minSpeedSamples: 20, // fewer running-speed samples than this in a run: use the GPS route instead
+    binSec: 15, // bin width for pace steadiness
+    minHalfSec: 120, // decoupling: each half needs at least this many moving seconds ...
+    halfMatch: 0.15, // ... and outputs within 15% of each other (Couzens: steady sessions only)
+    steadyCv: 0.25, // steady: moving-speed variation at most 25% ...
+    minSteadyMin: 20, // ... over at least 20 minutes, and not a run–walk
+    durabilityMin: 40, // durability (decoupling trend) uses steady runs of 40 minutes or more
+    runWalkSpeedGap: 0.25, // run–walk: each run step at least 25% faster than the walk after it
+    zonePct: [0.6, 0.7, 0.8, 0.9], // heart-rate zone edges as fractions of personal max HR
+    maxSplits: 60,
+    traceMax: 120,
+    recordMeters: [100, 200, 400, 800, 1000, 1609.344, 3000, 5000, 10000],
+    gpsMinEffortM: 400, // efforts shorter than this need Apple's speed samples, not GPS
+    sustainedFromM: 200, // efforts of 200 m or more need every second at or above ...
+    sustainedMinKmh: 8, // ... 8 km/h (no walking inside a record)
+    windowMin: [1, 2, 5, 10, 20, 30, 45, 60], // best mean speed and power windows (fatigue curve)
+    peerDays: 120, // the latest run is compared with runs of the same class in the last 120 days ...
+    peerDurationTol: 0.3, // ... within 30% of its length
+  },
   // Banister TRIMP: a × x × e^(b·x). b is 1.92 in Banister's male data and 1.67 in the female data; set it per person.
   trimp: { b: 1.92, a: 0.64 },
 };

@@ -229,6 +229,8 @@ export interface Analysis {
   audit: Record<string, unknown>;
   refs: Record<string, number | string>;
   sessions: Session[];
+  /** how each run went and how running is changing (descriptive only) */
+  performance?: import('./performance').Performance;
   /** sessions before the analysis span (before the first night of marker data): volume and performance history only */
   earlierSessions?: Session[];
   /** what kinds of data this export holds (counts and first/last day), so screens show only what the data supports */
