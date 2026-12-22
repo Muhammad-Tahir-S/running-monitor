@@ -372,10 +372,30 @@ export function Checks({ checks }: { checks: { label: string; target: string; ac
   );
 }
 
-/** A small (i) button that opens a short explanation of the published rule behind a number, with its source. */
+/** A small (i) button that opens a short explanation of the published rule behind a number, with its source.
+ * The panel opens below the button and is shifted sideways so it always stays on screen. */
 export function InfoTip({ title, children, href, source }: { title: string; children: ReactNode; href?: string; source?: string }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  const place = () => {
+    const d = ref.current;
+    if (!d?.open) return;
+    const body = d.querySelector<HTMLElement>('.infotip-body');
+    if (!body) return;
+    const vw = document.documentElement.clientWidth;
+    const margin = 8;
+    const width = Math.min(300, vw - 2 * margin);
+    const left = d.getBoundingClientRect().left;
+    // default: the panel's left edge 8px left of the button; clamp it inside the viewport
+    const x = Math.min(Math.max(-8, margin - left), vw - margin - width - left);
+    body.style.width = `${width}px`;
+    body.style.left = `${x}px`;
+  };
+  useEffect(() => {
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  });
   return (
-    <details className="infotip">
+    <details className="infotip" ref={ref} onToggle={place}>
       <summary aria-label={`About ${title}`}>
         <Icon name="info" size={16} />
       </summary>

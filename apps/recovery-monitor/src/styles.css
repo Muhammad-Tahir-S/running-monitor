@@ -3035,3 +3035,8 @@ button.fig {
 .act-chart {
   padding: 4px 16px 8px;
 }
+/* the panel's title is ordinary text, not a figure, even inside the mono figure grids */
+.infotip-body b {
+  font: 650 14px/20px var(--font);
+  letter-spacing: 0;
+}
