@@ -239,19 +239,18 @@ export function trackPlan(plan: Plan, sessions: Session[], gaps: RecoveryGap[], 
     return { ...base, checks: cs, state };
   });
 
-  // spacing of upcoming key sessions (from the later of today and the data's last day)
-  const from = Math.max(todayDay, asOf);
+  // Spacing of planned key sessions. Days up to the data's last day are history: what happened on them is in the
+  // recorded sessions (events), whatever the plan said, so the check starts from the last recorded demanding session
+  // and only judges plan days after the data ends (days still awaiting data, today, and the next 3 weeks). Every
+  // calendar day between two hard sessions counts as an easy day, rest days included.
   const events = eventsByDay(sessions);
-  const gapOf = (cls: string) => gaps.find((g) => g.cls === cls)?.easyDays ?? 2;
+  const gapOf = (cls: string) => gaps.find((g) => g.cls === cls)?.easyDays ?? 1; // same fallback as status.recoveryWindow
   let prev: { day: number; cls: string; label: string } | null = null;
   const lastDem = [...events.entries()].filter(([d, c]) => d <= asOf && (DEMANDING as string[]).includes(c)).sort((a, b) => b[0] - a[0])[0];
   if (lastDem) prev = { day: lastDem[0], cls: lastDem[1], label: `your ${lastDem[1]} session on ${dayToIso(lastDem[0])}` };
-  for (const t of tracked) {
+  for (const t of [...tracked].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
     const d = isoToDay(t.date);
-    if (d < from || d > from + 21) continue;
-    // a key day already recorded as hard is not a plan any more: it is the session the spacing is measured from
-    // (lastDem above), so checking it against itself would report "-1 easy days" and "before your earliest hard date"
-    if ((t.kind === 'key' || t.kind === 'trial') && d <= asOf && hardOn(d)) continue;
+    if (d <= asOf || d > todayDay + 21) continue;
     if (t.kind === 'key' || t.kind === 'trial') {
       if (prev) {
         const easyBetween = d - prev.day - 1;

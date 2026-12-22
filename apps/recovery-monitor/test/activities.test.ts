@@ -167,5 +167,15 @@ describe('plan spacing warnings', () => {
     const w = trackPlan(soon, [s], gaps as never, status, iso(day)).upcoming[0].warnings;
     expect(w.length).toBe(2);
     expect(w[0]).toMatch(/only 1 easy day/);
+    // a key day already in the data is history even when it was not hard: it is not checked against the plan
+    const easyKey = { ...s, id: 2, day: day - 1, date: iso(day - 1), cls: 'easy' } as unknown as Session;
+    const past = validatePlan({ name: 'p', days: [{ date: iso(day - 1), kind: 'key', activity: 'run', title: 'Yesterday' }, { date: iso(day), kind: 'key', activity: 'run', title: 'Today’s key' }] });
+    const pr = trackPlan(past, [easyKey, s], gaps as never, status, iso(day));
+    expect([...pr.past, ...pr.todayItems].flatMap((t) => t.warnings)).toEqual([]);
+    // data two days old: the plan stands in for the missing days, so a key planned in them still binds today's
+    const stale = { asOfDay: day - 2, recovery: recoveryWindow(new Map(), gaps as never, day - 2) } as never;
+    const gap = validatePlan({ name: 'p', days: [{ date: iso(day - 1), kind: 'key', activity: 'run', title: 'Yesterday' }, { date: iso(day), kind: 'key', activity: 'run', title: 'Today’s key' }] });
+    const st = trackPlan(gap, [], gaps as never, stale, iso(day));
+    expect(st.todayItems[0].warnings[0]).toMatch(/only 0 easy day/);
   });
 });
