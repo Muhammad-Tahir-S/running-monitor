@@ -1,7 +1,8 @@
 // Sync with Supabase: sign-in, and storing/loading each person's own results.
 // The export is read in the browser; only compact results are sent. Row-level security on every table
 // means a signed-in person can only ever read or write their own rows.
-import { createClient, type SupabaseClient, type Session as AuthSession } from '@supabase/supabase-js';
+import { GoTrueClient, type Session as AuthSession } from '@supabase/auth-js';
+import { PostgrestClient } from '@supabase/postgrest-js';
 import type { Analysis } from '../engine/types';
 import type { Plan } from '../engine/plan';
 import { hashString } from '../engine/stats';
@@ -14,11 +15,38 @@ const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? 'sb_publishable_QVO
 /** Off in the single-file build that runs inside Claude (it cannot reach other servers). */
 export const cloudEnabled = import.meta.env.MODE !== 'single' && !!URL && !!KEY;
 
-let client: SupabaseClient | null = null;
-export function sb(): SupabaseClient {
-  // Implicit flow: the link works in whichever browser opens it (PKCE would need the same browser that asked).
-  // Sessions refresh themselves and do not expire unless you sign out; the refresh token has no time limit by default.
-  if (!client) client = createClient(URL, KEY, { auth: { flowType: 'implicit', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+// Built from the two parts of supabase-js this app uses (sign-in and table reads/writes), set up the way supabase-js
+// sets them up, with the same saved-session key so existing sign-ins carry over. Leaving out realtime and file storage
+// keeps about 80 KB of code out of the first download.
+type Client = { auth: GoTrueClient; from: PostgrestClient['from'] };
+let client: Client | null = null;
+export function sb(): Client {
+  if (!client) {
+    const base = new globalThis.URL(URL.endsWith('/') ? URL : URL + '/');
+    const keyHeaders = { apikey: KEY, Authorization: `Bearer ${KEY}` };
+    // Implicit flow: the link works in whichever browser opens it (PKCE would need the same browser that asked).
+    // Sessions refresh themselves and do not expire unless you sign out; the refresh token has no time limit by default.
+    const auth = new GoTrueClient({
+      url: new globalThis.URL('auth/v1', base).href,
+      headers: keyHeaders,
+      storageKey: `sb-${base.hostname.split('.')[0]}-auth-token`,
+      flowType: 'implicit',
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+    });
+    // every table request carries the signed-in person's token, so row-level security sees who is asking
+    const withAuth =
+      (f: typeof fetch): typeof fetch =>
+      async (input, init) => {
+        const headers = new Headers(init?.headers);
+        if (!headers.has('apikey')) headers.set('apikey', KEY);
+        if (!headers.has('Authorization')) headers.set('Authorization', `Bearer ${(await auth.getSession()).data.session?.access_token ?? KEY}`);
+        return f(input, { ...init, headers });
+      };
+    const rest = new PostgrestClient(new globalThis.URL('rest/v1', base).href, { wrapFetch: withAuth });
+    client = { auth, from: rest.from.bind(rest) };
+  }
   return client;
 }
 
