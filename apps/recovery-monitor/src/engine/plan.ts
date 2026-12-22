@@ -249,6 +249,9 @@ export function trackPlan(plan: Plan, sessions: Session[], gaps: RecoveryGap[], 
   for (const t of tracked) {
     const d = isoToDay(t.date);
     if (d < from || d > from + 21) continue;
+    // a key day already recorded as hard is not a plan any more: it is the session the spacing is measured from
+    // (lastDem above), so checking it against itself would report "-1 easy days" and "before your earliest hard date"
+    if ((t.kind === 'key' || t.kind === 'trial') && d <= asOf && hardOn(d)) continue;
     if (t.kind === 'key' || t.kind === 'trial') {
       if (prev) {
         const easyBetween = d - prev.day - 1;
