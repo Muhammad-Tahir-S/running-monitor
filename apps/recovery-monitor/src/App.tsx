@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import type { Analysis } from './engine/types';
 import type { Status } from './engine/status';
 import { trackPlan, validatePlan, type Plan, type PlanResult } from './engine/plan';
@@ -9,15 +9,31 @@ import { deviceToday, fmtDate, isoDiff } from './ui/format';
 import { Icon, Logo, Segmented, Sheet, Toast } from './ui/kit';
 import { SECTIONS, isAuthHash, parseHash, toHash, visibleSubs, type Go, type Route, type Section } from './ui/route';
 import { hasRunPerf } from './ui/avail';
-import { Activities } from './ui/activities';
 import { Today } from './ui/today';
-import { Markers, Recovery, Trends } from './ui/insights';
-import { Log, PlanView } from './ui/training';
 import { HowItWorks, YourData, useTheme } from './ui/data';
 import { SignIn, UpdatePanel, fileFromTransfer } from './ui/start';
-import { Progress as ProgressView, Records, RunView } from './ui/performance';
-import { Journal, type JournalStore } from './ui/journal';
+import type { JournalStore } from './ui/journal';
 import { deleteJournalEntry, loadJournal, saveJournalEntry, type JournalEntry } from './app/cloud';
+
+// Today and sign-in come with the first download; other sections load when first opened, so the first screen
+// doesn't wait for code it doesn't show.
+const Markers = lazy(() => import('./ui/insights').then((m) => ({ default: m.Markers })));
+const Recovery = lazy(() => import('./ui/insights').then((m) => ({ default: m.Recovery })));
+const Trends = lazy(() => import('./ui/insights').then((m) => ({ default: m.Trends })));
+const Log = lazy(() => import('./ui/training').then((m) => ({ default: m.Log })));
+const PlanView = lazy(() => import('./ui/training').then((m) => ({ default: m.PlanView })));
+const RunView = lazy(() => import('./ui/performance').then((m) => ({ default: m.RunView })));
+const ProgressView = lazy(() => import('./ui/performance').then((m) => ({ default: m.Progress })));
+const Records = lazy(() => import('./ui/performance').then((m) => ({ default: m.Records })));
+const Activities = lazy(() => import('./ui/activities').then((m) => ({ default: m.Activities })));
+const Journal = lazy(() => import('./ui/journal').then((m) => ({ default: m.Journal })));
+// fetch them once the first screen is up, so switching sections doesn't wait on the network
+if (typeof window !== 'undefined')
+  window.addEventListener('load', () =>
+    setTimeout(() => {
+      for (const f of [() => import('./ui/insights'), () => import('./ui/training'), () => import('./ui/performance'), () => import('./ui/activities'), () => import('./ui/journal')]) f().catch(() => undefined);
+    }, 1500),
+  );
 
 declare global {
   interface Window {
@@ -410,6 +426,7 @@ export default function App() {
           </div>
         )}
         <main id="main">
+          <Suspense fallback={null}>
           {loadErr && (
             <div className="callout warn">
               <Icon name="alert" size={18} />
@@ -455,6 +472,7 @@ export default function App() {
             />
           )}
           {route.section === 'data' && sub === 'method' && <HowItWorks a={a} />}
+          </Suspense>
         </main>
       </div>
       <nav className="tabbar" aria-label="Sections">

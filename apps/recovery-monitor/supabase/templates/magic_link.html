@@ -1,0 +1,6 @@
+<!-- Supabase › Authentication › Emails › Magic link. Subject: Your Recovery Monitor sign-in code -->
+<h2>Your sign-in code</h2>
+<p style="font-size:28px;font-weight:600;letter-spacing:4px;font-family:monospace">{{ .Token }}</p>
+<p>Type this code into Recovery Monitor to sign in. It works once and expires in an hour.</p>
+<p>Or <a href="{{ .ConfirmationURL }}">sign in with this link</a> on the device you asked from.</p>
+<p style="color:#777">If you didn't ask to sign in, ignore this email.</p>

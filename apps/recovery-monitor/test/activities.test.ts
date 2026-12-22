@@ -144,3 +144,38 @@ describe('an export without a watch', () => {
     expect((a.status as { recommendation: { level: string } }).recommendation.level).toBe('none');
   });
 });
+
+describe('plan spacing warnings', () => {
+  it('does not check a key session already done against itself, and still flags one planned too soon', async () => {
+    const { trackPlan, validatePlan } = await import('../src/engine/plan');
+    const day = 20000; // the export's last day, with a hard session on it
+    const iso = (d: number) => dayToIso(d);
+    const s = { id: 1, day, date: iso(day), cls: 'hard', counts: true, group: 'run', types: ['Running'], totalMin: 50, runMin: 50, runKm: 8,
+      parts: [{ type: 'Running', min: 50, km: 8, hrAvg: 160, hrMax: 185, movingKmh: 12, fastMin: 10, effort: 7, trimp: 90, hrHist: [] }] } as unknown as Session;
+    const gaps = [{ cls: 'hard', easyDays: 2, source: 'your data', detail: '' }];
+    const status = { asOfDay: day, recovery: recoveryWindow(new Map([[day, 'hard']]), gaps as never, day) } as never;
+    const plan = validatePlan({ name: 'p', days: [
+      { date: iso(day), kind: 'key', activity: 'run', title: 'Today’s key' },
+      { date: iso(day + 1), kind: 'rest', title: 'Rest' },
+      { date: iso(day + 2), kind: 'easy', activity: 'run', title: 'Easy' },
+      { date: iso(day + 3), kind: 'key', activity: 'run', title: 'After rest and easy' },
+    ] });
+    const r = trackPlan(plan, [s], gaps as never, status, iso(day));
+    expect(r.todayItems.find((t) => t.kind === 'key')!.warnings).toEqual([]);
+    expect(r.upcoming.find((t) => t.title === 'After rest and easy')!.warnings).toEqual([]); // a rest day and an easy day make the 2
+    const soon = validatePlan({ name: 'p', days: [{ date: iso(day), kind: 'key', activity: 'run', title: 'Today’s key' }, { date: iso(day + 2), kind: 'key', activity: 'run', title: 'Too soon' }] });
+    const w = trackPlan(soon, [s], gaps as never, status, iso(day)).upcoming[0].warnings;
+    expect(w.length).toBe(2);
+    expect(w[0]).toMatch(/only 1 easy day/);
+    // a key day already in the data is history even when it was not hard: it is not checked against the plan
+    const easyKey = { ...s, id: 2, day: day - 1, date: iso(day - 1), cls: 'easy' } as unknown as Session;
+    const past = validatePlan({ name: 'p', days: [{ date: iso(day - 1), kind: 'key', activity: 'run', title: 'Yesterday' }, { date: iso(day), kind: 'key', activity: 'run', title: 'Today’s key' }] });
+    const pr = trackPlan(past, [easyKey, s], gaps as never, status, iso(day));
+    expect([...pr.past, ...pr.todayItems].flatMap((t) => t.warnings)).toEqual([]);
+    // data two days old: the plan stands in for the missing days, so a key planned in them still binds today's
+    const stale = { asOfDay: day - 2, recovery: recoveryWindow(new Map(), gaps as never, day - 2) } as never;
+    const gap = validatePlan({ name: 'p', days: [{ date: iso(day - 1), kind: 'key', activity: 'run', title: 'Yesterday' }, { date: iso(day), kind: 'key', activity: 'run', title: 'Today’s key' }] });
+    const st = trackPlan(gap, [], gaps as never, stale, iso(day));
+    expect(st.todayItems[0].warnings[0]).toMatch(/only 0 easy day/);
+  });
+});

@@ -22,7 +22,8 @@ function table(name: string) {
   });
   return q;
 }
-vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ from: table, auth: {} }) }));
+vi.mock('@supabase/postgrest-js', () => ({ PostgrestClient: class { from = table; } }));
+vi.mock('@supabase/auth-js', () => ({ GoTrueClient: class {} }));
 
 const COLS: Record<string, string[]> = {
   exports: ['user_id', 'input_fingerprint', 'as_of', 'engine_version', 'config_hash', 'file_name', 'file_bytes'],

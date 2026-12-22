@@ -200,7 +200,7 @@ export function SignIn({ onLocal }: { onLocal: () => void }) {
         {state === 'sent' ? (
           <div className="sent">
             <p>
-              Sent to <b>{email}</b>. Tap the link in the email, or type the 6-digit code from it here.
+              Sent to <b>{email}</b>. Type the code from the email here, or tap its link on this device.
             </p>
             <form
               onSubmit={async (e) => {
@@ -241,7 +241,7 @@ export function SignIn({ onLocal }: { onLocal: () => void }) {
             <label htmlFor="email">Email</label>
             <input id="email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
             <button className="btn primary block" disabled={state === 'sending'}>
-              {state === 'sending' ? 'Sending…' : 'Email me a sign-in link'}
+              {state === 'sending' ? 'Sending…' : 'Email me a sign-in code'}
             </button>
           </form>
         )}
