@@ -41,3 +41,32 @@ describe('Compare: sortable metric table', async () => {
     await act(async () => root.unmount());
   });
 });
+
+describe('Progress: one range filter for every chart', async () => {
+  const { Progress, rangeStart } = await import('../src/ui/performance');
+  const bytes = new TextEncoder().encode(synthExport({ days: 400, speed: true, seed: 4 }));
+  async function* ch() {
+    yield bytes;
+  }
+  const a = analyze(await parseExport(ch(), { totalBytes: bytes.length, isZip: false }));
+  it('rangeStart', () => {
+    expect(rangeStart('3M', '2026-12-24')).toBe('2026-09-25');
+    expect(rangeStart('1Y', '2026-12-24')).toBe('2025-12-25');
+    expect(rangeStart('All', '2026-12-24')).toBe('0000-01-01');
+  });
+  it('3M shows fewer weeks than All, in the table of every chart', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => root.render(<Progress a={a} />));
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('.range-bar [role="tab"]')];
+    expect(tabs.map((t) => t.textContent)).toEqual(['3M', '6M', '1Y', 'All']);
+    const bars = () => Number(host.querySelector('svg[data-scrub]')!.getAttribute('aria-valuemax'));
+    await act(async () => tabs[3].click());
+    const all = bars();
+    await act(async () => tabs[0].click());
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    expect(bars()).toBeLessThan(all);
+    await act(async () => root.unmount());
+  });
+});

@@ -38,6 +38,12 @@ function thinTicks(ticks: number[], sx: (v: number) => number, minPx: number): n
   return out;
 }
 const tick = (v: number) => (v === 0 ? '0' : Math.abs(v) >= 10 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(1).replace(/\.0$/, '') : v.toFixed(2));
+/** Tick labels with as many decimals as the step needs, so neighbouring ticks never read the same (round 4). */
+const tickFor = (ticks: number[]) => {
+  const step = ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) : 1;
+  const d = step >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(step) - 1e-9));
+  return (v: number) => (Math.abs(v) >= 10 && d === 0 ? v.toFixed(0) : v === 0 ? '0' : v.toFixed(Math.max(d, Math.abs(v) >= 1 || d > 0 ? d : 2)));
+};
 const sgnTick = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + tick(Math.abs(v));
 
 /** Every scrubbable chart on the page shares one tab stop (roving tabindex): the chart last focused (else the first)
@@ -168,7 +174,7 @@ export function useScrub(n: number, pxOf: (i: number) => number, W: number, labe
   return { active: a, props, readoutId };
 }
 
-const SCRUB_HINT = 'Drag across for values';
+const SCRUB_HINT = '';
 const SCRUB_HINT_KEYS = 'No value selected. Left and right arrow keys step through the values.';
 
 export interface LegendItem {
@@ -197,12 +203,12 @@ function Frame(props: { unit: string; readout: ReactNode; readoutId?: string; ch
   const [showTable, setShowTable] = useState(false);
   return (
     <div className="chart" ref={props.wrapRef}>
+      {props.legend && <ChartLegend items={props.legend} />}
       <div className="chart-top">
         <span className="chart-unit">{props.unit}</span>
-        {props.legend && <ChartLegend items={props.legend} />}
-      </div>
-      <div className="chart-readout" id={props.readoutId} aria-live="polite">
-        {props.readout}
+        <span className="chart-readout" id={props.readoutId} aria-live="polite">
+          {props.readout}
+        </span>
       </div>
       {props.children}
       {props.table && (
@@ -391,7 +397,7 @@ export function TimeChart(props: {
           <g key={v}>
             <line x1={L} x2={W - R} y1={sy(v)} y2={sy(v)} className="grid" />
             <text x={L - 6} y={sy(v) + 4} className="tick" textAnchor="end">
-              {props.yFmt ? props.yFmt(v) : tick(v)}
+              {props.yFmt ? props.yFmt(v) : tickFor(yt)(v)}
             </text>
           </g>
         ))}

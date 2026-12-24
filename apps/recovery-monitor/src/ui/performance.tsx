@@ -565,15 +565,26 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
 }
 
 /* ───────────────────────── Progress ───────────────────────── */
+type ProgressRange = '3M' | '6M' | '1Y' | 'All';
+const PROGRESS_RANGES: ProgressRange[] = ['3M', '6M', '1Y', 'All'];
+/** The first day (ISO) a range covers, ending on the analysis day. Exported for tests. */
+export function rangeStart(r: ProgressRange, asOf: string): string {
+  if (r === 'All') return '0000-01-01';
+  const days = r === '3M' ? 91 : r === '6M' ? 182 : 365;
+  return isoFromDay(dayFromIso(asOf) - days + 1);
+}
 export function Progress({ a }: { a: Analysis }) {
   const p = perf(a);
   const asOf = a.generatedFor.asOf;
   const [fam, setFam] = useState('steady');
+  // one range for every Progress chart (round 4)
+  const [range, setRange] = useState<ProgressRange>('1Y');
   const data = useMemo(() => {
     if (!p) return null;
-    const wk = p.weeks.slice(-52);
-    const mo = p.months;
-    const t = p.trends;
+    const from = rangeStart(range, asOf);
+    const wk = p.weeks.filter((w) => w.key >= from);
+    const mo = p.months.filter((m) => m.key >= from.slice(0, 7));
+    const t = p.trends.filter((r) => r.month >= from.slice(0, 7));
     const x = (m: string) => dayFromIso(m + '-15');
     // every month from the first to the last, so a month without runs is a visible gap the cursor can land on
     const months: string[] = [];
@@ -590,11 +601,12 @@ export function Progress({ a }: { a: Analysis }) {
       return { x: x(m), y: Number.isFinite(v) ? v : null };
     });
     return { wk, mo, t, x, line };
-  }, [p]);
+  }, [p, range, asOf]);
   if (!p || !data) return <Empty text="Progress appears once the export has running workouts." />;
   const { wk, mo, t, line } = data;
-  const thisWeek = wk[wk.length - 1], lastWeek = wk[wk.length - 2];
-  const avg4 = wk.slice(-5, -1).reduce((s, w) => s + w.runKm, 0) / Math.max(1, Math.min(4, wk.length - 1));
+  const allWk = p.weeks;
+  const thisWeek = allWk[allWk.length - 1], lastWeek = allWk[allWk.length - 2];
+  const avg4 = allWk.slice(-5, -1).reduce((s, w) => s + w.runKm, 0) / Math.max(1, Math.min(4, allWk.length - 1));
   const mticks = t.map((r) => dayFromIso(r.month + '-01'));
   const monthTick = (x: number, first: boolean) => fmtMonth(isoFromDay(x), first);
   const monthTip = (x: number) => fmtMonth(isoFromDay(x), true);
@@ -605,6 +617,9 @@ export function Progress({ a }: { a: Analysis }) {
   const has = (get: (r: (typeof t)[number]) => number) => t.filter((r) => Number.isFinite(get(r))).length >= 2;
   return (
     <div className="stack">
+      <div className="range-bar">
+        <Segmented label="Range for every chart" value={range} onChange={setRange} items={PROGRESS_RANGES.map((k) => ({ id: k, label: k }))} />
+      </div>
       <section className="card">
         <div className="card-head">
           <h3>Mileage</h3>
@@ -624,14 +639,13 @@ export function Progress({ a }: { a: Analysis }) {
           xTickFmt={weekTick}
           xTipFmt={(x) => `Week of ${fmtDate(x, asOf, { weekday: false })}`}
           highlight={thisWeek?.key}
-          ariaLabel="Running distance per week for the last year"
+          ariaLabel="Running distance per week"
         />
       </section>
       {mo.length > 2 && (
         <section className="card">
           <div className="card-head">
             <h3>Distance by month</h3>
-            <p className="sub">Every run in the export, including those before the watch.</p>
           </div>
           <Bars
             data={mo.map((m) => ({ x: m.key, value: m.runKm, sub: `${plural(m.runs, 'run')} · ${Math.round(m.runMin / 60)} h` }))}
@@ -649,10 +663,9 @@ export function Progress({ a }: { a: Analysis }) {
             <div className="rowline">
               <h3>Efficiency on easy runs</h3>
               <InfoTip title="Comparing like with like" href={COUZENS_EF} source="Couzens, Kona conditions">
-                Efficiency only means something between similar efforts, so this uses steady easy runs only. Higher is better. Hot months can read lower without any loss of fitness.
+                Metres per heartbeat, monthly median of steady easy runs (efficiency only compares similar efforts). Higher is better; hot months read lower.
               </InfoTip>
             </div>
-            <p className="sub">Metres per heartbeat, monthly median of steady easy runs.</p>
           </div>
           <TimeChart series={[{ name: 'Efficiency', points: line((r) => r.efSpeed), style: 'line-dots', color: 'var(--s1)', maxGap: 45 }]} unit="metres per beat" decimals={2} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Efficiency on easy runs by month" />
           {has((r) => r.efPower) && (
@@ -672,7 +685,7 @@ export function Progress({ a }: { a: Analysis }) {
           <section className="card">
             <div className="card-head">
               <h3>Easy runs: pace and heart rate</h3>
-              <p className="sub">{sel === 'steady' ? 'Monthly median of steady easy runs.' : `Monthly median of easy ${name(sel).toLowerCase()} runs: pace and heart rate of the run bouts.`} Each kind of run is shown on its own; they are never mixed.</p>
+              <p className="sub">{sel === 'steady' ? 'Monthly median, steady easy runs' : 'Monthly median of the run bouts'}</p>
             </div>
             {fams.length > 1 && <Segmented label="Kind of run" value={sel} onChange={setFam} items={fams.map((k) => ({ id: k, label: name(k) }))} />}
             <TimeChart series={[{ name: 'Pace', points: line(famPace), style: 'line-dots', color: 'var(--s1)', maxGap: 45 }]} unit="pace, min per km" yFmt={pace} invert xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel={`${name(sel)} pace by month`} />
@@ -686,10 +699,9 @@ export function Progress({ a }: { a: Analysis }) {
             <div className="rowline">
               <h3>Durability</h3>
               <InfoTip title="Decoupling on long steady runs" href={COUZENS_DEC} source="Couzens, The Science of Decoupling">
-                Steady runs of 40 minutes or more. Inside about ±5% means pace and heart rate stayed together to the end.
+                Decoupling, monthly median of steady runs of 40 minutes or more. Inside about ±5% means pace and heart rate stayed together to the end.
               </InfoTip>
             </div>
-            <p className="sub">Decoupling, monthly median of steady runs of 40 minutes or more. The band is ±5%.</p>
           </div>
           <TimeChart series={[{ name: 'Decoupling', points: line((r) => r.decSpeed), style: 'line-dots', color: 'var(--s1)', maxGap: 45 }]} band={{ lo: -5, hi: 5, label: '±5%' }} refs={[{ y: 0, label: '0' }]} unit="% decoupling" decimals={1} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Decoupling on long steady runs by month" />
         </section>
@@ -698,7 +710,6 @@ export function Progress({ a }: { a: Analysis }) {
         <section className="card">
           <div className="card-head">
             <h3>Running form</h3>
-            <p className="sub">Monthly median of every run with these readings.</p>
           </div>
           <TimeChart series={[{ name: 'Ground contact', points: line((r) => r.gctMs), style: 'line-dots', color: 'var(--s1)', maxGap: 45 }]} unit="ground contact, ms" decimals={0} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Ground contact time by month" />
           {has((r) => r.strideM) && <TimeChart series={[{ name: 'Stride', points: line((r) => r.strideM), style: 'line-dots', color: 'var(--cls-long)', maxGap: 45 }]} unit="stride length, m" decimals={2} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Stride length by month" />}
