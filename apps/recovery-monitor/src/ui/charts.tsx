@@ -62,11 +62,12 @@ export function useScrub(n: number, pxOf: (i: number) => number, W: number, labe
   const [active, setActive] = useState<number | null>(null);
   const dragging = useRef(false);
   const start = useRef<{ x: number; y: number; id: number } | null>(null);
-  const ref = useRef<SVGSVGElement | null>(null);
+  // a callback ref: a chart whose svg appears after mount (it had no data at first) still joins the tab order
+  // (round 4, I8)
+  const [el, ref] = useState<SVGSVGElement | null>(null);
   const readoutId = useId();
   const SLOP = 8;
   useEffect(() => {
-    const el = ref.current;
     if (!el) return;
     // one tab stop: this chart becomes it only when no other chart is
     const others = scrubCharts().filter((x) => x !== el);
@@ -74,7 +75,7 @@ export function useScrub(n: number, pxOf: (i: number) => number, W: number, labe
     return () => {
       if (el.getAttribute('tabindex') === '0') makeStop(scrubCharts().find((x) => x !== el) ?? null);
     };
-  }, []);
+  }, [el]);
   const nearest = (clientX: number, el: Element) => {
     const r = el.getBoundingClientRect();
     const px = ((clientX - r.left) / Math.max(1, r.width)) * W;
@@ -104,9 +105,8 @@ export function useScrub(n: number, pxOf: (i: number) => number, W: number, labe
     'aria-roledescription': 'chart',
     'aria-valuemin': 0,
     'aria-valuemax': Math.max(0, n - 1),
-    'aria-valuenow': a ?? undefined,
+    'aria-valuenow': a ?? 0, // a slider needs a value; with none selected the value text says so
     'aria-valuetext': textOf(a),
-    'aria-describedby': readoutId,
     style: { touchAction: 'pan-y' as const, cursor: 'crosshair' },
     onFocus: (e: React.FocusEvent<SVGSVGElement>) => makeStop(e.currentTarget),
     onPointerDown: (e: React.PointerEvent<SVGSVGElement>) => {

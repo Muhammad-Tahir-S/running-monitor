@@ -17,14 +17,14 @@ describe('M2: the dotted-line caption', () => {
 });
 
 describe('M3: the scrubber for keyboards and screen readers', () => {
-  it('is a slider whose value text is the readout, described by the live readout', () => {
+  it('is a slider whose value text is the readout, with a value, and the readout is live (not announced twice)', () => {
     const html = time('line');
     expect(html).not.toContain('role="img"');
     expect(html).toContain('role="slider"');
     expect(html).toMatch(/aria-valuetext="No value selected/);
-    const id = /aria-describedby="([^"]+)"/.exec(html)![1];
-    expect(html).toContain(`id="${id}"`);
-    expect(html).toMatch(new RegExp(`id="${id.replace(/[:]/g, '\\:')}"[^>]*aria-live="polite"`));
+    expect(html).toContain('aria-valuenow="0"');
+    expect(html).not.toContain('aria-describedby');
+    expect(html).toMatch(/class="chart-readout"[^>]*aria-live="polite"/);
   });
   it('sets no tab stop while rendering (one roving stop is chosen on the page)', () => {
     const html = renderToString(<Bars data={[{ x: 'a', value: 1 }, { x: 'b', value: 2 }]} unit="km" xTickFmt={String} xTipFmt={String} ariaLabel="Weekly km" />);
