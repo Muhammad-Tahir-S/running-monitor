@@ -118,6 +118,11 @@ describe('structure detection', () => {
     expect(s.family).toBe('steady');
     expect(s.bouts.every((b) => b.kind === 'work')).toBe(true);
   });
+  it('finds 4 × 4 min intervals when the jog warm-up and cool-down merge into the first and last rep', () => {
+    const s = detect([[8 * 60, 9, 140], [4 * 60, 11, 170], [3 * 60, 4.5, 130], [4 * 60, 11, 172], [3 * 60, 4.5, 130], [4 * 60, 11, 172], [3 * 60, 4.5, 130], [4 * 60, 11, 172], [5 * 60, 9, 145]]);
+    expect(s.family).toBe('intervals');
+    expect(s.reps).toBe(4);
+  });
   it('keeps a long steady jog with a short walk–jog cool-down continuous', () => {
     const s = detect([[33 * 60, 6, 135], [40, 4, 120], [150, 6, 133], [50, 4, 120], [140, 6, 133], [45, 4, 118]], 4.6);
     expect(s.family).not.toBe('run-walk');

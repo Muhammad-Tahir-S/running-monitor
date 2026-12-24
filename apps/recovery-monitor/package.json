@@ -9,6 +9,7 @@
     "build": "tsc --noEmit -p . && vite build",
     "build:single": "tsc --noEmit -p . && vite build --mode single && node scripts/escape-nonchars.mjs dist-single/index.html",
     "analyze": "tsx cli/analyze.ts",
+    "validate": "tsx cli/validate.ts",
     "test": "vitest run"
   },
   "dependencies": {

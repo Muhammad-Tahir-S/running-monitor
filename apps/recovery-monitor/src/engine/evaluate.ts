@@ -251,6 +251,7 @@ export class MarkerEvaluator {
   changingAt(def: MarkerDef, t: number, sdAll: number): { diff: number; lo: number; hi: number; fires: boolean } {
     const cc = this.ctx.c.recency.changeCheck;
     const from = Math.max(this.ctx.firstDay, this.ctx.breakDay);
+    if (t - cc.recentDays - from + 1 < cc.minEarlierDays) return { diff: NaN, lo: NaN, hi: NaN, fires: false };
     type DayRec = { hi: number; lo: number };
     const rec = (d: number): DayRec => {
       const b = this.band(d);

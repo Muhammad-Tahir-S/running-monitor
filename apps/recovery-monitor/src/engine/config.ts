@@ -2,7 +2,7 @@
 // config hash written into the analysis, so results stay traceable.
 import { hashString } from './stats';
 
-export const ENGINE_VERSION = '0.10.0';
+export const ENGINE_VERSION = '0.10.1';
 export const SCHEMA_VERSION = 3;
 
 export const defaultConfig = {
@@ -154,7 +154,9 @@ export const defaultConfig = {
     responseFastHalfLifeDays: 120, // ... except 120 when the change check fires
     responseMinEffN: 8, // personal response estimates need an effective n of 8 events
     shrinkPriorN: 10, // shrinkage towards the research default (or the pre-break estimate), weight 10
-    changeCheck: { recentDays: 180, minStdDiff: 0.15, blockDays: 14, reps: 2000, consecutive: 2, stepDays: 7 },
+    // minEarlierDays (engineering, found by the validator): the earlier side needs as many days as the recent side;
+    // with less, start-up effects (baselines and load bands still forming) made the check fire on a constant response
+    changeCheck: { recentDays: 180, minEarlierDays: 180, minStdDiff: 0.15, blockDays: 14, reps: 2000, consecutive: 2, stepDays: 7 },
     reset: { gapDays: 56, onDeviceChange: true, anchorChangeFrac: 0.05 },
     qualification: 'all-history+split',
   },
@@ -233,6 +235,7 @@ export const defaultConfig = {
     minSteadyMin: 20, // shorter continuous runs are "variable": too short to call steady
     shortMaxMin: 2, // interval rep length: short < 2 min, long > 8 min, medium between
     longMinMin: 8,
+    edgeExtraMaxMin: 15, // engineering: a warm-up or cool-down of up to 15 min merged into the first or last work bout
     roundMin: 0.5, // run–walk pattern rounded to the nearest 0.5 min
     workEasyEffortMax: 4, // a work bout with neither heart rate nor speed is easy when the session was rated 4 or less
     split: {

@@ -73,6 +73,24 @@ A plan is JSON: dated days, each with one of these kinds: `key`, `trial`, `long`
 
 Links to plan pages are optional. See `plans/example-plan.json` and Training › Plan. A plan is optional: without one the app works the same, and Training › Plan invites you to add one. Text after " — " in a day's `detail` is shown as the coaching cue. Signed-in users' plans are saved to their account.
 
+## What is personal, and how confident it is
+
+Every personal value carries its source and a confidence (high, medium, low or default), shown in the app under **Data → Profile**:
+
+| Value | Learned from | Confidence |
+|---|---|---|
+| Age and sex | the export's profile (you can correct them) | high; "default" when missing |
+| Maximum heart rate | the 2nd-highest validated workout peak of 24 months, checked against the age prior | high with many peaks; low from the age prior alone |
+| Resting heart rate | median of Apple's resting HR, last 60 days | high from 30 days |
+| Threshold heart rate (LTHR), per sport | your best 20–60 min hard efforts of 180 days (365 fallback), cross-checked with your ratings | medium or low; 0.88 × max HR when none |
+| Critical speed, threshold power | fits to your best efforts | medium or low |
+| Walk/run split, easy speed per structure | your own speed distribution and steady runs, last 180/90 days | from how much data there is |
+| Load bands (low to very high) | percentiles of your own training days, last 90 days | "unknown" before 10 training days |
+| Which markers respond to load | all your history plus a time split | dependable, supporting, too noisy or unvalidated |
+| Recovery days per band and activity | your markers, recency-weighted, shrunk to research defaults | "research default", "blend" or "your data" |
+
+Run `npm run validate -- <export.zip>` to see how well these hold on a given export (METHOD.md §12).
+
 ## Layout
 
 ```
@@ -86,6 +104,11 @@ src/engine/            pure TypeScript, no DOM: the whole method
   easyrun.ts           easy-run heart rate at matched speed
   status.ts            today's flags, recovery window, advice, volume gate
   plan.ts              plan vs actual, spacing checks
+  runseries.ts         per-second run series; structure.ts run structure (run–walk a:b, intervals, steady …)
+  anchors.ts           personal anchors (HR max, resting HR, LTHR, critical speed, split) at monthly checkpoints
+  zones.ts, taxonomy.ts, compare.ts   zones, session labels, like-for-like comparison
+  load.ts, breaks.ts, recovery.ts     session load, load bands, breaks, recovery days
+  cycle.ts, degrade.ts                menstrual-cycle phases, what works with missing data
   analyze.ts           the pipeline
   config.ts            every parameter
 src/App.tsx            app shell: sign-in, loading and saving, routes, the Update sheet
@@ -100,6 +123,7 @@ src/ui/                the dashboard, one file per section
   route.ts             hash routes (#today, #training/plan, #insights/markers/<id>, …)
 src/app/               web worker, storage
 cli/analyze.ts         command-line runner
+cli/validate.ts        validation checks on one export (aggregates only, to validation-out/)
 test/                  synthetic exports with planted effects + determinism tests
 ```
 
@@ -109,12 +133,7 @@ test/                  synthetic exports with planted effects + determinism test
 npm test
 ```
 
-The tests use two synthetic runners:
-
-- One has a known response: sleeping HR +3 bpm on night 1 and +1.5 on night 2, and breathing rate +0.8/min after hard sessions. The engine must find both, call the pure-noise markers too noisy, and derive 2 easy days.
-- The other has no response at all. The engine must call nothing dependable.
-
-A second run must also give a byte-identical result.
+The tests use synthetic exports only, with planted effects: known responses to load (which must be found, in both halves of the data), no response (nothing dependable), run–walk and interval structures, a changed response, device changes, gaps, missing watch, ratings or speed, a menstrual cycle and a ring. A second run must give a byte-identical result.
 
 ## Versioning
 

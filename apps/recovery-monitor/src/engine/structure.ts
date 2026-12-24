@@ -176,7 +176,12 @@ export function detectStructure(s: RunSeries, w: RawWorkout, splitKmh: number, w
     const cvWork = mWork.length >= 2 ? robustCv(mWork.map(dur)) : 0;
     const contrast = src !== 'speed' || median(work.map((x) => x.kmh).filter(Number.isFinite)) >= k.minBoutSpeedRatio * median(rec.map((x) => x.kmh).filter(Number.isFinite));
     const medW = median(mWork.map(dur));
-    const regular = work.filter((x) => Math.abs(dur(x) - medW) <= k.regularTol * medW).length;
+    // regular work bouts: within ±regularTol of the middle median; the first and last work bout also count when longer
+    // by at most edgeExtraMaxMin, because a warm-up or cool-down at running speed merges into them (a long continuous
+    // run before a few walk breaks is not a warm-up)
+    const edge = new Set([work[0], work[work.length - 1]]);
+    const isRegular = (x: Bout) => Math.abs(dur(x) - medW) <= k.regularTol * medW || (merged.length >= 5 && edge.has(x) && dur(x) > medW && dur(x) - medW <= k.edgeExtraMaxMin);
+    const regular = work.filter(isRegular).length;
     const ok = work.length >= k.minWorkBouts && regular >= k.minWorkBouts && rec.length >= k.minRecBouts && cvWork <= k.maxWorkCv && contrast;
     return { merged, ok, mWork, mRec, work };
   };
