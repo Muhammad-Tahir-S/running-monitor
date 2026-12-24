@@ -1,6 +1,21 @@
 // Core data shapes. RawData is what the parser extracts from an export;
 // Analysis is the deterministic output of analyze().
 
+/** How much a personal value can be trusted: from enough of your own data (high), some (medium), little or an
+ * estimate (low), or a fixed default because there was nothing to learn from (default). */
+export type Confidence = 'high' | 'medium' | 'low' | 'default';
+
+/** Every personal value carries where it came from, so the screens can show it and nothing is a silent guess. */
+export interface PersonalValue<T = number> {
+  value: T; // NaN / null when not computable
+  source: string; // machine id, e.g. 'tanaka-prior', 'best-20min', 'apple-rhr-60d', 'config-fallback'
+  detail: string; // one plain-English line for the screens
+  window: string; // e.g. 'last 730 days to 2026-12-24' or 'all history'
+  n: number; // observations behind it
+  confidence: Confidence;
+  flags?: string[]; // e.g. ['possible-artefact', 'anchors-disagree-with-ratings']
+}
+
 export interface Series {
   t: number[]; // start, epoch s
   t2: number[]; // end, epoch s
@@ -219,6 +234,8 @@ export interface Flag {
   z: number;
   level: 'green' | 'amber' | 'red' | 'na';
   detail: string;
+  /** easy_hr only: whether an overnight marker was up too. An uncorroborated easy-run reading is noted, not acted on. */
+  corroborated?: boolean;
   /** The same reading for each recent day (nightly markers) or easy run (easy_hr), oldest first, for charts. */
   recent?: { day: string; value: number; z: number }[];
 }

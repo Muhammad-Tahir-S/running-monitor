@@ -3,7 +3,7 @@
 import { useMemo } from 'react';
 import type { Analysis } from '../engine/types';
 import type { Performance, RunPerf } from '../engine/performance';
-import { CLASS_NAME, dayFromIso, fixed, fmtDate, fmtMonth, isoFromDay, plural } from './format';
+import { CLASS_NAME, dayFromIso, fixed, fmtDate, fmtMonth, isoFromDay, plural, structureName } from './format';
 import { ClassTag, Icon, InfoTip } from './kit';
 import { Bars, TimeChart } from './charts';
 import type { Go } from './route';
@@ -63,7 +63,7 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
         <select aria-label="Choose a run" value={r.workoutId} onChange={(e) => go({ section: 'performance', sub: 'run', id: e.target.value })}>
           {(recent.includes(r) ? recent : [r, ...recent]).map((x) => (
             <option key={x.workoutId} value={x.workoutId}>
-              {fmtDate(x.date, asOf)} · {fixed(x.distKm, 2)} km{x.runWalk ? ` · ${x.runWalk.kind}` : ''}
+              {fmtDate(x.date, asOf)} · {fixed(x.distKm, 2)} km{x.structure ? ` · ${structureName(x.structure)}` : x.runWalk ? ` · ${x.runWalk.kind}` : ''}
             </option>
           ))}
         </select>
@@ -79,7 +79,7 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
               {fmtDate(r.date, asOf)}, {r.time}
             </h3>
             <ClassTag cls={r.cls} />
-            {r.runWalk && <span className="tag">Run–walk {r.runWalk.kind}</span>}
+            {r.structure ? <span className="tag">{structureName(r.structure)}</span> : r.runWalk && <span className="tag">Run–walk {r.runWalk.kind}</span>}
             {isLatest && <span className="tag">Latest run</span>}
           </div>
         </div>
@@ -88,9 +88,15 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
           <Stat label="Time" value={clock(r.durationMin * 60)} sub={r.movingMin > 0 ? `${clock(r.movingMin * 60)} moving` : undefined} />
           <Stat label="Pace" value={`${pace(r.paceSecKm)} /km`} sub={Number.isFinite(kmhOf(r.paceSecKm)) ? `${fixed(kmhOf(r.paceSecKm), 1)} km/h` : undefined} />
           <Stat label="Heart rate" value={Number.isFinite(r.hrAvg) ? `${Math.round(r.hrAvg)} bpm` : ''} sub={Number.isFinite(r.hrMax) ? `max ${Math.round(r.hrMax)}` : undefined} />
+          {r.structure && (r.structure.family === 'run-walk' || r.structure.family === 'intervals') && (
+            <>
+              <Stat label={r.structure.family === 'run-walk' ? 'Run pace' : 'Rep pace'} value={Number.isFinite(r.runPaceSecKm) ? `${pace(r.runPaceSecKm)} /km` : ''} sub={Number.isFinite(kmhOf(r.runPaceSecKm)) ? `${fixed(kmhOf(r.runPaceSecKm), 1)} km/h` : undefined} />
+              <Stat label={r.structure.family === 'run-walk' ? 'Run HR' : 'Rep HR'} value={Number.isFinite(r.runHr) ? `${Math.round(r.runHr)} bpm` : ''} />
+            </>
+          )}
           <Stat label="Power" value={Number.isFinite(r.powerW) ? `${Math.round(r.powerW)} W` : ''} />
           <Stat label="Efficiency" value={Number.isFinite(r.efSpeed) ? fixed(r.efSpeed, 2) : ''} sub="metres per beat" tip="ef" />
-          <Stat label="Decoupling" value={Number.isFinite(r.decSpeed) ? `${r.decSpeed >= 0 ? '+' : '−'}${Math.abs(r.decSpeed).toFixed(1)}%` : ''} sub={r.steady ? 'steady run' : 'not steady'} tip="dec" />
+          <Stat label="Decoupling" value={Number.isFinite(r.decSpeed) ? `${r.decSpeed >= 0 ? '+' : '−'}${Math.abs(r.decSpeed).toFixed(1)}%` : ''} sub={r.steady ? 'steady run' : r.structure ? `${structureName(r.structure).toLowerCase()}: read with care` : 'not steady'} tip="dec" />
           <Stat label="Elevation gain" value={Number.isFinite(r.elevM) ? `${Math.round(r.elevM)} m` : ''} />
           <Stat label="Weather" value={Number.isFinite(r.tempC) ? `${Math.round(r.tempC)} °C` : ''} sub={Number.isFinite(r.humidity) ? `${Math.round(r.humidity)}% humidity` : undefined} />
           <Stat label="Energy" value={Number.isFinite(r.kcal) ? `${Math.round(r.kcal)} kcal` : ''} />
@@ -236,7 +242,7 @@ function Compare({ r, p }: { r: RunPerf; p: Performance }) {
       <div className="card-head">
         <h3>Against similar runs</h3>
         <p className="sub">
-          {plural(L.peers, 'earlier run')} in the last 4 months of the same kind ({CLASS_NAME[r.cls]?.toLowerCase()}) and similar length.
+          {plural(L.peers, 'earlier run')} in the last 4 months of the same kind ({r.structure ? `${structureName(r.structure).toLowerCase()}, ` : ''}{CLASS_NAME[r.cls]?.toLowerCase()}) and similar length.
         </p>
       </div>
       <ul className="cmprows">

@@ -111,4 +111,10 @@ export const LEVEL_NAME: Record<string, string> = { green: 'Clear', amber: 'Caut
 export const TIER_NAME: Record<string, string> = { dependable: 'Dependable', supporting: 'Supporting', 'too-noisy': 'Too noisy', insufficient: 'Not enough data' };
 export const CLASS_NAME: Record<string, string> = { hard: 'Hard', 'hard+long': 'Hard + long', long: 'Long', easy: 'Easy', nodata: 'No HR data', 'run-nodata': 'No HR data', other: 'Not training' };
 export const GROUP_NAME: Record<string, string> = { run: 'Running', walk: 'Walking', cycle: 'Cycling', swim: 'Swimming', cardio: 'Cardio', strength: 'Strength', intervals: 'Intervals', sport: 'Sport', recovery: 'Yoga and stretching', other: 'Other' };
+export const STRUCTURE_NAME: Record<string, string> = { steady: 'Steady', progressive: 'Progressive', variable: 'Variable', 'run-walk': 'Run–walk', intervals: 'Intervals', race: 'Race', unknown: 'Unknown structure' };
+/** "Run–walk 4:1", "Intervals medium", "Steady": the pattern when there is one, else the family. */
+export const structureName = (st?: { family: string; pattern: string | null } | null) =>
+  !st ? '' : st.pattern ? st.pattern.replace(/^run-walk/, 'Run–walk').replace(/^intervals/, 'Intervals') : (STRUCTURE_NAME[st.family] ?? st.family);
+/** a family key ('steady', 'run-walk 4:1') in words */
+export const familyName = (k: string) => structureName({ family: k.startsWith('run-walk') ? 'run-walk' : k, pattern: k.includes(' ') ? k : null });
 export const clsVar = (c: string) => `var(--cls-${c === 'hard+long' ? 'hardlong' : c === 'run-nodata' || c === 'nodata' ? 'other' : c})`;

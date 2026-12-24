@@ -48,6 +48,16 @@ This is the specification an independent reviewer should check the code against.
 - **Which groups count toward recovery** (`analyze.ts`): the group with the most training minutes always counts. Each other group counts once its hard or long sessions move a dependable overnight marker over nights 1–2 (expected direction, 95% CI excluding zero, ≥ `supportingMinStdEffect` × noise, at least `tierMinSessions` sessions). Only clean days are tested: no counted demanding session of another group within `groupCleanDays` days either side, so a group is never credited with the main activity's effect. When a group is added, the evaluation runs again with it included, up to `maxGroupPasses` times, until nothing more is added; a group once added stays counted, and the reported tests always match the sessions' flags. If no marker is dependable, nothing can be measured, so every training group counts and recovery uses the research-default easy days. Sessions of groups that don't count are still classified, shown, added to training load and used for plan tracking.
 - Run-group types other than Running (track and field, wheelchair run pace) add their own minutes and distance to a run session. Distances are read in km, m, mi, yd and ft; any other unit is treated as missing.
 
+### 3a. Run structure (`runseries.ts`, `structure.ts`, `anchors.ts`)
+
+- **Per-second series** per run (built once): speed from Apple's running-speed samples (≥ `performance.minSpeedSamples`), else the GPS route; heart rate and power held for up to `performance.gridGapSec` seconds; a `structure.smoothSec`-second rolling median of speed.
+- **Personal walk/run split** (`structure.split`): pool the smoothed speeds of runs in the last `windowDays` days between `stopKmh` and `maxKmh`, histogram in `binKmh` bins smoothed over `smoothBins` bins. Peaks hold ≥ `minPeakShare` of the seconds within their smoothing window. The walking peak is the highest peak below `walkPeakMaxKmh` that has a running peak at least `minPeakRatio` × faster; the split is the lowest point between them, accepted in [`minKmh`, `maxSplitKmh`] (confidence high from `highSec` seconds, else medium). With one peak only, the split is min(`fallbackKmh`, `unimodalFrac` × that peak), clamped (confidence low, `unimodal-guard`), so a slow jogger's running is not called walking. No data: `fallbackKmh` (default).
+- **Stops** are seconds below `split.stopKmh`: neither moving time nor bouts, and they never break a bout. Moving pace includes walking.
+- **Bouts**: the watch's interval steps first (≥ `minSteps` steps; a step is work when ≥ `minBoutSpeedRatio` × its neighbours' median speed, or, without speed, when its HR is above theirs), used when they give a pattern; otherwise seconds at or above the split are work and between the stop speed and the split recovery. Bouts shorter than `minBoutSec` join their neighbours.
+- **Intermittent** = ≥ `minWorkBouts` work bouts and ≥ `minRecBouts` recoveries, at least `minWorkBouts` of the work bouts within ±`regularTol` of the middle work-bout median, CV of the middle work-bout durations ≤ `maxWorkCv`, and (speed bouts) median work speed ≥ `minBoutSpeedRatio` × median recovery speed. "Middle" drops the first and last bout when there are ≥ 5. If the median work bout is easy it is a **run–walk a:b** (work and recovery minutes rounded to `roundMin`), else **intervals** short (< `shortMaxMin`), medium or long (> `longMinMin`), with walk or jog recoveries. Until threshold anchors exist (Phase 2), a work bout is easy below `interimEasyHrFrac` × HR max.
+- **Continuous**, on the run's core (leading and trailing walking left out): shorter than `minSteadyMin` moving minutes → variable; speed trend from first to last third beyond ±`progressivePct`% → progressive; CV of `steadyBinSec`-second mean speeds ≤ `steadyCv` → steady; otherwise variable. No speed and no usable steps → unknown.
+- Records need every second of efforts ≥ `sustainedFromM` at or above max(split, `recordMinKmh`). Run comparisons (`performance.latest`) use only runs of the same structure (each run–walk pattern separately).
+
 ## 4. Nights and daily values (`nights.ts`)
 
 - Watch sleep records less than `nights.sessionGapMin` apart form one sleep session. It counts as a night if its midpoint falls between 20:00 and 12:00, and it is keyed to the local day you woke up.
@@ -95,12 +105,13 @@ The first rule that applies decides the tier:
    A no-direction marker is supporting if both methods show ≥ `dependableMinStdEffect` for the same session type.
 5. **Too noisy**: everything else.
 
-**Easy-run HR at matched speed** has its own test.
+**Easy-run HR at matched speed** (`easyrun.ts`) is compared like for like.
 
-- Take `easyRun.windowMin`-minute windows from easy runs.
-- Fit HR = a + b·speed + c·minutes-in + d·first-window + e·°C + f·humidity + g·years, using only windows from runs ≥ `cleanAfterDays` after any demanding session, within the middle 90% of speeds from the last 365 days.
-- Each run's residual is binned by days since the last demanding session (1, 2, 3–4, 5+). Noise = SD of residuals in the reference runs.
-- It is **dependable** if any bin with ≥ 5 runs has an effect ≥ `dependableMinStdEffect` × noise with an interval excluding zero.
+- **Unit** (easy session, dense HR, speed): a steady run gives the mean HR and speed of its moving seconds from minute `easyRun.skipMin` on, within its core; a run–walk gives the mean HR and speed over its run bouts, the first left out. Each run–walk pattern is its own family. Other structures give no reading. A unit needs ≥ `minUnitMin` minutes.
+- **Reference**: earlier units of the same family in the last `refDays` days that were ≥ `refMinDaysAfter` days after a demanding session; if fewer than `minRef`, `refFallbackDays`; still fewer: no reading.
+- **Model**: OLS HR = α + β·speed + γ·°C on the reference (without γ when the run or any reference has no temperature). β is kept within its `slopeCi` range from all units of the family in the previous 365 days (≥ `minSlopeRuns`), else within `betaPrior`; when clamped, α and γ are refitted with β fixed. No calendar trend term.
+- **Reading** = HR − expected; noise = max(`minNoise`, SD of the reference residuals); z = reading ÷ noise. Every run is scored only from earlier runs.
+- Readings are binned by days since the last demanding session (1, 2, 3–4, 5+); `noiseSd` is the SD of readings ≥ `cleanAfterDays` after one. It is **dependable** if any bin with ≥ 5 runs has an effect ≥ `dependableMinStdEffect` × noise with an interval excluding zero (from at least 15 readings).
 
 ## 8. Recovery gaps
 
@@ -118,21 +129,21 @@ The result is clipped to 1…`maxEasyDays`. Session types with fewer sessions us
 z = (mean of the last `windowNights` values − baseline) × direction ÷ sd3.
 
 - Caution at `amberZ`; back off at `redZ`.
-- Easy-run HR uses the last easy run in `runLookbackDays`: residual ÷ noise against `runAmberZ` / `runRedZ`.
+- Easy-run HR uses the latest reading in `runLookbackDays` (its z). It is amber at `runAmberZ` at most, never red, and it is *corroborated* only when a dependable or supporting overnight marker is at `runCorroborateZ` or more; otherwise it is noted, not acted on.
 
 **Illness screen.** Latest wrist temperature ≥ `illnessTempC` above its 28-night median, with sleeping HR, breathing rate, resting HR or HRV in caution or worse.
 
 **Recovery window.** Each demanding session sets an earliest hard day = its day + its easy days + 1; the latest of these binds, so an earlier hard+long session can outlast a later long one.
 
-**Advice.** Only dependable markers change it; supporting markers out of range are listed as "watch". The first rule that matches decides:
+**Advice** (`decideStatus`, a pure function). Only dependable markers can make the day red; supporting markers out of range are listed as "watch". The first rule that matches decides:
 
 1. illness → no hard training;
-2. any red → easy today and push the next hard session back;
-3. inside the recovery window → easy only, with the date;
-4. no dependable marker with a reading in the last `windowNights` nights → no readiness call ("go by how you feel");
-5. two cautions → keep today easy or shorten;
-6. one caution → train as planned, controlled;
-7. otherwise → clear.
+2. **red** when ≥ 2 dependable overnight markers are at `redZ` or more, or one is at `redZ` today and was yesterday too;
+3. **amber** inside the recovery window (with the date); or when dependable overnight markers are at `amberZ` or more (a single red-level reading that did not repeat counts here); or when the easy-run reading is at `runAmberZ` or more *and* an overnight marker is at `runCorroborateZ` or more;
+4. no dependable marker with a reading in the last `windowNights` nights → no readiness call ("go by how you feel"). The easy-run reading does not count as a reading here: it cannot decide alone;
+5. otherwise → clear.
+
+Every status lists the markers used with their z-scores and a confidence line ("Your markers explain little of night-to-night variation; treat this as a nudge.").
 
 **Volume gate.** For each of the last two complete weeks, each dependable overnight marker's weekly mean must be within SWC of its baseline. If there is no dependable overnight marker, the gate fails ("nothing to gate on").
 
@@ -152,7 +163,7 @@ z = (mean of the last `windowNights` values − baseline) × direction ÷ sd3.
 - The "long" rule is relative to the previous 90 days. After a jump in routine, for example from 35-minute runs to 60-minute run-walks, the new routine reads as "long" for some weeks. This is the main difference from the original one-off analysis, which used fixed training blocks.
 - Dense workout HR exists only from about Aug 2025 in this export, so minutes-in-zone and sample TRIMP are missing before that.
 - Many markers are tested at several lags. The two-method rule for "dependable" is the guard against chance findings; "supporting" is deliberately weaker.
-- Easy-run HR needs GPS. Runs on a treadmill or without a route are not scored.
+- Easy-run HR needs per-second heart rate and speed (Apple's speed samples or GPS). Progressive, variable and interval runs are not scored, and a family with fewer than `easyRun.minRef` earlier runs in 180 days gives no reading.
 - HR max is one value for every activity and in practice comes from runs, so outside running "hard" is usually reached through the effort score rather than heart rate.
 - Heart-rate TRIMP under-rates strength work (about 0.4 per minute against about 1.2 for runs in one export). A session with no heart rate adds no load, and gaps over 30 s between samples are not counted.
 - The activity test uses one method (the pooled response) at the "supporting" effect size, with no correction for testing several markers.

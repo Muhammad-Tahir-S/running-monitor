@@ -1,6 +1,10 @@
 // A synthetic Apple Health export for a made-up runner whose response to training is known in advance.
-// Used to check that the engine finds planted effects and ignores pure noise.
+// Used to check that the engine finds planted effects and ignores pure noise. Every option defaults to off, and
+// with all options off the output is byte-identical to the original fixture (new random draws happen only when an
+// option is on), so older tests keep their meaning.
 import { rng } from '../src/engine/stats';
+
+export type SynthStructure = 'steady' | 'rw4:1' | 'rw9:1' | 'rw12:1' | 'int4x4walk3' | 'progressive' | 'fartlek';
 
 export interface SynthOptions {
   days?: number;
@@ -9,13 +13,36 @@ export interface SynthOptions {
   respBump?: number; // breathing-rate rise on night 1
   /** 'run' (default): heart rate high on hard days; 'lift': moderate heart rate, hard days marked by effort score 8 */
   sport?: 'run' | 'lift';
+  /** emits <Me> with date of birth and biological sex */
+  me?: { dob?: string; sex?: 'male' | 'female' | 'other' };
+  /** RunningSpeed records every 3 s during runs (and per-second speed-driven heart rate on easy runs) */
+  speed?: boolean;
+  /** the structure of the easy runs, cycled over easy days (needs `speed`) */
+  structures?: SynthStructure[];
+  easyKmh?: number; // steady speed and run–walk average speed (default 9)
+  walkKmh?: number; // walk-bout speed (default 4.2)
+  runWalkHrOffset?: number; // bpm the run–walk run bouts sit below steady at the same average speed (default 6)
+  steps?: boolean; // WorkoutActivity steps for run–walks and intervals
+  easyDrift?: number; // easy-run heart rate change (bpm) from the first to the last day (fitness drift)
+  easyAfterHard?: number; // easy-run heart rate rise (bpm) the day after a hard session
+  dayAfterHard?: boolean; // an extra steady easy run (evening) the day after each hard session (needs `speed`)
+  hardEffort?: { minutes: number; hr: number }; // a continuous hard segment inside hard sessions (for LTHR)
+  ratings?: 'all' | 'none' | 'some'; // WorkoutEffortScore on runs: hard 8, easy 3 ('some': every other run)
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
-function stamp(ms: number): string {
+export function stamp(ms: number): string {
   // local time is UTC+1, written the way Apple does
   const d = new Date(ms + 3600_000);
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} +0100`;
+}
+
+export const WATCH = 'sourceName="Test’s Apple Watch" device="&lt;&lt;HKDevice: 0x0&gt;, name:Apple Watch, manufacturer:Apple Inc., model:Watch, hardware:Watch7,1, software:11.0&gt;"';
+
+interface Plan1s {
+  v: number[]; // km/h per second
+  h: number[]; // bpm per second
+  bouts: { a: number; b: number }[]; // for steps
 }
 
 export function synthExport(o: SynthOptions = {}): string {
@@ -28,11 +55,96 @@ export function synthExport(o: SynthOptions = {}): string {
     while (v === 0) v = r();
     return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
   };
-  const W = 'sourceName="Test’s Apple Watch" device="&lt;&lt;HKDevice: 0x0&gt;, name:Apple Watch, manufacturer:Apple Inc., model:Watch, hardware:Watch7,1, software:11.0&gt;"';
+  const W = WATCH;
   const out: string[] = ['<?xml version="1.0" encoding="UTF-8"?>', '<HealthData locale="en_GB">', `<ExportDate value="${stamp(Date.UTC(2026, 0, 1) + days * 864e5)}"/>`];
+  if (o.me) {
+    const sex = o.me.sex === 'male' ? 'HKBiologicalSexMale' : o.me.sex === 'female' ? 'HKBiologicalSexFemale' : o.me.sex === 'other' ? 'HKBiologicalSexOther' : 'HKBiologicalSexNotSet';
+    out.push(`<Me HKCharacteristicTypeIdentifierDateOfBirth="${o.me.dob ?? ''}" HKCharacteristicTypeIdentifierBiologicalSex="${sex}" HKCharacteristicTypeIdentifierBloodType="HKBloodTypeNotSet" HKCharacteristicTypeIdentifierFitzpatrickSkinType="HKFitzpatrickSkinTypeNotSet" HKCharacteristicTypeIdentifierCardioFitnessMedicationsUse="None"/>`);
+  }
   const t0 = Date.UTC(2026, 0, 1) - 3600_000; // local midnight 1 Jan 2026
   const hard = new Set<number>();
+  const easyKmh = o.easyKmh ?? 9, walkKmh = o.walkKmh ?? 4.2, rwOff = o.runWalkHrOffset ?? 6;
+  const SLOPE = 5; // bpm per km/h on easy runs
+  let easyIdx = 0, runIdx = 0;
+  /** one easy run, second by second, from its structure */
+  const easyPlan = (st: SynthStructure, d: number): Plan1s => {
+    const v: number[] = [], h: number[] = [], bouts: Plan1s['bouts'] = [];
+    const vRun = easyKmh + 0.3 * gauss();
+    const level = 132 + SLOPE * (vRun - easyKmh) + (o.easyDrift ?? 0) * (d / Math.max(1, days - 1)) + (hard.has(d - 1) ? (o.easyAfterHard ?? 0) : 0) + 0.5 * gauss();
+    const push = (sec: number, kmh: (i: number) => number, bpm: (i: number) => number, mark = true) => {
+      const a = v.length;
+      for (let i = 0; i < sec; i++) {
+        v.push(Math.max(0, kmh(i) + 0.15 * gauss()));
+        h.push(bpm(i) + 2 * gauss());
+      }
+      if (mark) bouts.push({ a, b: v.length });
+    };
+    if (st === 'steady') push(35 * 60, () => vRun, () => level, false);
+    else if (st.startsWith('rw')) {
+      const [A, B] = st.slice(2).split(':').map(Number);
+      const cycles = A === 4 ? 8 : A === 9 ? 6 : 5;
+      const fast = ((A + B) * vRun - B * walkKmh) / A; // run bouts so the average speed is the steady speed
+      const runHr = level - rwOff;
+      for (let c = 0; c < cycles; c++) {
+        push(A * 60, () => fast, () => runHr);
+        push(B * 60, () => walkKmh, (i) => runHr - 15 * Math.min(1, i / 40));
+      }
+    } else if (st === 'int4x4walk3') {
+      push(8 * 60, () => vRun, () => level, false);
+      for (let c = 0; c < 4; c++) {
+        push(4 * 60, () => 11, (i) => 172 - 20 * Math.max(0, 1 - i / 45));
+        if (c < 3) push(3 * 60, () => 4.5, (i) => 172 - 45 * Math.min(1, i / 60));
+      }
+      push(5 * 60, () => vRun, () => level, false);
+    } else if (st === 'progressive') push(40 * 60, (i) => easyKmh - 1 + (2.5 * i) / 2400, (i) => level - 5 + (12 * i) / 2400, false);
+    else if (st === 'fartlek') {
+      let fast = false;
+      while (v.length < 35 * 60) {
+        const len = 30 + Math.floor(r() * 61);
+        push(len, () => (fast ? easyKmh + 2 : easyKmh - 1), () => level + (fast ? 8 : -3), false);
+        fast = !fast;
+      }
+    }
+    return { v, h, bouts };
+  };
+
+  /** a run with speed, second by second, as XML */
+  const emitSpeedRun = (start: number, p: Plan1s, d: number, rated: boolean, effort: number) => {
+    const L = p.v.length;
+    const hs: number[] = [];
+    for (let s = 0; s < L; s += 5) {
+      const hh = Math.round(p.h[s]);
+      hs.push(hh);
+      out.push(`<Record type="HKQuantityTypeIdentifierHeartRate" ${W} unit="count/min" startDate="${stamp(start + s * 1000)}" endDate="${stamp(start + s * 1000)}" value="${hh}"/>`);
+    }
+    for (let s = 0; s < L; s += 3) out.push(`<Record type="HKQuantityTypeIdentifierRunningSpeed" ${W} unit="km/hr" startDate="${stamp(start + s * 1000)}" endDate="${stamp(start + s * 1000)}" value="${p.v[s].toFixed(2)}"/>`);
+    const avg = hs.reduce((a, b) => a + b, 0) / hs.length;
+    const km = p.v.reduce((a, b) => a + b, 0) / 3600;
+    const end = start + L * 1000;
+    out.push(
+      `<Workout workoutActivityType="HKWorkoutActivityTypeRunning" duration="${(L / 60).toFixed(2)}" durationUnit="min" ${W} startDate="${stamp(start)}" endDate="${stamp(end)}">`,
+      `<MetadataEntry key="HKIndoorWorkout" value="0"/>`,
+      `<MetadataEntry key="HKWeatherTemperature" value="${(15 + 8 * Math.sin((2 * Math.PI * d) / 365)).toFixed(1)} degC"/>`,
+      `<WorkoutStatistics type="HKQuantityTypeIdentifierHeartRate" startDate="${stamp(start)}" endDate="${stamp(end)}" average="${avg.toFixed(1)}" minimum="${Math.min(...hs)}" maximum="${Math.max(...hs)}" unit="count/min"/>`,
+      `<WorkoutStatistics type="HKQuantityTypeIdentifierDistanceWalkingRunning" startDate="${stamp(start)}" endDate="${stamp(end)}" sum="${km.toFixed(2)}" unit="km"/>`,
+    );
+    if (o.steps && p.bouts.length >= 6)
+      for (const b of p.bouts) {
+        const bh = p.h.slice(b.a, b.b), bv = p.v.slice(b.a, b.b);
+        const st0 = start + b.a * 1000, en0 = start + b.b * 1000;
+        out.push(
+          `<WorkoutActivity uuid="x" startDate="${stamp(st0)}" endDate="${stamp(en0)}" duration="${((b.b - b.a) / 60).toFixed(3)}" durationUnit="min">`,
+          `<WorkoutStatistics type="HKQuantityTypeIdentifierHeartRate" startDate="${stamp(st0)}" endDate="${stamp(en0)}" average="${(bh.reduce((a, x) => a + x, 0) / bh.length).toFixed(1)}" minimum="${Math.round(Math.min(...bh))}" maximum="${Math.round(Math.max(...bh))}" unit="count/min"/>`,
+          `<WorkoutStatistics type="HKQuantityTypeIdentifierRunningSpeed" startDate="${stamp(st0)}" endDate="${stamp(en0)}" average="${(bv.reduce((a, x) => a + x, 0) / bv.length).toFixed(2)}" unit="km/hr"/>`,
+          `</WorkoutActivity>`,
+        );
+      }
+    out.push(`</Workout>`);
+    if (rated) out.push(`<Record type="HKQuantityTypeIdentifierWorkoutEffortScore" ${W} unit="appleEffortScore" startDate="${stamp(start)}" endDate="${stamp(end)}" value="${effort}"/>`);
+  };
+
   for (let d = 0; d < days; d++) {
+    if (o.speed && o.dayAfterHard && hard.has(d - 1) && o.sport !== 'lift') emitSpeedRun(t0 + d * 864e5 + 18 * 3600_000, easyPlan('steady', d), d, false, 3);
     const dow = new Date(t0 + d * 864e5 + 3600_000).getUTCDay();
     const dayStart = t0 + d * 864e5;
     // runs: a hard session on Saturday (sometimes Friday or Sunday), easy runs Tuesday and Thursday,
@@ -44,25 +156,52 @@ export function synthExport(o: SynthOptions = {}): string {
       const isHard = dow === hardDow;
       if (isHard) hard.add(d);
       const lift = o.sport === 'lift';
-      const start = dayStart + 7 * 3600_000, mins = isHard ? (lift ? 55 : 40) : lift ? 45 : 35;
-      const hr: number[] = [];
-      for (let s = 0; s < mins * 60; s += 5) {
-        const main = isHard && s > 600 && s < 2100;
-        const h = lift
-          ? Math.round((isHard ? 128 : 112) + 12 * Math.sin(s / 40) + 3 * gauss())
-          : Math.round((main ? 172 : 132) + 3 * gauss() + (isHard && s > 2000 && s < 2100 ? 14 : 0));
-        hr.push(h);
-        out.push(`<Record type="HKQuantityTypeIdentifierHeartRate" ${W} unit="count/min" startDate="${stamp(start + s * 1000)}" endDate="${stamp(start + s * 1000)}" value="${h}"/>`);
+      const start = dayStart + 7 * 3600_000;
+      const rated = o.ratings === 'all' || (o.ratings === 'some' && runIdx % 2 === 0);
+      runIdx++;
+      if (!lift && o.speed) {
+        // second-by-second run with speed: easy runs follow `structures`, hard runs hold a hard main set
+        let p: Plan1s;
+        let st: SynthStructure = 'steady';
+        if (isHard) {
+          const v: number[] = [], h: number[] = [];
+          const he = o.hardEffort ?? { minutes: 25, hr: 172 };
+          for (let s = 0; s < 40 * 60; s++) {
+            const main = s >= 600 && s < 600 + he.minutes * 60;
+            v.push((main ? 11.5 : easyKmh) + 0.15 * gauss());
+            h.push((main ? he.hr : 132) + 2 * gauss());
+          }
+          p = { v, h, bouts: [] };
+        } else {
+          const list = o.structures ?? ['steady'];
+          st = list[easyIdx++ % list.length];
+          if (st === 'int4x4walk3') hard.add(d);
+          p = easyPlan(st, d);
+        }
+        emitSpeedRun(start, p, d, rated, isHard || st === 'int4x4walk3' ? 8 : 3);
+      } else {
+        const mins = isHard ? (lift ? 55 : 40) : lift ? 45 : 35;
+        const hr: number[] = [];
+        const he = o.hardEffort;
+        for (let s = 0; s < mins * 60; s += 5) {
+          const main = he ? isHard && s >= 600 && s < 600 + he.minutes * 60 : isHard && s > 600 && s < 2100;
+          const h = lift
+            ? Math.round((isHard ? 128 : 112) + 12 * Math.sin(s / 40) + 3 * gauss())
+            : Math.round((main ? (he ? he.hr : 172) : 132) + 3 * gauss() + (!he && isHard && s > 2000 && s < 2100 ? 14 : 0));
+          hr.push(h);
+          out.push(`<Record type="HKQuantityTypeIdentifierHeartRate" ${W} unit="count/min" startDate="${stamp(start + s * 1000)}" endDate="${stamp(start + s * 1000)}" value="${h}"/>`);
+        }
+        const avg = hr.reduce((a, b) => a + b, 0) / hr.length;
+        out.push(
+          `<Workout workoutActivityType="HKWorkoutActivityType${lift ? 'TraditionalStrengthTraining' : 'Running'}" duration="${mins}" durationUnit="min" ${W} startDate="${stamp(start)}" endDate="${stamp(start + mins * 60000)}">`,
+          `<MetadataEntry key="HKIndoorWorkout" value="0"/>`,
+          `<WorkoutStatistics type="HKQuantityTypeIdentifierHeartRate" startDate="${stamp(start)}" endDate="${stamp(start + mins * 60000)}" average="${avg.toFixed(1)}" minimum="${Math.min(...hr)}" maximum="${Math.max(...hr)}" unit="count/min"/>`,
+          ...(lift ? [] : [`<WorkoutStatistics type="HKQuantityTypeIdentifierDistanceWalkingRunning" startDate="${stamp(start)}" endDate="${stamp(start + mins * 60000)}" sum="${(mins / 6.5).toFixed(2)}" unit="km"/>`]),
+          `</Workout>`,
+        );
+        if (lift) out.push(`<Record type="HKQuantityTypeIdentifierWorkoutEffortScore" ${W} unit="appleEffortScore" startDate="${stamp(start)}" endDate="${stamp(start + mins * 60000)}" value="${isHard ? 8 : 4}"/>`);
+        else if (rated) out.push(`<Record type="HKQuantityTypeIdentifierWorkoutEffortScore" ${W} unit="appleEffortScore" startDate="${stamp(start)}" endDate="${stamp(start + mins * 60000)}" value="${isHard ? 8 : 3}"/>`);
       }
-      const avg = hr.reduce((a, b) => a + b, 0) / hr.length;
-      out.push(
-        `<Workout workoutActivityType="HKWorkoutActivityType${lift ? 'TraditionalStrengthTraining' : 'Running'}" duration="${mins}" durationUnit="min" ${W} startDate="${stamp(start)}" endDate="${stamp(start + mins * 60000)}">`,
-        `<MetadataEntry key="HKIndoorWorkout" value="0"/>`,
-        `<WorkoutStatistics type="HKQuantityTypeIdentifierHeartRate" startDate="${stamp(start)}" endDate="${stamp(start + mins * 60000)}" average="${avg.toFixed(1)}" minimum="${Math.min(...hr)}" maximum="${Math.max(...hr)}" unit="count/min"/>`,
-        ...(lift ? [] : [`<WorkoutStatistics type="HKQuantityTypeIdentifierDistanceWalkingRunning" startDate="${stamp(start)}" endDate="${stamp(start + mins * 60000)}" sum="${(mins / 6.5).toFixed(2)}" unit="km"/>`]),
-        `</Workout>`,
-      );
-      if (lift) out.push(`<Record type="HKQuantityTypeIdentifierWorkoutEffortScore" ${W} unit="appleEffortScore" startDate="${stamp(start)}" endDate="${stamp(start + mins * 60000)}" value="${isHard ? 8 : 4}"/>`);
     }
     // the night that ends on the morning of day d+1
     const sleepStart = dayStart + 23 * 3600_000, sleepEnd = sleepStart + 7.5 * 3600_000;

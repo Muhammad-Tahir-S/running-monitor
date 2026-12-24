@@ -2,9 +2,11 @@
 // Every threshold is either personal (from Refs) or in config.performance. Runs are analysed on a 1-second grid
 // built from Apple's running speed samples (or the GPS route when there are none), watch heart rate and power.
 import type { Config } from './config';
-import type { RawData, RawWorkout, Series, Session } from './types';
-import type { HrSamples, Refs, RunGps } from './sessions';
+import type { RawData, RawWorkout, Session } from './types';
+import type { Refs } from './sessions';
 import { lowerBound, trainingLoad } from './sessions';
+import { meanWhere, sorted, type RunSeries } from './runseries';
+import { familyKey, roundTo, type Structure } from './structure';
 import { dayToIso, localDay, monthKey, weekStart } from './time';
 import { mean, median, sd } from './stats';
 
@@ -30,7 +32,10 @@ export interface RunPerf {
   durationMin: number;
   movingMin: number;
   distKm: number;
-  paceSecKm: number; // moving pace
+  paceSecKm: number; // moving pace (walking included; stops excluded)
+  /** work-bout pace and heart rate (run bouts of a run–walk, reps of intervals); the moving values for continuous runs */
+  runPaceSecKm: number;
+  runHr: number;
   hrAvg: number;
   hrMax: number;
   powerW: number;
@@ -39,8 +44,11 @@ export interface RunPerf {
   decSpeed: number; // % change in speed:HR from first to second half (+ = efficiency fell)
   decPower: number;
   cv: number; // variation of moving speed in 15 s bins
-  steady: boolean;
+  steady: boolean; // structure is continuous steady and decoupling is computable
   runWalk: RunWalk | null;
+  /** detected structure (family, pattern, bouts) */
+  structure: Omit<Structure, never>;
+  splitKmh: number; // the walk/run split speed used
   tempC: number;
   humidity: number;
   elevM: number;
@@ -113,44 +121,12 @@ export interface TrendRow {
 
 export interface Comparison {
   workoutId: number;
-  peers: number; // earlier runs of the same class and similar length in the window
+  peers: number; // earlier runs of the same structure, class and similar length in the window
   metrics: { key: string; value: number; peerMedian: number; betterThanPct: number; higherIsBetter: boolean }[];
 }
 
-const GRID_GAP = 10; // seconds a sample value is held when the next one is missing
-
-/** Sorted (by start time) view of a record series, for slicing by time. */
-function sorted(s: Series | undefined) {
-  if (!s) return { t: new Float64Array(0), v: new Float64Array(0) };
-  const idx = s.t.map((_, i) => i).filter((i) => Number.isFinite(s.v[i])).sort((a, b) => s.t[a] - s.t[b] || a - b);
-  return { t: Float64Array.from(idx.map((i) => s.t[i])), v: Float64Array.from(idx.map((i) => s.v[i])) };
-}
-
-/** Per-second grid over [t0, t1): each sample's value held until the next sample, at most GRID_GAP seconds. */
-function grid(ts: Float64Array, vs: Float64Array, t0: number, t1: number, ok: (v: number) => boolean): Float64Array {
-  const L = Math.max(0, Math.floor(t1 - t0));
-  const g = new Float64Array(L).fill(NaN);
-  let i = Math.max(0, lowerBound(ts, t0) - 1);
-  for (; i < ts.length && ts[i] < t1; i++) {
-    if (!ok(vs[i])) continue;
-    const a = Math.max(0, Math.floor(ts[i] - t0));
-    const next = i + 1 < ts.length ? ts[i + 1] : ts[i] + GRID_GAP;
-    const b = Math.min(L, Math.floor(Math.min(next, ts[i] + GRID_GAP) - t0));
-    for (let s = a; s < b; s++) g[s] = vs[i];
-  }
-  return g;
-}
-
-function meanWhere(g: Float64Array, keep: (i: number) => boolean, a = 0, b = g.length): number {
-  let s = 0, n = 0;
-  for (let i = a; i < b; i++) if (Number.isFinite(g[i]) && keep(i)) {
-    s += g[i];
-    n++;
-  }
-  return n ? s / n : NaN;
-}
-
-/** Repeated run-then-walk steps from the watch's interval steps, any durations (at least 3 pairs). */
+/** Repeated run-then-walk steps from the watch's interval steps, any durations (at least 3 pairs). Kept for reference
+ * and its tests; the engine detects structure in structure.ts (steps first, then speed). */
 export function detectRunWalk(w: RawWorkout, c: Config): RunWalk | null {
   const p = c.performance;
   const steps = w.steps.filter((s) => s.durationMin >= 0.25 && s.durationMin < 0.9 * w.durationMin).sort((a, b) => a.t - b.t);
@@ -255,13 +231,44 @@ export function fit(points: [number, number][]): FatigueFit | null {
   return { n: xs.length, index, hourValue: Math.exp(my - index * mx), fadePct: (1 - 2 ** index) * 100 };
 }
 
-export function analyzePerformance(raw: RawData, workouts: RawWorkout[], sessions: Session[], hr: HrSamples, gps: Map<number, RunGps>, refs: Refs, c: Config): Performance {
+/** A run–walk summary from the detected bouts (run bout, then the walk after it), for the run–walk card. */
+export function runWalkFromBouts(st: Structure, roundMin: number): RunWalk | null {
+  if (st.family !== 'run-walk') return null;
+  const b = st.bouts;
+  const pieces: RunWalk['pieces'] = [];
+  const walks: number[] = [];
+  for (let i = 0; i + 1 < b.length; i++) {
+    const r = b[i], k = b[i + 1];
+    if (r.kind !== 'work' || k.kind !== 'recovery') continue;
+    pieces.push({ runMin: (r.b - r.a) / 60, walkMin: (k.b - k.a) / 60, paceSecKm: r.kmh > 1 ? 3600 / r.kmh : NaN, runHr: r.hr, walkHrMin: k.hrMin, drop: r.hr - k.hrMin });
+    walks.push(k.hr);
+  }
+  if (!pieces.length) return null;
+  const fin = (xs: number[]) => xs.filter(Number.isFinite);
+  return {
+    kind: `${roundTo(st.workMin, roundMin)}–${roundTo(st.recMin, roundMin)}`,
+    pairs: pieces.length,
+    runPaceSecKm: mean(fin(pieces.map((x) => x.paceSecKm))),
+    runHr: mean(fin(pieces.map((x) => x.runHr))),
+    walkHr: mean(fin(walks)),
+    hrDrop: mean(fin(pieces.map((x) => x.drop))),
+    pieces,
+  };
+}
+
+export function analyzePerformance(
+  raw: RawData,
+  workouts: RawWorkout[],
+  sessions: Session[],
+  series: Map<number, RunSeries>,
+  structures: Map<number, Structure>,
+  refs: Refs,
+  c: Config,
+): Performance {
   const p = c.performance;
+  const stop = c.structure.split.stopKmh;
   const sp = sorted(raw.records.RunningSpeed);
-  const pw = sorted(raw.records.RunningPower);
   const okSpeed = (v: number) => v >= 0 && v <= p.maxKmh;
-  const okHr = (v: number) => v >= p.hrMin && v <= p.hrMax;
-  const okPower = (v: number) => v >= p.powerMin && v <= p.powerMax;
   const sessionOf = new Map<number, Session>();
   for (const s of sessions) for (const id of s.workoutIds) sessionOf.set(id, s);
   const edges = p.zonePct.map((f) => f * refs.hrMax);
@@ -270,29 +277,15 @@ export function analyzePerformance(raw: RawData, workouts: RawWorkout[], session
   for (const w of workouts) {
     if (w.type !== 'Running') continue;
     const s = sessionOf.get(w.id);
-    if (!s) continue;
-    const t0 = w.t, t1 = w.t2, L = Math.max(0, Math.floor(t1 - t0));
-    // speed: Apple's samples when there are enough, else the GPS route, else none
-    const nSamples = lowerBound(sp.t, t1) - lowerBound(sp.t, t0);
-    let speed: Float64Array = new Float64Array(0);
-    let speedSource: RunPerf['speedSource'] = 'none';
-    if (nSamples >= p.minSpeedSamples) {
-      speed = grid(sp.t, sp.v, t0, t1, okSpeed);
-      speedSource = 'samples';
-    } else if (gps.has(w.id)) {
-      const g = gps.get(w.id)!;
-      speed = new Float64Array(L).fill(NaN);
-      for (let i = 0; i < L; i++) {
-        const j = Math.floor(t0 + i - g.t0);
-        const v = j >= 0 && j < g.speed.length ? g.speed[j] * 3.6 : NaN;
-        if (okSpeed(v)) speed[i] = v;
-      }
-      speedSource = 'gps';
-    }
-    const hrG = grid(hr.t, hr.v, t0, t1, okHr);
-    const pwG = grid(pw.t, pw.v, t0, t1, okPower);
+    const rs = series.get(w.id);
+    const st = structures.get(w.id);
+    if (!s || !rs || !st) continue;
+    const t0 = w.t, t1 = w.t2, L = rs.L;
+    const speed = rs.speed, speedSource = rs.speedSource;
+    const hrG = rs.hr;
+    const pwG = rs.power;
     const has = speed.length === L;
-    const moving = (i: number) => has && speed[i] >= p.moveKmh;
+    const moving = (i: number) => has && speed[i] >= stop;
     let movingSec = 0;
     if (has) for (let i = 0; i < L; i++) if (moving(i)) movingSec++;
     const vMove = has ? meanWhere(speed, moving) : NaN;
@@ -324,8 +317,17 @@ export function analyzePerformance(raw: RawData, workouts: RawWorkout[], session
       }
       if (bins.length >= 4) cv = sd(bins) / mean(bins);
     }
-    const runWalk = detectRunWalk(w, c);
-    const steady = !runWalk && w.durationMin >= p.minSteadyMin && cv <= p.steadyCv && (Number.isFinite(decSpeed) || Number.isFinite(decPower));
+    const runWalk = runWalkFromBouts(st, c.structure.roundMin);
+    const steady = st.family === 'steady' && (Number.isFinite(decSpeed) || Number.isFinite(decPower));
+    // work-bout pace and heart rate: the run bouts of a run–walk or the reps of intervals; moving values otherwise
+    let runKmh = vMove, runHr = hrMove;
+    if (st.family === 'run-walk' || st.family === 'intervals') {
+      const work = st.bouts.filter((x) => x.kind === 'work');
+      const mask = new Uint8Array(L);
+      for (const x of work) for (let i = x.a; i < Math.min(L, x.b); i++) mask[i] = 1;
+      runKmh = has ? meanWhere(speed, (i) => mask[i] === 1 && moving(i)) : mean(work.map((x) => x.kmh));
+      runHr = meanWhere(hrG, (i) => mask[i] === 1);
+    }
     // zones by % of personal max HR
     const zonesSec = new Array(edges.length + 1).fill(0);
     for (let i = 0; i < L; i++) if (Number.isFinite(hrG[i])) {
@@ -365,7 +367,7 @@ export function analyzePerformance(raw: RawData, workouts: RawWorkout[], session
     if (has) {
       for (const m of p.recordMeters) {
         if (m < p.gpsMinEffortM && speedSource !== 'samples') continue; // GPS is too noisy for short efforts
-        const t = fastestOver(speed, m, m >= p.sustainedFromM ? p.sustainedMinKmh : p.moveKmh);
+        const t = fastestOver(speed, m, m >= p.sustainedFromM ? Math.max(st.splitKmh, p.recordMinKmh) : stop);
         if (Number.isFinite(t)) bestSec[m] = t;
       }
       for (const min of p.windowMin) {
@@ -393,6 +395,8 @@ export function analyzePerformance(raw: RawData, workouts: RawWorkout[], session
       movingMin: movingSec / 60,
       distKm,
       paceSecKm: vMove > 0 ? 3600 / vMove : distKm > 0 ? (w.durationMin * 60) / distKm : NaN,
+      runPaceSecKm: runKmh > 0 ? 3600 / runKmh : vMove > 0 ? 3600 / vMove : distKm > 0 ? (w.durationMin * 60) / distKm : NaN,
+      runHr: Number.isFinite(runHr) ? runHr : Number.isFinite(hrMove) ? hrMove : w.hrAvg,
       hrAvg: Number.isFinite(hrMove) ? hrMove : w.hrAvg,
       hrMax: w.hrMax,
       powerW: Number.isFinite(pwMove) ? pwMove : w.powerW,
@@ -403,6 +407,8 @@ export function analyzePerformance(raw: RawData, workouts: RawWorkout[], session
       cv,
       steady,
       runWalk,
+      structure: st,
+      splitKmh: st.splitKmh,
       tempC: w.tempC,
       humidity: w.humidity,
       elevM: w.elevM,
@@ -518,7 +524,8 @@ export function analyzePerformance(raw: RawData, workouts: RawWorkout[], session
   const last = runs[runs.length - 1];
   if (last) {
     const lo = last.start - p.peerDays * 86400;
-    const peers = runs.filter((r) => r !== last && r.start >= lo && r.start < last.start && r.cls === last.cls && Math.abs(r.durationMin - last.durationMin) <= p.peerDurationTol * last.durationMin);
+    // never across structures: steady with steady, each run–walk pattern with its own pattern
+    const peers = runs.filter((r) => r !== last && r.start >= lo && r.start < last.start && r.cls === last.cls && familyKey(r.structure) === familyKey(last.structure) && Math.abs(r.durationMin - last.durationMin) <= p.peerDurationTol * last.durationMin);
     const metric = (key: string, get: (r: RunPerf) => number, higherIsBetter: boolean) => {
       const v = get(last), xs = peers.map(get).filter(Number.isFinite);
       if (!Number.isFinite(v) || xs.length < 3) return null;

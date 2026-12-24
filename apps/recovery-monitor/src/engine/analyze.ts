@@ -14,6 +14,10 @@ import { dayToIso, monthKey, weekStart } from './time';
 import { mean, median, quantile } from './stats';
 import { dataAvailable } from './available';
 import { analyzePerformance, loadSeries } from './performance';
+import { buildRunSeries } from './runseries';
+import { walkRunSplit } from './anchors';
+import { detectStructure, type Structure } from './structure';
+import { localDay } from './time';
 
 function roundDeep<T>(x: T, d = 4): T {
   const f = 10 ** d;
@@ -46,6 +50,21 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const hr = watchHr(raw);
   const gps = runGps(raw, kept);
   const { sessions, refs } = buildSessions(raw, kept, hr, gps, c, homeTz);
+  // per-second series of every run, the personal walk/run split and each run's structure
+  const series = buildRunSeries(raw, kept, hr, gps, c);
+  const runDays = new Map(kept.filter((w) => w.type === 'Running').map((w) => [w.id, localDay(w.t, w.off)]));
+  const lastDataDay = Math.max(...[...runDays.values(), 0]);
+  const split = walkRunSplit(series, runDays, lastDataDay, c);
+  const sessionOfWorkout = new Map<number, Session>();
+  for (const s of sessions) for (const id of s.workoutIds) sessionOfWorkout.set(id, s);
+  const structures = new Map<number, Structure>();
+  for (const [id, rs] of series) {
+    const w = workoutsById.get(id)!;
+    const ses = sessionOfWorkout.get(id);
+    // interim (until threshold anchors): a work bout is easy below 80% of HRmax; without heart rate, if the session is easy
+    const workIsEasy = (b: { hr: number }) => (Number.isFinite(b.hr) && Number.isFinite(refs.hrMax) ? b.hr < c.structure.interimEasyHrFrac * refs.hrMax : ses?.cls === 'easy');
+    structures.set(id, detectStructure(rs, w, split.value, workIsEasy, c));
+  }
   // 3. markers per day
   onStep?.(0.2, 'Reading nights and markers');
   const nights = buildNights(raw, hr, c);
@@ -120,7 +139,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const counted = new Set<string>([primaryGroup]);
   const runPass = () => {
     for (const s of sessions) s.counts = counted.has(s.group);
-    const er = easyRunAnalysis(sessions, workoutsById, hr, gps, excluded, c);
+    const er = easyRunAnalysis(sessions, workoutsById, series, structures, excluded, c);
     for (const r of er.residualByRun) put(r.day, 'easy_hr', r.resid);
     // 6. evaluate every marker
     const ev = new MarkerEvaluator({ panel, sessions, excluded, firstDay, lastDay, c });
@@ -407,7 +426,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     earlierSessions,
     available: dataAvailable(raw, kept),
     load: loadSeries([...earlierSessions, ...sessions], lastDay),
-    performance: analyzePerformance(raw, kept, [...earlierSessions, ...sessions], hr, gps, refs, c),
+    performance: analyzePerformance(raw, kept, [...earlierSessions, ...sessions], series, structures, refs, c),
     markers: MARKERS,
     daily,
     evaluation,

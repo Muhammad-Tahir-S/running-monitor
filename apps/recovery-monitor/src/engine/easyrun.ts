@@ -1,34 +1,62 @@
-// Heart rate at a matched easy speed: windows of easy runs, a regression for speed, time into the
-// run, weather and a long-term trend, fitted on reference runs; residuals become a run-level marker.
+// Easy-run heart rate at a matched speed, like for like: each steady easy run (heart rate from minute 10 on), or the
+// run bouts of each run–walk pattern, is compared only with earlier runs of the same family in the last 90 days
+// (180 if there are too few), at a matched speed and temperature. No calendar trend term: the window absorbs fitness
+// drift. Every run is scored only from earlier runs, so history and the latest reading follow one rule.
 import type { Config } from './config';
 import type { RawWorkout, Session } from './types';
-import { lowerBound, type HrSamples, type RunGps } from './sessions';
-import { bootstrapMeanCI, hashString, mean, ols, quantile, sd } from './stats';
+import type { RunSeries } from './runseries';
+import { familyKey, type Structure } from './structure';
+import { bootstrapMeanCI, hashString, mean, median, ols, quantile, sd } from './stats';
 import { DEMANDING } from './sessions';
 
-export interface EasyWindow {
+/** One run's unit for the easy-run marker: its family, heart rate, speed and temperature. */
+export interface EasyUnit {
   sessionId: number;
+  workoutId: number;
   day: number;
+  family: string;
   hr: number;
   kmh: number;
-  elapsedMin: number;
-  first: number;
   tempC: number;
-  humidity: number;
   daysSince: number;
 }
 
+export interface EasyRunReading {
+  sessionId: number;
+  workoutId: number;
+  day: number;
+  family: string; // 'steady' | 'run-walk 4:1' | … (the peer family key)
+  hr: number;
+  kmh: number;
+  tempC: number;
+  expected: number;
+  resid: number;
+  noise: number;
+  z: number;
+  nRef: number;
+  refWindowDays: number;
+  alpha: number;
+  beta: number;
+  gamma: number; // per °C (NaN when the model had no temperature term)
+  betaClamped: boolean;
+  noTemp: boolean;
+  daysSince: number; // days since the last demanding (P4+: high-load) day
+}
+
 export interface EasyRunResult {
-  windows: number;
-  runs: number;
-  coefficients: Record<string, number>;
+  readings: EasyRunReading[];
+  /** kept for older screens: one row per reading */
   residualByRun: { sessionId: number; day: number; resid: number; daysSince: number; kmh: number }[];
-  noiseSd: number;
+  noiseSd: number; // SD of residuals on runs at least cleanAfterDays from a demanding day
   bins: { bin: string; mean: number; lo: number; hi: number; n: number }[];
+  families: { family: string; runs: number; scored: number }[];
+  fixedSpeedIndex: { month: string; hr: number; n: number }[]; // steady family only
   refSpeedKmh: number;
-  speedBand: [number, number];
-  fixedSpeedIndex: { month: string; hr: number; n: number }[];
   note: string;
+  runs: number; // = readings.length
+  windows: number; // = readings.length (kept for older screens)
+  coefficients: Record<string, number>; // the latest reading's model
+  speedBand: [number, number]; // 5–95% of steady-family speeds (display only)
 }
 
 export function daysSinceDemanding(sessions: Session[], day: number): number {
@@ -37,107 +65,184 @@ export function daysSinceDemanding(sessions: Session[], day: number): number {
   return best;
 }
 
+/** The unit of one run: steady → moving seconds after minute `skipMin` within the core of the run; run–walk → the
+ * seconds of its run bouts, the first one excluded. Other families give no unit. */
+export function unitOf(rs: RunSeries, st: Structure, c: Config): { hr: number; kmh: number; sec: number } | null {
+  const k = c.easyRun;
+  const stop = c.structure.split.stopKmh;
+  if (!rs.hrDense || rs.speed.length !== rs.L) return null;
+  const mask = new Uint8Array(rs.L);
+  if (st.family === 'steady') {
+    const work = st.bouts.filter((b) => b.kind === 'work');
+    const a = Math.max(k.skipMin * 60, work.length ? work[0].a : 0), b = work.length ? work[work.length - 1].b : rs.L;
+    for (let i = a; i < Math.min(b, rs.L); i++) mask[i] = 1;
+  } else if (st.family === 'run-walk') {
+    const work = st.bouts.filter((b) => b.kind === 'work').slice(1);
+    for (const x of work) for (let i = x.a; i < Math.min(x.b, rs.L); i++) mask[i] = 1;
+  } else return null;
+  let hs = 0, vs = 0, n = 0;
+  for (let i = 0; i < rs.L; i++) {
+    if (!mask[i] || !(rs.speed[i] >= stop) || !Number.isFinite(rs.hr[i])) continue;
+    hs += rs.hr[i];
+    vs += rs.speed[i];
+    n++;
+  }
+  if (n < k.minUnitMin * 60) return null;
+  return { hr: hs / n, kmh: vs / n, sec: n };
+}
+
+interface Fit {
+  beta: number[]; // [α, β] or [α, β, γ]
+  se: number[];
+  resid: number[];
+  ok: boolean;
+}
+const design = (u: EasyUnit, temp: boolean) => (temp ? [1, u.kmh, u.tempC] : [1, u.kmh]);
+function fitUnits(us: EasyUnit[], temp: boolean): Fit {
+  return ols(us.map((u) => design(u, temp)), us.map((u) => u.hr));
+}
+
+/** z for the speed-slope range (two-sided `ci`): 1.645 for 90%. */
+function zOf(ci: number): number {
+  // inverse normal CDF for the few values used; Acklam's approximation is overkill here
+  const table: Record<string, number> = { '0.8': 1.2816, '0.9': 1.6449, '0.95': 1.96, '0.99': 2.5758 };
+  return table[String(ci)] ?? 1.6449;
+}
+
+/** Score every unit against earlier units of its own family (causal). Exported for tests. */
+export function scoreUnits(units: EasyUnit[], c: Config): { readings: EasyRunReading[]; refIds: Map<number, number[]> } {
+  const k = c.easyRun;
+  const sortedUnits = [...units].sort((a, b) => a.day - b.day || a.sessionId - b.sessionId);
+  const readings: EasyRunReading[] = [];
+  const refIds = new Map<number, number[]>();
+  for (const u of sortedUnits) {
+    const same = sortedUnits.filter((x) => x.family === u.family && x.day < u.day);
+    const refIn = (days: number) => same.filter((x) => x.day >= u.day - days && x.daysSince >= k.refMinDaysAfter);
+    let refWindowDays = k.refDays;
+    let ref = refIn(k.refDays);
+    if (ref.length < k.minRef) {
+      refWindowDays = k.refFallbackDays;
+      ref = refIn(k.refFallbackDays);
+    }
+    if (ref.length < k.minRef) continue;
+    const temp = Number.isFinite(u.tempC) && ref.every((x) => Number.isFinite(x.tempC));
+    // slope range: 90% range of the slope over the last 365 days of this family, else the prior
+    const year = same.filter((x) => x.day >= u.day - 365 && (!temp || Number.isFinite(x.tempC)));
+    let range: [number, number] = [k.betaPrior[0], k.betaPrior[1]];
+    if (year.length >= k.minSlopeRuns) {
+      const f = fitUnits(year, temp);
+      if (f.ok && Number.isFinite(f.se[1])) range = [f.beta[1] - zOf(k.slopeCi) * f.se[1], f.beta[1] + zOf(k.slopeCi) * f.se[1]];
+    }
+    let fit = fitUnits(ref, temp);
+    let beta = fit.ok ? fit.beta[1] : NaN;
+    let clamped = false;
+    if (!(beta >= range[0] && beta <= range[1])) {
+      beta = Number.isFinite(beta) ? Math.min(range[1], Math.max(range[0], beta)) : (range[0] + range[1]) / 2;
+      clamped = true;
+      // refit the intercept (and temperature) with the slope fixed
+      const rest = ols(ref.map((x) => (temp ? [1, x.tempC] : [1])), ref.map((x) => x.hr - beta * x.kmh));
+      if (!rest.ok) continue;
+      fit = { beta: temp ? [rest.beta[0], beta, rest.beta[1]] : [rest.beta[0], beta], se: [], resid: rest.resid, ok: true };
+    }
+    if (!fit.ok) continue;
+    const pred = (x: EasyUnit) => design(x, temp).reduce((s, v, i) => s + v * fit.beta[i], 0);
+    const expected = pred(u);
+    const noise = Math.max(k.minNoise, sd(ref.map((x) => x.hr - pred(x))));
+    const resid = u.hr - expected;
+    readings.push({
+      sessionId: u.sessionId,
+      workoutId: u.workoutId,
+      day: u.day,
+      family: u.family,
+      hr: u.hr,
+      kmh: u.kmh,
+      tempC: u.tempC,
+      expected,
+      resid,
+      noise,
+      z: resid / noise,
+      nRef: ref.length,
+      refWindowDays,
+      alpha: fit.beta[0],
+      beta,
+      gamma: temp ? fit.beta[2] : NaN,
+      betaClamped: clamped,
+      noTemp: !temp,
+      daysSince: u.daysSince,
+    });
+    refIds.set(u.sessionId, ref.map((x) => x.sessionId));
+  }
+  return { readings, refIds };
+}
+
 export function easyRunAnalysis(
   sessions: Session[],
   workoutsById: Map<number, RawWorkout>,
-  hr: HrSamples,
-  gps: Map<number, RunGps>,
+  series: Map<number, RunSeries>,
+  structures: Map<number, Structure>,
   excluded: Set<number>,
   c: Config,
+  isEasy: (s: Session) => boolean = (s) => s.cls === 'easy',
+  daysSince: (day: number) => number = (day) => daysSinceDemanding(sessions, day),
 ): EasyRunResult {
-  const wins: EasyWindow[] = [];
+  const units: EasyUnit[] = [];
+  const famRuns = new Map<string, number>();
   for (const s of sessions) {
-    if (s.cls !== 'easy' || excluded.has(s.day)) continue;
-    const ds = daysSinceDemanding(sessions, s.day);
+    if (!isEasy(s) || excluded.has(s.day)) continue;
+    // the session's longest running workout with a unit
+    let best: EasyUnit | null = null, bestSec = 0;
     for (const wid of s.workoutIds) {
-      const w = workoutsById.get(wid)!;
-      if (w.type !== 'Running') continue;
-      const g = gps.get(wid);
-      if (!g) continue;
-      const a = lowerBound(hr.t, w.t), b = lowerBound(hr.t, w.t2 + 1);
-      const windows: [number, number, number][] = []; // start, end, hr
-      const inst: number[] = [];
-      for (let i = a; i < b; i++) if (hr.span[i] < 5) inst.push(i);
-      if (inst.length / Math.max(w.durationMin, 1) >= 4) {
-        const L = c.easyRun.windowMin * 60;
-        for (let ws = w.t + c.easyRun.skipFirstMin * 60; ws + c.easyRun.minWindowMin * 60 <= w.t2; ws += L) {
-          const we = Math.min(ws + L, w.t2);
-          const vals = inst.filter((i) => hr.t[i] >= ws && hr.t[i] < we).map((i) => hr.v[i]);
-          if (vals.length >= 10) windows.push([ws, we, mean(vals)]);
-        }
-      } else {
-        for (let i = a; i < b; i++) if (hr.span[i] >= c.easyRun.minWindowMin * 60 && hr.t[i] + hr.span[i] <= w.t2 + 60) windows.push([hr.t[i], hr.t[i] + hr.span[i], hr.v[i]]);
-      }
-      windows.forEach(([ws, we, h], k) => {
-        const i0 = Math.max(0, Math.floor(ws - g.t0)), i1 = Math.min(g.speed.length, Math.floor(we - g.t0));
-        let sum = 0, n = 0;
-        for (let i = i0; i < i1; i++) if (Number.isFinite(g.speed[i])) {
-          sum += g.speed[i];
-          n++;
-        }
-        if (i1 - i0 <= 0 || n / (i1 - i0) < c.easyRun.minGpsCoverage) return;
-        wins.push({
-          sessionId: s.id,
-          day: s.day,
-          hr: h,
-          kmh: (sum / n) * 3.6,
-          elapsedMin: ((ws + we) / 2 - w.t) / 60,
-          first: k === 0 && ws - w.t < 300 ? 1 : 0,
-          tempC: Number.isFinite(w.tempC) ? w.tempC : s.tempC,
-          humidity: Number.isFinite(w.humidity) ? w.humidity : s.humidity,
-          daysSince: ds,
-        });
-      });
+      const w = workoutsById.get(wid);
+      const rs = series.get(wid), st = structures.get(wid);
+      if (!w || w.type !== 'Running' || !rs || !st) continue;
+      const u = unitOf(rs, st, c);
+      if (!u || u.sec <= bestSec) continue;
+      bestSec = u.sec;
+      best = { sessionId: s.id, workoutId: wid, day: s.day, family: familyKey(st), hr: u.hr, kmh: u.kmh, tempC: Number.isFinite(w.tempC) ? w.tempC : s.tempC, daysSince: daysSince(s.day) };
+    }
+    if (best) {
+      units.push(best);
+      famRuns.set(best.family, (famRuns.get(best.family) ?? 0) + 1);
     }
   }
-  const empty: EasyRunResult = { windows: 0, runs: 0, coefficients: {}, residualByRun: [], noiseSd: NaN, bins: [], refSpeedKmh: NaN, speedBand: [NaN, NaN], fixedSpeedIndex: [], note: 'not enough easy runs with GPS and heart rate' };
-  if (wins.length < 20) return empty;
-  // shared speed band: middle 90% of windows from the most recent 365 days
-  const lastDay = Math.max(...wins.map((w) => w.day));
-  const recent = wins.filter((w) => w.day > lastDay - 365);
-  const band: [number, number] = [quantile(recent.map((w) => w.kmh), 0.05), quantile(recent.map((w) => w.kmh), 0.95)];
-  const use = wins.filter((w) => w.kmh >= band[0] && w.kmh <= band[1] && Number.isFinite(w.tempC) && Number.isFinite(w.humidity));
-  const ref = use.filter((w) => w.daysSince >= c.easyRun.cleanAfterDays);
-  const day0 = Math.min(...use.map((w) => w.day));
-  const row = (w: EasyWindow) => [1, w.kmh, w.elapsedMin, w.first, w.tempC, w.humidity, (w.day - day0) / 365];
-  const names = ['intercept', 'per_kmh', 'per_min_elapsed', 'first_window', 'per_degC', 'per_pct_humidity', 'per_year'];
-  if (ref.length < 15) return { ...empty, windows: use.length, note: 'too few reference runs (5+ days after a demanding session)' };
-  const fit = ols(ref.map(row), ref.map((w) => w.hr));
-  if (!fit.ok) return { ...empty, windows: use.length, note: 'regression could not be solved' };
-  const coef: Record<string, number> = {};
-  names.forEach((n, i) => (coef[n] = fit.beta[i]));
-  const pred = (w: EasyWindow) => row(w).reduce((s, x, i) => s + x * fit.beta[i], 0);
-  const byRun = new Map<number, EasyWindow[]>();
-  for (const w of use) (byRun.get(w.sessionId) || byRun.set(w.sessionId, []).get(w.sessionId)!).push(w);
-  const residualByRun = [...byRun.entries()]
-    .map(([sid, ws]) => ({ sessionId: sid, day: ws[0].day, resid: mean(ws.map((w) => w.hr - pred(w))), daysSince: ws[0].daysSince, kmh: mean(ws.map((w) => w.kmh)) }))
-    .sort((a, b) => a.day - b.day || a.sessionId - b.sessionId);
-  const refRuns = residualByRun.filter((r) => r.daysSince >= c.easyRun.cleanAfterDays);
-  const noiseSd = sd(refRuns.map((r) => r.resid));
+  const { readings } = scoreUnits(units, c);
+  const empty: EasyRunResult = {
+    readings: [], residualByRun: [], noiseSd: NaN, bins: [], families: [], fixedSpeedIndex: [], refSpeedKmh: NaN, runs: 0, windows: 0, coefficients: {}, speedBand: [NaN, NaN],
+    note: units.length ? `no run had ${c.easyRun.minRef} earlier runs of the same kind to compare with` : 'no easy steady or run–walk runs with per-second heart rate and speed',
+  };
+  const families = [...famRuns.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([family, runs]) => ({ family, runs, scored: readings.filter((r) => r.family === family).length }));
+  if (!readings.length) return { ...empty, families };
+  const clean = readings.filter((r) => r.daysSince >= c.easyRun.cleanAfterDays);
+  const noiseSd = sd(clean.map((r) => r.resid));
   const binOf = (d: number) => (d === 1 ? '1' : d === 2 ? '2' : d <= 4 ? '3-4' : '5+');
   const bins = ['1', '2', '3-4', '5+'].map((bin) => {
-    const xs = residualByRun.filter((r) => binOf(r.daysSince) === bin).map((r) => r.resid);
+    const xs = readings.filter((r) => binOf(r.daysSince) === bin).map((r) => r.resid);
     const [lo, hi] = bootstrapMeanCI(xs, c.evaluation.bootstrapReps, hashString(`easyrun-${bin}`, c.evaluation.seed));
     return { bin, mean: mean(xs), lo, hi, n: xs.length };
   });
-  const refSpeed = quantile(recent.map((w) => w.kmh), 0.5);
-  const refTemp = mean(use.map((w) => w.tempC)), refHum = mean(use.map((w) => w.humidity));
+  const lastDay = Math.max(...units.map((u) => u.day));
+  const steadyUnits = units.filter((u) => u.family === 'steady');
+  const refSpeed = median(steadyUnits.filter((u) => u.day > lastDay - 365).map((u) => u.kmh));
   const months = new Map<string, number[]>();
-  for (const r of residualByRun) {
+  for (const r of readings) {
+    if (r.family !== 'steady' || !Number.isFinite(refSpeed)) continue;
     const m = new Date(r.day * 86400000).toISOString().slice(0, 7);
-    const base = [1, refSpeed, 30, 0, refTemp, refHum, (r.day - day0) / 365].reduce((s, x, i) => s + x * fit.beta[i], 0);
-    (months.get(m) || months.set(m, []).get(m)!).push(base + r.resid);
+    (months.get(m) || months.set(m, []).get(m)!).push(r.hr - r.beta * (r.kmh - refSpeed));
   }
+  const last = readings[readings.length - 1];
+  const steadyKmh = steadyUnits.map((u) => u.kmh);
   return {
-    windows: use.length,
-    runs: residualByRun.length,
-    coefficients: coef,
-    residualByRun,
+    readings,
+    residualByRun: readings.map((r) => ({ sessionId: r.sessionId, day: r.day, resid: r.resid, daysSince: r.daysSince, kmh: r.kmh })),
     noiseSd,
     bins,
+    families,
+    fixedSpeedIndex: [...months.entries()].sort().map(([month, v]) => ({ month, hr: median(v), n: v.length })),
     refSpeedKmh: refSpeed,
-    speedBand: band,
-    fixedSpeedIndex: [...months.entries()].sort().map(([month, v]) => ({ month, hr: mean(v), n: v.length })),
-    note: `fitted on ${ref.length} windows from runs ${c.easyRun.cleanAfterDays}+ days after a demanding session`,
+    note: `${readings.length} runs scored against earlier runs of the same kind (${families.map((f) => `${f.family}: ${f.scored}`).join(', ')})`,
+    runs: readings.length,
+    windows: readings.length,
+    coefficients: { intercept: last.alpha, per_kmh: last.beta, per_degC: last.gamma },
+    speedBand: steadyKmh.length ? [quantile(steadyKmh, 0.05), quantile(steadyKmh, 0.95)] : [NaN, NaN],
   };
 }

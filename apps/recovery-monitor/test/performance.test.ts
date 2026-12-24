@@ -60,3 +60,25 @@ describe('fatigue curve', () => {
     expect(f.fadePct).toBeCloseTo((1 - 2 ** -0.1) * 100, 6);
   });
 });
+
+describe('run–walk from detected bouts', async () => {
+  const { runWalkFromBouts } = await import('../src/engine/performance');
+  const { detectStructure } = await import('../src/engine/structure');
+  const { rollingMedian } = await import('../src/engine/runseries');
+  it('fills the run–walk card from the structure, so it works without watch steps', () => {
+    const v: number[] = [], h: number[] = [];
+    for (let k = 0; k < 8; k++) {
+      for (let i = 0; i < 240; i++) (v.push(8), h.push(145));
+      for (let i = 0; i < 60; i++) (v.push(5), h.push(125 - Math.min(13, i / 3)));
+    }
+    const L = v.length, sp = Float64Array.from(v);
+    const rs = { workoutId: 1, t0: 0, L, speed: sp, speedSource: 'samples' as const, hr: Float64Array.from(h), hrDense: true, power: new Float64Array(L).fill(NaN), smooth: rollingMedian(sp, 15, 5) };
+    const st = detectStructure(rs, workout([step(0, L / 60, 7.4, 141)]), 6.5, (b) => b.hr < 152, defaultConfig);
+    expect(st.family).toBe('run-walk');
+    expect(st.pattern).toBe('run-walk 4:1');
+    const rw = runWalkFromBouts(st, 0.5)!;
+    expect(rw.kind).toBe('4–1');
+    expect(rw.runPaceSecKm).toBeCloseTo(450, 0);
+    expect(rw.hrDrop).toBeGreaterThan(30);
+  });
+});

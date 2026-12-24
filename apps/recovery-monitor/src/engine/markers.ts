@@ -44,7 +44,7 @@ export const MARKERS: MarkerDef[] = [
     what: "Apple's daily walking heart-rate average.",
     research: 'Affected by walk speed, heat and walks just after runs.' },
   { id: 'easy_hr', label: 'Easy-run heart rate at matched speed', unit: 'bpm', kind: 'run', dir: 1, decimals: 1,
-    what: 'Heart rate on easy runs after adjusting for speed, time into the run, heat, humidity and the long-term trend.',
+    what: 'Heart rate on easy runs against your earlier runs of the same kind (steady, or the same run–walk pattern) in the last 90 days, at matched speed and temperature.',
     research: 'Exercise heart rate at a fixed submaximal workload rises with acute fatigue and falls with fitness (Buchheit 2014).' },
 ];
 

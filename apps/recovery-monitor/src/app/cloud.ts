@@ -6,6 +6,7 @@ import type { Analysis } from '../engine/types';
 import type { Plan } from '../engine/plan';
 import { hashString } from '../engine/stats';
 import { ENGINE_VERSION } from '../engine/config';
+import { upgradeAnalysis } from './compat';
 
 // The publishable key is meant to be public; access is enforced by row-level security in the database.
 const URL = import.meta.env.VITE_SUPABASE_URL ?? 'https://aqogkzyvivjyvehlmcfr.supabase.co';
@@ -60,13 +61,13 @@ export async function signOut(): Promise<void> {
 export async function loadAnalysis(): Promise<Analysis | null> {
   const mine = await sb().from('analyses_v2').select('result').eq('engine_version', ENGINE_VERSION).maybeSingle();
   if (mine.error) throw mine.error;
-  if (mine.data) return mine.data.result as Analysis;
+  if (mine.data) return upgradeAnalysis(mine.data.result as Analysis);
   const any = await sb().from('analyses_v2').select('result').order('as_of', { ascending: false }).order('updated_at', { ascending: false }).limit(1).maybeSingle();
   if (any.error) throw any.error;
-  if (any.data) return any.data.result as Analysis;
+  if (any.data) return upgradeAnalysis(any.data.result as Analysis);
   const old = await sb().from('analyses').select('result').maybeSingle();
   if (old.error) throw old.error;
-  return (old.data?.result as Analysis) ?? null;
+  return old.data?.result ? upgradeAnalysis(old.data.result as Analysis) : null;
 }
 
 export async function loadPlan(): Promise<Plan | null> {

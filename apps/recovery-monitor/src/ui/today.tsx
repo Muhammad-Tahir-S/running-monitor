@@ -15,11 +15,12 @@ export const shortLabel = (l: string) => l.replace(' (ln RMSSD)', '').replace(' 
 
 /** Thresholds and the 3-night variation behind a flag, for the range strip and its alert value. */
 export function flagScale(a: Analysis, marker: string) {
-  const s = (a.config as { status: { amberZ: number; redZ: number; runAmberZ: number; runRedZ: number } }).status;
+  const s = (a.config as { status: { amberZ: number; redZ: number; runAmberZ: number; runRedZ?: number } }).status;
   const run = markerById(marker).kind === 'run';
   const e = a.evaluation.find((x) => x.id === marker);
   const sd = run ? (a.easyRun as { noiseSd: number }).noiseSd : e?.sd3 ?? NaN;
-  return { amber: run ? s.runAmberZ : s.amberZ, red: run ? s.runRedZ : s.redZ, sd };
+  // an easy-run reading can raise amber at most (older analyses still had a red line for it)
+  return { amber: run ? s.runAmberZ : s.amberZ, red: run ? (s.runRedZ ?? Infinity) : s.redZ, sd };
 }
 
 type Flag = Status['flags'][number];
@@ -62,10 +63,16 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
             </li>
           ))}
         </ul>
+        {st.recommendation.confidence && <p className="foot">{st.recommendation.confidence}</p>}
         <Disclosure summary="Show the numbers" className="hero-more">
           <ul className="verbatim">
             {st.recommendation.reasons.map((t) => (
               <li key={t}>{t}</li>
+            ))}
+            {(st.recommendation.used ?? []).map((u) => (
+              <li key={'z-' + u.marker}>
+                {shortLabel(markerById(u.marker)?.label ?? u.marker)} z = {u.z.toFixed(1)}
+              </li>
             ))}
           </ul>
         </Disclosure>
@@ -147,6 +154,11 @@ function reasons(a: Analysis, st: Status): Reason[] {
   if (st.illness.flag) out.push({ icon: 'thermo', tone: 'crit', text: tidy(st.illness.detail, asOf) });
   for (const f of st.flags.filter((x) => x.tier === 'dependable' && (x.level === 'amber' || x.level === 'red'))) {
     const def = markerById(f.marker);
+    if (f.marker === 'easy_hr' && f.corroborated === false) {
+      const fam = /earlier (.+?) runs/.exec(f.detail)?.[1] ?? 'earlier';
+      out.push({ icon: 'eye', tone: 'muted', text: `Easy-run HR ${deviation(f.value, f.unit, def.decimals)} vs your ${fam} runs (noted, not acted on)` });
+      continue;
+    }
     out.push({ icon: 'alert', tone: f.level === 'red' ? 'crit' : 'warn', text: `${shortLabel(f.label)} ${deviation(f.value, f.unit, def.decimals)}, ${levelWord(f.level, def.dir, f.value).toLowerCase()}` });
   }
   const r = st.recovery;
@@ -164,9 +176,9 @@ function reasons(a: Analysis, st: Status): Reason[] {
 
 /** One short, descriptive line: what the data says, never what to do. */
 function headline(st: Status, asOf: string, today: string): string {
-  const off = st.flags.filter((f) => f.tier === 'dependable' && (f.level === 'amber' || f.level === 'red'));
+  const off = st.flags.filter((f) => f.tier === 'dependable' && (f.level === 'amber' || f.level === 'red') && f.corroborated !== false);
   if (st.illness.flag) return 'Signs of possible illness';
-  if (off.some((f) => f.level === 'red')) return 'Your markers say you may not be ready';
+  if (st.recommendation.level === 'red') return 'Your markers say you may not be ready';
   if (off.length) return `${off.length === 1 ? 'A dependable marker is' : 'Dependable markers are'} off your normal`;
   const r = st.recovery;
   if (r.lastDemanding && r.earliestHard && r.earliestHard > today) return `Recovering from ${isoDiff(today, r.lastDemanding.date) === 0 ? "today's" : weekdayLong(r.lastDemanding.date) + "'s"} ${(CLASS_NAME[r.lastDemanding.cls] ?? r.lastDemanding.cls).toLowerCase()} session`;

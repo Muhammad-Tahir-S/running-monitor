@@ -4,7 +4,7 @@ import { hasRuns, shownEvals } from './avail';
 import type { Analysis, MarkerEval, Trajectory } from '../engine/types';
 import type { Status } from '../engine/status';
 import { markerById } from '../engine/markers';
-import { CLASS_NAME, GROUP_NAME, clsVar, compactLabel, dayFromIso, fixed, fmtDate, fmtMonth, isLn, isoFromDay, lnToPct, percent, plural, signed, tidy, deviation, levelWord, type Level } from './format';
+import { CLASS_NAME, GROUP_NAME, clsVar, familyName, compactLabel, dayFromIso, fixed, fmtDate, fmtMonth, isLn, isoFromDay, lnToPct, percent, plural, signed, tidy, deviation, levelWord, type Level } from './format';
 import { Chip, ClassTag, Disclosure, FilterChips, Icon, TierTag, useMedia } from './kit';
 import { Bars, Forest, ResponseChart, TimeChart } from './charts';
 import { MiniBand, flagScale, shortLabel } from './today';
@@ -321,7 +321,7 @@ export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onB
         <TimeChart
           series={
             def.kind === 'run'
-              ? [{ name: 'Easy run', points: pts, style: 'dots', color: 'var(--s1)' }]
+              ? runSeries(a, last.length ? dayFromIso(last[0].day as string) : 0, pts)
               : [
                   { name: unitWord === 'night' ? 'Nightly' : 'Daily', points: pts, style: 'faint-dots', color: 'var(--s1)' },
                   { name: '7-night median', points: rollingMedian(pts), style: 'line', color: 'var(--s1)', maxGap: 3 },
@@ -426,8 +426,14 @@ export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onB
   );
 }
 
+const cfgEasy = (a: Analysis) => (a.config as { easyRun: { refDays: number; refFallbackDays: number; minRef: number; refMinDaysAfter: number } }).easyRun;
+const FAMILY_COLORS = ['var(--s1)', 'var(--cls-long)', 'var(--cls-hard)', 'var(--cls-easy)', 'var(--axis)'];
+
 type EasyRun = {
   bins: { bin: string; mean: number; lo: number; hi: number; n: number }[];
+  readings?: { day: number; family: string; resid: number; z: number; nRef: number; refWindowDays: number; betaClamped: boolean }[];
+  families?: { family: string; runs: number; scored: number }[];
+  residualByRun: { day: number; resid: number }[];
   noiseSd: number;
   coefficients: Record<string, number>;
   refSpeedKmh: number;
@@ -453,9 +459,33 @@ function EasyRunChart({ a }: { a: Analysis }) {
         xCaption="days after a demanding session"
         ariaLabel="Easy-run heart rate above what the model expects, by days since a demanding session"
       />
-      <p className="foot">Run-to-run variation: {fixed(er.noiseSd, 1)} bpm. The model is fitted only on runs 5 or more days after any demanding session.</p>
+      <p className="foot">
+        Run-to-run variation: {fixed(er.noiseSd, 1)} bpm.{' '}
+        {er.readings
+          ? <>Each run is compared only with your earlier runs of the same kind (steady with steady, each run–walk pattern with its own pattern), at least {cfgEasy(a).refMinDaysAfter} days after a demanding session, in the last {cfgEasy(a).refDays} days ({cfgEasy(a).refFallbackDays} when there are fewer than {cfgEasy(a).minRef}).</>
+          : <>Older analysis: one model for all easy runs. Update your data for like-for-like comparisons.</>}
+      </p>
+      {er.families && er.families.length > 0 && (
+        <p className="foot">
+          {er.families.map((f) => `${familyName(f.family)}: ${f.scored} of ${f.runs} runs scored`).join(' · ')}
+          {er.readings?.some((r) => r.betaClamped) && <> · <Chip tone="neutral">speed slope limited on some runs</Chip></>}
+        </p>
+      )}
     </>
   );
+}
+
+/** Easy-run readings coloured by family (steady, each run–walk pattern); older analyses: one series. */
+function runSeries(a: Analysis, from: number, pts: { x: number; y: number | null }[]) {
+  const er = a.easyRun as EasyRun;
+  if (!er.readings) return [{ name: 'Easy run', points: pts, style: 'dots' as const, color: 'var(--s1)' }];
+  const fams = [...new Set(er.readings.map((r) => r.family))];
+  return fams.map((f, i) => ({
+    name: familyName(f),
+    points: er.readings!.filter((r) => r.family === f && r.day >= from).map((r) => ({ x: r.day, y: r.resid })),
+    style: 'dots' as const,
+    color: FAMILY_COLORS[i % FAMILY_COLORS.length],
+  }));
 }
 
 /* ───────────────────────── Recovery ───────────────────────── */
@@ -556,7 +586,7 @@ export function Recovery({ a }: { a: Analysis }) {
       <section className="card">
         <div className="card-head">
           <h3>Easy-run heart rate after demanding sessions</h3>
-          <p className="sub">Each easy run's heart rate compared with what a model predicts from speed, time into the run, temperature and humidity.</p>
+          <p className="sub">{er.readings ? "Each easy run's heart rate against your earlier runs of the same kind at the same speed and temperature." : "Each easy run's heart rate compared with what a model predicts from speed, time into the run, temperature and humidity."}</p>
         </div>
         <EasyRunChart a={a} />
         <Disclosure summary="Model details">
@@ -570,7 +600,7 @@ export function Recovery({ a }: { a: Analysis }) {
               ))}
             </tbody>
           </table>
-          <p className="foot">{tidy(er.note, asOf)}. The per-year term only absorbs slow fitness drift inside the fitting period; it is not a forecast.</p>
+          <p className="foot">{tidy(er.note, asOf)}. {er.readings ? 'Coefficients of the latest run’s comparison. There is no calendar trend term: the comparison window absorbs fitness drift.' : 'The per-year term only absorbs slow fitness drift inside the fitting period; it is not a forecast.'}</p>
         </Disclosure>
       </section>
       )}
@@ -659,7 +689,7 @@ export function Trends({ a }: { a: Analysis }) {
         <section className="card">
           <div className="card-head">
             <h3>Aerobic fitness</h3>
-            <p className="sub">Heart rate at {fixed(er.refSpeedKmh, 1)} km/h, monthly. Lower = fitter.</p>
+            <p className="sub">Heart rate on steady easy runs at {fixed(er.refSpeedKmh, 1)} km/h, monthly. Lower = fitter.</p>
           </div>
           <TimeChart
             series={[{ name: 'HR at reference speed', points: er.fixedSpeedIndex.map((m) => ({ x: monthX(m.month), y: m.hr })), style: 'line-dots', color: 'var(--s1)', maxGap: 70 }]}
@@ -670,7 +700,7 @@ export function Trends({ a }: { a: Analysis }) {
             xTipFmt={(x) => fmtMonth(isoFromDay(x), true)}
             ariaLabel={`Easy-run heart rate at ${fixed(er.refSpeedKmh, 1)} km/h by month`}
           />
-          <p className="foot">Model heart rate at the same speed, 30 minutes into the run, at your average temperature and humidity, plus each run's own deviation, averaged by month.</p>
+          <p className="foot">{er.readings ? 'Each steady easy run’s heart rate moved to the reference speed with its own speed slope, then the median by month.' : 'Model heart rate at the same speed, 30 minutes into the run, at your average temperature and humidity, plus each run’s own deviation, averaged by month.'}</p>
         </section>
       )}
       {a.load && a.load.length > 28 && (

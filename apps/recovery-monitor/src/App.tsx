@@ -3,6 +3,7 @@ import type { Analysis } from './engine/types';
 import type { Status } from './engine/status';
 import { trackPlan, validatePlan, type Plan, type PlanResult } from './engine/plan';
 import { load, save } from './app/storage';
+import { isLegacy, upgradeAnalysis } from './app/compat';
 import type { Progress } from './app/runAnalysis';
 import { cloudEnabled, currentSession, onAuthChange, loadAnalysis, loadPlan, saveAnalysis, savePlan, signOut } from './app/cloud';
 import { deviceToday, fmtDate, isoDiff } from './ui/format';
@@ -190,7 +191,7 @@ export default function App() {
           setLoadErr(`Could not reach your synced data (${e instanceof Error ? e.message : String(e)}). Showing what this device has.`);
         }
       }
-      setA(best);
+      setA(best ? upgradeAnalysis(best) : null);
       setSource(src);
       setReady(true);
     })();
@@ -213,7 +214,7 @@ export default function App() {
   }
 
   async function storeAnalysis(res: Analysis, file?: File) {
-    setA(res);
+    setA(upgradeAnalysis(res));
     await save(key('analysis'), res);
     if (user && user !== 'local') {
       setNote('Saving to your account…');
@@ -223,7 +224,7 @@ export default function App() {
       toast(r.replacedLatest ? `Updated: data to ${fmtDate(res.generatedFor.asOf, today)}. Your other devices will load it.` : 'Saved. Your account already had newer data, so that stays as the main view.');
       if (!r.replacedLatest) {
         const remote = await loadAnalysis();
-        if (remote) setA(remote);
+        if (remote) setA(upgradeAnalysis(remote));
       }
     } else toast(`Updated: data to ${fmtDate(res.generatedFor.asOf, today)}`);
   }
@@ -410,6 +411,15 @@ export default function App() {
           </div>
         )}
         <main id="main">
+          {isLegacy(a) && (
+            <div className="callout neutral">
+              <Icon name="info" size={18} />
+              <span>Analysed with an older method (engine {a.legacy.engine}). Update your data to see personal zones, run types and the new status rules.</span>
+              <button className="textbtn" onClick={() => setSheet(true)}>
+                Update data
+              </button>
+            </div>
+          )}
           {loadErr && (
             <div className="callout warn">
               <Icon name="alert" size={18} />
