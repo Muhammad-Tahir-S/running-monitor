@@ -197,7 +197,9 @@ export function recoveryGaps(
         res = { easyDays: Math.min(c.recovery.maxEasyDays, Math.max(prior, est.personal)), source: est.personal > 0 ? 'blend' : 'research default' };
         detail = est.personal > 0
           ? `your markers stay raised for ${mornings(est.personal)} after ${name}-load ${g} days, and are not yet shown back in range after that: at least ${res.easyDays}`
-          : `your markers show no clear rise after ${name}-load ${g} days, but are not shown back in range either (too few or too varied days): the ${priorKind === 'pre-break' ? 'estimate from before your latest break' : 'research default'} of ${prior}`;
+          : est.mornings.some((x) => x.state === 'unclear' && x.lo > 0)
+            ? `your markers rise a little after ${name}-load ${g} days (less than their smallest worthwhile change), and are not shown back in range: the ${priorKind === 'pre-break' ? 'estimate from before your latest break' : 'research default'} of ${prior}`
+            : `your markers show no clear rise after ${name}-load ${g} days, but are not shown back in range either (too few or too varied days): the ${priorKind === 'pre-break' ? 'estimate from before your latest break' : 'research default'} of ${prior}`;
       } else {
         res = recoveryDays(est.nEff, est.personal, def0, prior, c);
         detail = `your markers are back in range ${est.personal ? `after ${mornings(est.personal)}` : 'by the first morning'}, from ${est.n} of your ${name}-load ${g} days (weight ${est.nEff.toFixed(1)}), blended with the ${priorKind === 'pre-break' ? 'estimate from before your latest break' : 'research default'} (weight ${r.shrinkPriorN})`;
