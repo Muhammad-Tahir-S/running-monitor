@@ -318,6 +318,8 @@ export interface Analysis {
   /** what kinds of data this export holds (counts and first/last day), so screens show only what the data supports */
   available?: Record<import('./available').AvailableKey, import('./available').Available>;
   markers: MarkerDef[];
+  /** where walking heart rate came from (round 3, R1): the watch's walking minutes, or Apple's daily value */
+  walkingHr?: { source: 'samples' | 'apple-daily'; sampleDays: number; excludedMinutes: number; excludeH: number };
   daily: { day: string; [k: string]: number | string | null }[];
   evaluation: MarkerEval[];
   trajectories: Trajectory[];

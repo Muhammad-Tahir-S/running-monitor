@@ -40,13 +40,18 @@ export const MARKERS: MarkerDef[] = [
   { id: 'apple_rhr', label: 'Apple resting heart rate', unit: 'bpm', kind: 'daily', dir: 1, decimals: 1,
     what: "Apple's daily resting heart rate (estimated across the day).",
     research: 'Morning or nocturnal HR is a cleaner signal than all-day estimates (Buchheit 2014).' },
-  { id: 'walking_hr', label: 'Apple walking heart rate', unit: 'bpm', kind: 'daily', dir: 1, decimals: 1,
-    what: "Apple's daily walking heart-rate average.",
-    research: 'Affected by walk speed, heat and walks just after runs.' },
+  { id: 'walking_hr', label: 'Walking heart rate', unit: 'bpm', kind: 'daily', dir: 1, decimals: 1,
+    what: "The median of the watch's heart-rate samples while you walk (steady walking minutes by step cadence), leaving out walks within 7 hours after a workout.",
+    research: 'Heart rate at a fixed, light workload rises with residual fatigue (Buchheit 2014); walking pace and heat still move it.' },
   { id: 'easy_hr', label: 'Easy-run heart rate at matched speed', unit: 'bpm', kind: 'run', dir: 1, decimals: 1,
     what: 'Heart rate on easy runs against your earlier runs of the same kind (steady, or the same run–walk pattern) in the last 90 days, at matched speed and temperature.',
     research: 'Exercise heart rate at a fixed submaximal workload rises with acute fatigue and falls with fitness (Buchheit 2014).' },
 ];
+
+/** Walking heart rate when the export has too few walking minutes with heart rate: Apple's daily average (round 3, R1). */
+export function appleWalkingDef(base: MarkerDef): MarkerDef {
+  return { ...base, label: 'Apple walking heart rate (daily average)', what: "Apple's daily walking heart-rate average, used because the export has too few walking minutes with heart rate. It is one value per day and cannot leave out walks just after a workout.", research: 'Affected by walk speed, heat and walks just after runs.' };
+}
 
 /** Markers from other devices: the same definitions with the suffix `_ext`, never mixed with the watch's values. */
 export const EXT_BASES = ['night_hr', 'night_hr_low', 'night_resp'];

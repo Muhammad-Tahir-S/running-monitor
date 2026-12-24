@@ -8,7 +8,8 @@ import { buildNights, dailyValues, extNightValues } from './nights';
 import { buildCycles, flowDays, phaseTempRef } from './cycle';
 import { capabilities } from './degrade';
 import { easyRunAnalysis } from './easyrun';
-import { EXT_BASES, MARKERS, OVERNIGHT_SOURCE_IDS, extDef, markerById } from './markers';
+import { EXT_BASES, MARKERS, OVERNIGHT_SOURCE_IDS, appleWalkingDef, extDef, markerById } from './markers';
+import { walkingHr } from './walking';
 import { MarkerEvaluator, eventsByDay, excludesZeroDir, qualifyEasyRun, qualifyMarker, type Panel } from './evaluate';
 import { detectBreaks } from './breaks';
 import { dayGroups, recoveryGaps as recoveryGaps_ } from './recovery';
@@ -205,10 +206,12 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   // other devices' overnight values, as separate markers on nights without the watch's own value
   const ext = extNightValues(raw, extHr(raw), nights, c);
   for (const [d, vals] of ext.values) for (const [k, v] of Object.entries(vals)) put(d, k, v);
-  const markerList = [...MARKERS, ...EXT_BASES.filter((b) => [...ext.values.values()].some((v) => Number.isFinite(v[`${b}_ext`] ?? NaN))).map((b) => extDef(markerById(b), ext.source))];
+  // walking heart rate from the watch's walking minutes, outside the 7 hours after workouts (walking.ts, round 3 R1)
+  const walk = walkingHr(raw, kept, dailyValues(raw, 'WalkingHeartRateAverage'), c);
+  const markerList = [...MARKERS.map((m) => (m.id === 'walking_hr' && walk.source === 'apple-daily' ? appleWalkingDef(m) : m)), ...EXT_BASES.filter((b) => [...ext.values.values()].some((v) => Number.isFinite(v[`${b}_ext`] ?? NaN))).map((b) => extDef(markerById(b), ext.source))];
   const defOf = (id: string) => markerList.find((m) => m.id === id) ?? markerById(id);
   for (const [d, v] of dailyValues(raw, 'RestingHeartRate')) put(d, 'apple_rhr', v);
-  for (const [d, v] of dailyValues(raw, 'WalkingHeartRateAverage')) put(d, 'walking_hr', v);
+  for (const [d, v] of walk.values) put(d, 'walking_hr', v);
   // analysis span: from the first day with watch-derived marker data to the last day with any data
   // Without a watch there may be no marker data at all: the span then comes from the workouts alone, and every
   // recovery marker reports "not enough data". An export with neither cannot be analysed.
@@ -598,6 +601,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     performance,
     comparisons,
     markers: markerList,
+    walkingHr: { source: walk.source, sampleDays: walk.sampleDays, excludedMinutes: walk.excludedMinutes, excludeH: c.walkingHr.postWorkoutExcludeH },
     extSources: ext.source ? { [ext.source]: markerList.filter((m) => m.id.endsWith('_ext')).map((m) => m.id) } : {},
     daily,
     evaluation,

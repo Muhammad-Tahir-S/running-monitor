@@ -23,6 +23,10 @@ export interface SynthOptions {
   walkKmh?: number; // walk-bout speed (default 4.2)
   runWalkHrOffset?: number; // bpm the run–walk run bouts sit below steady at the same average speed (default 6)
   steps?: boolean; // WorkoutActivity steps for run–walks and intervals
+  /** two 12-minute walks a day (09:00 and 19:00), with step counts and watch heart rate every 15 s, and Apple's daily
+   * walking heart-rate average of both: base 95 bpm; the 09:00 walk is `postRunRise` higher on days with a run at 07:00
+   * (within 7 hours of it); the 19:00 walk is afterHard[k] higher k days after a hard session (k = 0, 1, 2…) */
+  walks?: { postRunRise: number; afterHard?: number[] };
   /** StepCount records every 3 s during speed runs: 165 spm while running (≥ 6 km/h, or on an uphill), 105 spm walking */
   cadence?: boolean;
   /** steady easy runs climb: 2 minutes at 5.6 km/h (running, below the walk/run split) every 8 minutes, heart rate as on the flat */
@@ -360,6 +364,31 @@ function synthExportCore(o: SynthOptions): string {
     }
     out.push(`<Record type="HKQuantityTypeIdentifierAppleSleepingWristTemperature" ${W} unit="degC" startDate="${stamp(sleepStart)}" endDate="${stamp(sleepEnd)}" value="${(35 + extraTemp + 0.15 * gauss()).toFixed(2)}"/>`);
     out.push(`<Record type="HKQuantityTypeIdentifierRestingHeartRate" ${W} unit="count/min" startDate="${stamp(dayStart + 864e5)}" endDate="${stamp(dayStart + 864e5 + 3600_000)}" value="${Math.round(60 + 3 * gauss())}"/>`);
+  }
+  if (o.walks) {
+    const runDays = new Set<number>();
+    for (const l of out) {
+      const m = /<Workout workoutActivityType="HKWorkoutActivityType\w+"[^>]*startDate="(\d{4})-(\d\d)-(\d\d) (\d\d)/.exec(l);
+      if (m && Number(m[4]) < 9) runDays.add(Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(2026, 0, 1)) / 864e5));
+    }
+    for (let d = 0; d < days; d++) {
+      const dayStart = t0 + d * 864e5;
+      const hrs: number[] = [];
+      for (const [hour, rise] of [
+        [9, runDays.has(d) ? o.walks.postRunRise : 0],
+        [19, (o.walks.afterHard ?? []).reduce((acc, x, k) => acc + (hard.has(d - k) ? x : 0), 0)],
+      ] as const) {
+        const st = dayStart + hour * 3600_000;
+        const level = 95 + rise + 1.5 * gauss();
+        for (let m = 0; m < 12; m++) out.push(`<Record type="HKQuantityTypeIdentifierStepCount" ${W} unit="count" startDate="${stamp(st + m * 60_000)}" endDate="${stamp(st + (m + 1) * 60_000)}" value="110"/>`);
+        for (let t = 15_000; t < 12 * 60_000; t += 15_000) {
+          const h = Math.round(level + 2 * gauss());
+          hrs.push(h);
+          out.push(`<Record type="HKQuantityTypeIdentifierHeartRate" ${W} unit="count/min" startDate="${stamp(st + t)}" endDate="${stamp(st + t)}" value="${h}"/>`);
+        }
+      }
+      out.push(`<Record type="HKQuantityTypeIdentifierWalkingHeartRateAverage" ${W} unit="count/min" startDate="${stamp(dayStart + 3600_000)}" endDate="${stamp(dayStart + 23 * 3600_000)}" value="${(hrs.reduce((x, y) => x + y, 0) / hrs.length).toFixed(1)}"/>`);
+    }
   }
   out.push('</HealthData>');
   if (o.deviceChangeDay !== undefined) {

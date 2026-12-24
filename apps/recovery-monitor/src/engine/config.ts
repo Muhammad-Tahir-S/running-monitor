@@ -110,6 +110,17 @@ export const defaultConfig = {
     maxLen: 45,
     lateGraceDays: 0, // after the projected next period start with no flow logged, the phase is unknown (review I7)
   },
+  // walking heart rate from the watch's heart-rate samples while walking (walking.ts; round 3, R1)
+  walkingHr: {
+    postWorkoutExcludeH: 7, // walks within 7 hours after the end of a workout are left out (still raised by it)
+    stepMaxSpanSec: 600, // step-count records up to 10 minutes long (the watch's own counts)
+    minSpm: 90, // walking: 90 steps per minute up to performance.runCadenceSpm ...
+    minCoverSec: 50, // ... over at least 50 s of the minute ...
+    minBoutMin: 3, // ... in bouts of at least 3 consecutive minutes ...
+    skipFirstMin: 1, // ... without their first minute (heart rate still settling)
+    minSamplesPerDay: 5, // a day's value needs 5 heart-rate samples in such minutes (their median)
+    minDays: 30, // fewer days with a value in the export: Apple's daily walking heart rate instead, labelled as such
+  },
   nights: {
     sessionGapMin: 90,
     minAsleepH: 3,
@@ -182,7 +193,11 @@ export const defaultConfig = {
     maxEasyDays: 4,
     minEasyDays: 1,
     yoursMinNEff: 30, // "your data" from an effective n of 30; "blend" from 8
-    ciZ: 1.96, // a morning counts as not recovered when its mean deviation is beyond the SWC and its 95% CI excludes zero (review C2)
+    ciZ: 1.96, // a morning is raised when its mean deviation is beyond the SWC and its 95% CI excludes zero, and back
+    // when its whole 95% CI is below the SWC (round 3, R2); recovery is measured only when the morning after the last
+    // raised one is back
+    backZ: 1.645, // "back": the one-sided 95% upper bound (two one-sided tests) below the SWC
+    swcMult: 1, // × each marker's SWC (0.5 × the SD of its clean-night deviations)
   },
   status: {
     windowNights: 3,
