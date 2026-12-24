@@ -81,6 +81,18 @@ function canonical(x: unknown): string {
 }
 export const inputsHash = (inputs?: UserInputs) => hashString(canonical(engineInputs(inputs) ?? {})).toString(16);
 
+/** A journal race tag marks the day's longest run, or the run closest to the tagged distance, not every run of the
+ * day (a warm-up run is not a race; review M11). */
+export function raceSessionIds(sessions: Pick<Session, 'id' | 'day' | 'group' | 'groupKm' | 'start'>[], races: { day: string; km?: number }[]): Set<number> {
+  const out = new Set<number>();
+  for (const r of races) {
+    const runs = sessions.filter((s) => s.day === isoToDay(r.day) && s.group === 'run');
+    const pick = [...runs].sort((p, q) => (r.km ? Math.abs(p.groupKm - r.km) - Math.abs(q.groupKm - r.km) : q.groupKm - p.groupKm) || p.start - q.start)[0];
+    if (pick) out.add(pick.id);
+  }
+  return out;
+}
+
 export function analyze(raw: RawData, config: Config = defaultConfig, planInput?: unknown, onStep?: StepReport, inputsIn?: UserInputs): Analysis {
   const c = config;
   const inputs = engineInputs(inputsIn);
@@ -164,7 +176,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     cycleStructures.set(id, detectStructure(ps, workoutsById.get(id)!, c.taxonomy.cyclePowerFrac * ftp, workIsEasy, c, c.performance.powerMin));
   }
   // 3b. the session label: sport / structure / intensity / duration; the legacy class is derived from it
-  const races = new Set((inputs?.races ?? []).map((r) => isoToDay(r.day)));
+  const races = raceSessionIds(sessions, inputs?.races ?? []);
   labelSessions(sessions, { workoutsById, structures, cycleStructures, series: new Map([...series, ...powerSeries]), hr, anchorsAt: anchors.at, races, c });
   // 3c. session loads (TRIMP, or sRPE × your factor) on one scale
   sessionLoads(sessions, c);

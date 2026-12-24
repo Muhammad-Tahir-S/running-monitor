@@ -169,7 +169,8 @@ function reasons(a: Analysis, st: Status): Reason[] {
   const r = st.recovery;
   if (r.lastDemanding && r.daysUntil > 0) {
     const ld = r.lastDemanding;
-    const g = ld.band ? a.recoveryGaps.find((x) => x.key === `${ld.band}·${ld.group}`) : a.recoveryGaps.find((x) => x.cls === ld.cls);
+    // the row easyDaysFor used: the band's row for the activity, else the band's row for the main activity (review M3)
+    const g = ld.band ? (a.recoveryGaps.find((x) => x.key === `${ld.band}·${ld.group}`) ?? a.recoveryGaps.find((x) => x.key === `${ld.band}·${a.primaryGroup ?? 'run'}`)) : a.recoveryGaps.find((x) => x.cls === ld.cls);
     const what = ld.band ? `${ld.band === 'very-high' ? 'Very high' : ld.band[0].toUpperCase() + ld.band.slice(1)}-load ${(GROUP_NAME[ld.group ?? ''] ?? ld.group ?? '').toLowerCase()} day` : `${CLASS_NAME[ld.cls] ?? ld.cls} session`;
     const src = g?.source === 'your data' ? 'from your data' : g?.source === 'blend' ? 'your data blended with research' : 'research default';
     out.push({ icon: 'cal', tone: 'plain', text: `${what} ${fmtDate(ld.date, asOf)}: ${plural(r.easyDaysNeeded, 'easy day')} before the next (${src})` });

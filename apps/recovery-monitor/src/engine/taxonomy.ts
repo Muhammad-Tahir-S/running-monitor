@@ -72,7 +72,7 @@ export interface LabelContext {
   series: Map<number, RunSeries>; // runs and rides with power (speed = power for rides)
   hr: HrSamples;
   anchorsAt: (day: number) => Anchors;
-  races?: Set<number>; // days tagged as races in the journal (Phase 6)
+  races?: Set<number>; // ids of the sessions tagged as races in the journal: the longest run of each tagged day (review M11)
   c: Config;
 }
 
@@ -89,8 +89,8 @@ function structureOf(s: Session, x: LabelContext): { family: StructureFamily | '
     const continuous = st.family === 'steady' || st.family === 'progressive' || st.family === 'variable';
     const km = s.groupKm;
     const dist = c.taxonomy.raceDistancesM.find((m) => Math.abs(km * 1000 - m) <= (c.taxonomy.raceTolPct / 100) * m);
-    if ((x.races?.has(s.day) && dist !== undefined) || (continuous && dist !== undefined && s.mainHrAvg >= c.taxonomy.raceHrFrac * A.lthr.run.value)) return { family: 'race', pattern: raceLabel(dist!), st };
-    if (x.races?.has(s.day)) return { family: 'race', pattern: Number.isFinite(km) ? `${km.toFixed(1)} km` : null, st };
+    if ((x.races?.has(s.id) && dist !== undefined) || (continuous && dist !== undefined && s.mainHrAvg >= c.taxonomy.raceHrFrac * A.lthr.run.value)) return { family: 'race', pattern: raceLabel(dist!), st };
+    if (x.races?.has(s.id)) return { family: 'race', pattern: Number.isFinite(km) ? `${km.toFixed(1)} km` : null, st };
     return { family: st.family, pattern: st.pattern, st };
   }
   if (s.group === 'cycle') {

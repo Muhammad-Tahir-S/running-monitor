@@ -5,6 +5,5 @@ publish/
 out*/
 *.zip
 *.xml
-!index.html
 validation-out/
 *.analysis.json

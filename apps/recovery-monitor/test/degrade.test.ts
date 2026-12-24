@@ -17,7 +17,6 @@ const run = (o: SynthOptions, inputs?: UserInputs) => runXml(synthExport(o), inp
 const me = { dob: '1988-03-01', sex: 'male' as const };
 const rec = (a: Analysis) => (a.status as { recommendation: { level: string; text: string; reasons: string[] } }).recommendation;
 const allS = (a: Analysis) => [...(a.earlierSessions ?? []), ...a.sessions];
-const iso = (s: string) => Math.round(Date.parse(s + 'T00:00:00Z') / 864e5);
 
 describe('degradation paths', async () => {
   it('builds a baseline first for a new user', async () => {
@@ -125,6 +124,5 @@ describe('in-app inputs', async () => {
     const a = await run({ days: 60 }, inputs), b = await run({ days: 60 }, { races: [{ day: '2026-02-01' }], profile: { dob: '1990-01-02' } });
     expect(sha(a)).toBe(sha(b));
     expect(a.anchors!.latest.age.value).toBe(36);
-    void iso;
   });
 });

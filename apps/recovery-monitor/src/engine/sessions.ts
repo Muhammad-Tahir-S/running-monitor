@@ -398,10 +398,8 @@ export function classifySessions(
   const k = c.classify;
   for (const s of sessions) {
     const A = anchorsAt(s.day);
-    const sport = sportKey(s.group);
     const cs = A.cs.value;
     s.trimpCoef = A.sex.value;
-    void sport;
     // TRIMP and minutes above thresholds, part by part
     let trimp = 0;
     const minAbove = { easyCeil: 0, lt95: 0, lt100: 0, csHard: 0 };

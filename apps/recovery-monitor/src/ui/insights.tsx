@@ -1,4 +1,5 @@
 // Insights: which markers respond (Markers), how long recovery takes (Recovery), and the long view (Trends).
+import { effectiveBand } from '../engine/load';
 import { useEffect, useMemo, useState } from 'react';
 import { hasRuns, shownEvals } from './avail';
 import type { Analysis, MarkerEval, Trajectory } from '../engine/types';
@@ -266,7 +267,9 @@ export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onB
   // schema 3: response curves per load band (compared with low-load days); older analyses: per session class
   const byBand = traj.some((t) => t.cls === 'high' || t.cls === 'very-high');
   const counts: Record<string, number> = {};
-  if (byBand) for (const d of a.dayLoads ?? []) counts[d.band] = (counts[d.band] ?? 0) + 1;
+  // the same days the curves use: the effective band (label band while percentiles form), excluded days left out (review M4)
+  const excludedDays = new Set(a.daily.filter((d) => d.excluded).map((d) => dayFromIso(d.day as string)));
+  if (byBand) for (const d of a.dayLoads ?? []) if (!excludedDays.has(d.day)) counts[effectiveBand(d)] = (counts[effectiveBand(d)] ?? 0) + 1;
   else for (const x of a.sessions) if (x.counts !== false) counts[x.cls] = (counts[x.cls] ?? 0) + 1;
   const [cls0, setCls] = useState(byBand ? 'high' : 'hard');
   const cls = byBand && !['high', 'very-high', 'mid'].includes(cls0) ? 'high' : cls0;
@@ -278,7 +281,7 @@ export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onB
   const pooled = traj.filter((t) => t.k === 1.5);
   const last = a.daily.slice(-150);
   const pts = last.map((d) => ({ x: dayFromIso(d.day as string), y: typeof d[e.id] === 'number' ? (d[e.id] as number) : null }));
-  const rug = last.filter((d) => d.cls === 'hard' || d.cls === 'hard+long').map((d) => ({ x: dayFromIso(d.day as string), color: clsVar(d.cls as string) }));
+  const rug = byBand ? last.filter((d) => d.band === 'high' || d.band === 'very-high').map((d) => ({ x: dayFromIso(d.day as string), color: clsVar(BAND_CLS[d.band as string]) })) : last.filter((d) => d.cls === 'hard' || d.cls === 'hard+long').map((d) => ({ x: dayFromIso(d.day as string), color: clsVar(d.cls as string) }));
   const r = hardResp(e);
   const sc = flag ? flagScale(a, e.id) : null;
   const latest = [...pts].reverse().find((p) => p.y !== null);

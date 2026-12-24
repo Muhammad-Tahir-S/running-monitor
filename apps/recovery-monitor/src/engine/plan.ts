@@ -249,7 +249,7 @@ export function trackPlan(plan: Plan, sessions: Session[], gaps: AnyGap[], statu
   // spacing of upcoming key sessions (from the later of today and the data's last day)
   const from = Math.max(todayDay, asOf);
   const primary = (gaps.find((g) => g.cls === 'hard' && g.group)?.group ?? sessions.filter((s) => s.cls !== 'other')[0]?.group) ?? 'run';
-  // a planned key or trial session is a high-load day of its activity; a long one very high if also key, else mid
+  // a planned key or trial session is a high-load day of its activity; a planned long run a mid-load day
   const bandFor = (kind: PlanKind) => (kind === 'long' ? 'mid' : 'high');
   const legacyCls = (band: string) => (band === 'very-high' ? 'hard+long' : band === 'mid' ? 'long' : 'hard');
   const gapOf = (band: string, group: string) =>
@@ -262,6 +262,9 @@ export function trackPlan(plan: Plan, sessions: Session[], gaps: AnyGap[], statu
     const lastDem = [...events.entries()].filter(([d, c]) => d <= asOf && (DEMANDING as string[]).includes(c)).sort((a, b) => b[0] - a[0])[0];
     if (lastDem) prev = { day: lastDem[0], band: lastDem[1] === 'hard+long' ? 'very-high' : lastDem[1] === 'long' ? 'mid' : 'high', group: primary, label: `your ${lastDem[1]} session on ${dayToIso(lastDem[0])}` };
   }
+  const bind = (x: NonNullable<typeof prev>) => {
+    if (!prev || x.day + gapOf(x.band, x.group) >= prev.day + gapOf(prev.band, prev.group)) prev = x;
+  };
   for (const t of tracked) {
     const d = isoToDay(t.date);
     if (d < from || d > from + 21) continue;
@@ -272,8 +275,12 @@ export function trackPlan(plan: Plan, sessions: Session[], gaps: AnyGap[], statu
         if (easyBetween < need) t.warnings.push(`only ${easyBetween} easy day(s) after ${prev.label}; your data suggests ${need}`);
       }
       if (status.recovery.earliestHard && d < isoToDay(status.recovery.earliestHard)) t.warnings.push(`before your earliest hard date (${status.recovery.earliestHard})`);
-      prev = { day: d, band: bandFor(t.kind), group: groupForActivity(t.activity ?? defaultActivity(t.kind), primary), label: `the planned ${t.title} on ${t.date}` };
-    } else if (t.kind === 'long' && prev && d - prev.day - 1 < 1) t.warnings.push(`long run the day after ${prev.label}`);
+      bind({ day: d, band: bandFor(t.kind), group: groupForActivity(t.activity ?? defaultActivity(t.kind), primary), label: `the planned ${t.title} on ${t.date}` });
+    } else if (t.kind === 'long') {
+      if (prev && d - prev.day - 1 < 1) t.warnings.push(`long run the day after ${prev.label}`);
+      // a long run sets its own (mid-load) window too; the window that ends later binds (review M12)
+      bind({ day: d, band: bandFor(t.kind), group: groupForActivity(t.activity ?? defaultActivity(t.kind), primary), label: `the planned ${t.title} on ${t.date}` });
+    }
   }
 
   const checked = tracked.filter((t) => isoToDay(t.date) <= asOf && t.kind !== 'rest' && isoToDay(t.date) < todayDay);

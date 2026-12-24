@@ -41,16 +41,24 @@ export function detectBreaks(raw: RawData, panel: Panel, anchors: AnchorTimeline
       lastSeen = d;
     }
   }
-  // anchor: resting or max HR moved by more than anchorChangeFrac between consecutive checkpoints, both at least medium
+  // anchor: resting or max HR moved by more than anchorChangeFrac between consecutive checkpoints, both at least
+  // medium, and the move still holds anchorChangeConfirm checkpoints later (a one-month wobble from seasonal or fitness
+  // drift is not a break; review M7). The break is dated when the move is confirmed (point-in-time).
   if (anchors) {
     const ok = (x: string) => x === 'high' || x === 'medium';
     const cps = anchors.checkpoints;
-    for (let i = 1; i < cps.length; i++) {
-      const day = isoToDay(cps[i].asOf);
+    const n = r.anchorChangeConfirm;
+    for (let i = 1; i + n < cps.length; i++) {
+      const day = isoToDay(cps[i + n].asOf);
       if (day <= firstDay || day > lastDay) continue;
-      for (const [name, a, b] of [['resting HR', cps[i - 1].hrRest, cps[i].hrRest], ['max HR', cps[i - 1].hrMax, cps[i].hrMax]] as const) {
-        if (!ok(a.confidence) || !ok(b.confidence) || !Number.isFinite(a.value) || !Number.isFinite(b.value)) continue;
-        if (Math.abs(b.value - a.value) > r.anchorChangeFrac * a.value) out.push({ day, kind: 'anchor', detail: `${name} moved from ${Math.round(a.value)} to ${Math.round(b.value)} bpm by ${cps[i].asOf}` });
+      const pick = (A: (typeof cps)[number]) => [['resting HR', A.hrRest], ['max HR', A.hrMax]] as const;
+      for (let m = 0; m < 2; m++) {
+        const [name, a] = pick(cps[i - 1])[m];
+        const seq = Array.from({ length: n + 1 }, (_, j) => pick(cps[i + j])[m][1]);
+        if (!ok(a.confidence) || !Number.isFinite(a.value) || seq.some((b) => !ok(b.confidence) || !Number.isFinite(b.value))) continue;
+        const moved = (b: { value: number }) => Math.abs(b.value - a.value) > r.anchorChangeFrac * a.value;
+        const sameWay = seq.every((b) => Math.sign(b.value - a.value) === Math.sign(seq[0].value - a.value));
+        if (seq.every(moved) && sameWay) out.push({ day, kind: 'anchor', detail: `${name} moved from ${Math.round(a.value)} to ${Math.round(seq[0].value)} bpm by ${cps[i].asOf}, and stayed there to ${cps[i + n].asOf}` });
       }
     }
   }

@@ -175,3 +175,30 @@ describe('I4: the easy-run z is calibrated', () => {
       expect(sdz).toBeLessThan(1.1);
     });
 });
+
+describe('M10: the date of birth stays out of the analysis', () => {
+  it('writes the age, not the date', async () => {
+    const a = await run({ days: 40, me: { dob: '1988-03-01', sex: 'male' } }, { profile: { dob: '1990-01-02' } });
+    expect(a.anchors!.latest.age.value).toBe(36);
+    const json = JSON.stringify(a);
+    expect(json).not.toContain('1990-01-02');
+    expect(json).not.toContain('1988-03-01');
+  });
+});
+
+describe('M11: a race tag marks one run, not every run that day', () => {
+  it('picks the longest run of a tagged day, or the one closest to the tagged distance', async () => {
+    const { raceSessionIds } = await import('../src/engine/analyze');
+    const { isoToDay } = await import('../src/engine/time');
+    const d = isoToDay('2026-05-03');
+    const ss = [
+      { id: 1, day: d, group: 'run', groupKm: 2.1, start: 1 },
+      { id: 2, day: d, group: 'run', groupKm: 10.05, start: 2 },
+      { id: 3, day: d, group: 'run', groupKm: 1.5, start: 3 },
+      { id: 4, day: d + 1, group: 'run', groupKm: 5, start: 4 },
+    ] as never[];
+    expect([...raceSessionIds(ss, [{ day: '2026-05-03' }])]).toEqual([2]);
+    expect([...raceSessionIds(ss, [{ day: '2026-05-03', km: 2 }])]).toEqual([1]);
+    expect([...raceSessionIds(ss, [{ day: '2026-05-05' }])]).toEqual([]);
+  });
+});

@@ -8,7 +8,7 @@ import type { RawData } from './types';
 import type { Structure } from './structure';
 import { familyKey } from './structure';
 import { dayToIso, isoToDay } from './time';
-import { mean, median, ols, quantile } from './stats';
+import { median, ols, quantile } from './stats';
 import { sportKey } from './sessions';
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -413,7 +413,8 @@ export function buildAnchors(inp: AnchorInputs, finalStructures: (at: (day: numb
   const sexV = inp.me?.sex ?? null;
   const core = ends.map((E): Anchors => {
     const ds = inp.meSource?.dob ?? 'export', ss = inp.meSource?.sex ?? 'export';
-    const age = dob ? pv(ageAt(dob, E), ds, ds === 'you' ? `from the date of birth you entered (${dob})` : `from your date of birth (${dob})`, 'profile', 1, 'high') : pv(NaN, 'none', 'no date of birth in the export', 'profile', 0, 'default');
+    // the date of birth itself never enters the analysis (review M10): only the age it gives
+    const age = dob ? pv(ageAt(dob, E), ds, ds === 'you' ? 'from the date of birth you entered' : 'from your date of birth in Health', 'profile', 1, 'high') : pv(NaN, 'none', 'no date of birth in the export', 'profile', 0, 'default');
     const sex = sexV === 'male' || sexV === 'female' ? pv<'male' | 'female' | 'unknown'>(sexV, ss, ss === 'you' ? 'as you entered it' : 'from your Health profile', 'profile', 1, 'high') : pv<'male' | 'female' | 'unknown'>('unknown', 'none', sexV === 'other' ? 'recorded as other: the neutral coefficient is used' : 'not set in the export', 'profile', 0, 'default');
     const hrMax = hrMaxFrom(peaks, age.value, E, c);
     const hrRest = hrRestFrom(inp.rhr, inp.nightLow, E, c);
@@ -488,7 +489,6 @@ export function buildAnchors(inp: AnchorInputs, finalStructures: (at: (day: numb
 /** Slim checkpoints for the output. */
 export const slimCheckpoints = (t: AnchorTimeline) => t.checkpoints.map((A) => ({ asOf: A.asOf, hrMax: A.hrMax.value, hrRest: A.hrRest.value, lthrRun: A.lthr.run.value, lthrCycle: A.lthr.cycle.value, cs: A.cs.value }));
 
-void mean;
 
 /** Best 3/6/12-min mean speed of every run, with the mean heart rate over that window and the session's effort. */
 export function bestEfforts(series: Map<number, RunSeries>, runDays: Map<number, number>, sessionOf: Map<number, Session>, c: Config): BestEffort[] {

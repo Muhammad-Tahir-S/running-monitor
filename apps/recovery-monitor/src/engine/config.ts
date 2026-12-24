@@ -30,7 +30,6 @@ export const defaultConfig = {
   },
   anchors: {
     // personal anchors (METHOD §2), re-estimated at every month end from trailing windows
-    checkpoint: 'month',
     hrMaxDays: 730, // HRmax: 2nd-highest validated peak of the last 24 months ...
     hrMaxRank: 2,
     spikeAvgFrac: 0.75, // a workout maximum counts only if the workout average is at least 75% of it
@@ -157,9 +156,8 @@ export const defaultConfig = {
     shrinkPriorN: 10, // shrinkage towards the research default (or the pre-break estimate), weight 10
     // minEarlierDays (engineering, found by the validator): the earlier side needs as many days as the recent side;
     // with less, start-up effects (baselines and load bands still forming) made the check fire on a constant response
-    changeCheck: { recentDays: 180, minEarlierDays: 180, minStdDiff: 0.15, blockDays: 14, reps: 2000, consecutive: 2, stepDays: 7 },
-    reset: { gapDays: 56, onDeviceChange: true, anchorChangeFrac: 0.05 },
-    qualification: 'all-history+split',
+    changeCheck: { recentDays: 180, minEarlierDays: 180, minStdDiff: 0.15, blockDays: 14, reps: 2000, stepDays: 7 },
+    reset: { gapDays: 56, onDeviceChange: true, anchorChangeFrac: 0.05, anchorChangeConfirm: 1 }, // an anchor move must still hold 1 checkpoint later (review M7)
   },
   easyRun: {
     // Easy-run heart rate, like for like (METHOD §5): each steady easy run, or the run bouts of each run–walk pattern,

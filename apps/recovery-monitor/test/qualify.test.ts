@@ -1,4 +1,5 @@
 // Marker qualification on continuous load: all history plus a time split (METHOD §6), on planted load responses.
+import { effectiveBand } from '../src/engine/load';
 import { describe, expect, it } from 'vitest';
 import { parseExport } from '../src/engine/parse/zip';
 import { analyze } from '../src/engine/analyze';
@@ -38,11 +39,12 @@ describe('qualification', async () => {
     expect(e.tier).toBe('too-noisy');
     expect(e.reasons[0]).toMatch(/wrong way in your later data/);
   });
-  it('does not promote pure noise', async () => {
-    const a = await run({ ...quiet, seed: 11, days: 360 });
-    expect(ev(a, 'night_hr').tier).not.toBe('dependable');
-    expect(ev(a, 'night_resp').tier).not.toBe('dependable');
-  });
+  for (const seed of [11, 12, 13])
+    it(`does not promote pure noise (seed ${seed})`, async () => {
+      const a = await run({ ...quiet, seed, days: 360 });
+      expect(ev(a, 'night_hr').tier).not.toBe('dependable');
+      expect(ev(a, 'night_resp').tier).not.toBe('dependable');
+    });
   it('leaves a marker unvalidated with too few high-load days in a half, and lets it raise amber at most', async () => {
     const a = await run({ ...quiet, loadResponse: { perTrimp: 0.03 }, days: 100 });
     const e = ev(a, 'night_hr');
@@ -74,6 +76,12 @@ describe('recency: change check and breaks', async () => {
     expect(b.day - Math.round(Date.parse(a.generatedFor.firstDay + 'T00:00:00Z') / 864e5)).toBeGreaterThanOrEqual(199);
     const g = a.recoveryGaps.find((x) => x.key === 'high·run')!;
     expect(g.prior).toBe('pre-break');
+    // the personal estimate itself uses only days from the break on
+    const highDays = (a.dayLoads ?? []).filter((x) => effectiveBand(x) === 'high').map((x) => x.day);
+    const post = highDays.filter((d) => d >= b.day).length;
+    expect(g.nEvents).toBeGreaterThan(0);
+    expect(g.nEvents).toBeLessThanOrEqual(post);
+    expect(post).toBeLessThan(highDays.length);
   });
   it('finds a gap of more than 8 weeks in overnight data', async () => {
     const a = await run({ gapDays: [100, 170], days: 260 });

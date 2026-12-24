@@ -1,5 +1,7 @@
 // Baselines, the normal range, weighting and the shrinkage arithmetic, on hand-built data.
 import { describe, expect, it } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { defaultConfig as c, validateConfig } from '../src/engine/config';
 import { MarkerEvaluator, type Panel } from '../src/engine/evaluate';
 import { recoveryDays } from '../src/engine/recovery';
@@ -63,11 +65,23 @@ describe('normal range', () => {
 });
 
 describe('weights and shrinkage', () => {
-  it('weights old events with a 365-day half-life and counts the effective n', () => {
-    expect(0.5 ** (400 / c.recency.responseHalfLifeDays)).toBeCloseTo(0.468, 3);
+  it('weights recent events more: the reported response moves towards a changed response, faster with a shorter half-life', () => {
+    // sleeping HR rises by β × the previous day's load; β is 1 for the first 300 days and 3 after
+    const panel: Panel = new Map();
+    const loadUnits = new Map<number, number>();
+    const r = rng(5);
+    for (let d = 0; d < 400; d++) if (d % 3 === 0) loadUnits.set(d, 1 + r());
+    for (let d = 0; d < 400; d++) panel.set(d, { night_hr: 50 + (d >= 300 ? 3 : 1) * (loadUnits.get(d - 1) ?? 0) + 0.3 * (r() - 0.5) });
+    const ev = new MarkerEvaluator({ panel, excluded: new Set(), firstDay: 0, lastDay: 399, bands: new Map(), loadUnits, breakDay: -Infinity, asOf: 399, c });
+    const at = (H: number) => ev.dl(night, 0, 399, (d) => 0.5 ** ((399 - d) / H))!.beta12;
+    const flat = ev.dl(night, 0, 399)!.beta12;
+    const slow = at(c.recency.responseHalfLifeDays), fast = at(c.recency.responseFastHalfLifeDays);
+    expect(flat).toBeGreaterThan(1.2);
+    expect(slow).toBeGreaterThan(flat);
+    expect(fast).toBeGreaterThan(slow);
+    expect(fast).toBeLessThan(3);
+    expect(kishN([1, 0.5, 0.25])).toBeCloseTo((1.75 * 1.75) / (1 + 0.25 + 0.0625), 10);
     expect(weightedMean([2, 4], [1, 3])).toBeCloseTo(3.5, 10);
-    const w = [1, 0.5, 0.25];
-    expect(kishN(w)).toBeCloseTo((1.75 * 1.75) / (1 + 0.25 + 0.0625), 10);
   });
   it('blends your estimate with the default', () => {
     expect(recoveryDays(10, 3, 2, 2, c)).toEqual({ easyDays: 3, source: 'blend' });
@@ -78,24 +92,22 @@ describe('weights and shrinkage', () => {
 });
 
 describe('config', () => {
-  it('keeps every recency window at its R4 value', () => {
-    expect(c.recency.baselineHalfLifeDays).toBe(10);
-    expect(c.recency.baselineMinNights).toBe(5);
-    expect(c.recency.noiseWindowDays).toBe(90);
-    expect(c.recency.noiseMinCleanNights).toBe(20);
-    expect(c.recency.responseHalfLifeDays).toBe(365);
-    expect(c.recency.responseMinHalfLifeDays).toBe(180);
-    expect(c.recency.responseFastHalfLifeDays).toBe(120);
-    expect(c.recency.responseMinEffN).toBe(8);
-    expect(c.recency.reset.gapDays).toBe(56);
-    expect(c.anchors.hrMaxDays).toBe(730);
-    expect(c.anchors.restDays).toBe(60);
-    expect([c.anchors.thresholdDays, c.anchors.thresholdFallbackDays]).toEqual([180, 365]);
-    expect([c.anchors.easyDays, c.anchors.easyFallbackDays]).toEqual([90, 180]);
-    expect([c.easyRun.refDays, c.easyRun.refFallbackDays]).toEqual([90, 180]);
-    expect(c.classify.typicalWindowDays).toBe(90);
-    expect(c.load.bandDays).toBe(90);
-    expect([c.load.factorDays, c.load.factorMinSessions]).toEqual([180, 10]);
+  it('has no dead keys: every config key is read by the engine, the app or the CLI', () => {
+    const src = ['src/engine', 'src/app', 'src/ui', 'cli']
+      .flatMap((d) => readdirSync(join(__dirname, '..', d), { recursive: true }).map((f) => join(__dirname, '..', d, String(f))))
+      .filter((f) => /\.(ts|tsx)$/.test(f) && !f.endsWith('config.ts'))
+      .map((f) => readFileSync(f, 'utf8'))
+      .join('\n') + readFileSync(join(__dirname, '../src/engine/config.ts'), 'utf8').split('export function validateConfig')[1];
+    const dead: string[] = [];
+    const walk = (o: Record<string, unknown>, path: string, record: boolean) => {
+      for (const [k, v] of Object.entries(o)) {
+        // keys of lookup tables (by sex, by band, by group) are read by index, not by name
+        if (!record && !new RegExp(`\\b${k}\\b`).test(src)) dead.push(`${path}${k}`);
+        if (v && typeof v === 'object' && !Array.isArray(v)) walk(v as Record<string, unknown>, `${path}${k}.`, ['trimp', 'defaultEasyDays', 'strengthEasyDays', 'longAbsMinByGroup', 'longMinKmByGroup', 'male', 'female', 'unknown'].includes(k));
+      }
+    };
+    walk(c as unknown as Record<string, unknown>, '', false);
+    expect(dead).toEqual([]);
   });
   it('refuses a response half-life below its floor', () => {
     expect(() => validateConfig(c)).not.toThrow();
