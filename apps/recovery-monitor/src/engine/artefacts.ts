@@ -245,11 +245,14 @@ export function flagSamples(t: number[], v: number[], priorKmh: number, ev: Evid
     // 2. cadence and stride over the span; 3. heart rate (effort only: not for speed above the prior); with none, the
     // span must last long enough
     const cad = cadenceOver(s0, s1);
-    let verdict: Verdict = 'none', reason: ArtefactReason = 'uncorroborated';
+    let verdict: Verdict = 'none', reason: ArtefactReason = 'uncorroborated', veto = false;
     if (Number.isFinite(cad)) {
       const stride = vMean / 3.6 / (cad / 60);
       verdict = cad >= c.performance.runCadenceSpm && stride <= k.strideMaxM ? 'support' : 'contradict';
       reason = 'cadence';
+      // only a clear contradiction overrides power: walking cadence, or a stride far too long (the 10-s cadence lags
+      // a burst from a standstill, so a borderline stride is not enough)
+      veto = cad < k.vetoMaxSpm || stride > k.vetoStrideM;
     } else if (!anyAbove) {
       const pre = hrRange(s0 - k.hrPreSec, s0 + 1, Math.min, Infinity);
       const post = hrRange(s0, s1 + k.hrResponseSec, Math.max, -Infinity);
@@ -265,7 +268,7 @@ export function flagSamples(t: number[], v: number[], priorKmh: number, ev: Evid
       // stride too long for the speed) vetoes it: Apple's power is computed from speed, so their agreement is partly
       // circular (round 4, I7)
       const pv = powerVerdict(x);
-      if (reason === 'cadence' && verdict === 'contradict') why[x] = 'cadence';
+      if (reason === 'cadence' && verdict === 'contradict' && (veto || pv !== 'support')) why[x] = 'cadence';
       else if (pv === 'support') check[x] = CHECK_CORROBORATED;
       else if (pv === 'contradict') why[x] = 'power';
       else if (fallback === 'contradict') why[x] = reason;

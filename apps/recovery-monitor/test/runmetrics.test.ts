@@ -123,6 +123,10 @@ describe('round 4: cadence split and the heart-rate lag at the start', async () 
     expect(s.value).toBeGreaterThan(110);
     expect(s.value).toBeLessThan(134);
   });
+  it('M5: with no walking peak the split is never raised above the default', () => {
+    expect(cadenceSplit(series([[165, 3600]]), defaultConfig).value).toBe(defaultConfig.performance.runCadenceSpm);
+    expect(cadenceSplit(series([[138, 3600]]), defaultConfig).value).toBeLessThan(defaultConfig.performance.runCadenceSpm);
+  });
   it('M5: without enough cadence the default stands', () => {
     expect(cadenceSplit(series([[170, 100]]), defaultConfig)).toMatchObject({ value: defaultConfig.performance.runCadenceSpm, source: 'default' });
   });

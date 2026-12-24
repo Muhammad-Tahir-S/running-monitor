@@ -178,7 +178,7 @@ export function runningMask(rs: RunSeries, splitKmh: number, stopKmh: number, c:
  * Your walk/run cadence split (round 4, M5): slow runners and run–walkers often run at 130–145 steps per minute, so a
  * fixed 140 would call their running "walking". From the 10-s cadence of every run's moving seconds: the low point
  * between the walking peak (below cadenceSplit.walkPeakMaxSpm) and the running peak; with no walking peak, below the
- * running peak by cadenceSplit.belowRunPeakSpm; bounded to [minSpm, maxSpm]; with too few seconds, runCadenceSpm.
+ * running peak by cadenceSplit.belowRunPeakSpm but never above runCadenceSpm; bounded to [minSpm, maxSpm]; with too few seconds, runCadenceSpm.
  */
 export function cadenceSplit(series: Map<number, RunSeries>, c: Config): { value: number; source: 'yours' | 'default'; walkPeak: number; runPeak: number } {
   const k = c.performance.cadenceSplit, fb = { value: c.performance.runCadenceSpm, source: 'default' as const, walkPeak: NaN, runPeak: NaN };
@@ -204,14 +204,15 @@ export function cadenceSplit(series: Map<number, RunSeries>, c: Config): { value
   if (run === undefined) return fb;
   const walk = peaks.filter((i) => spm(i) < k.walkPeakMaxSpm && spm(run) - spm(i) >= k.minPeakGapSpm).sort((a, b) => sm[b] - sm[a] || a - b)[0];
   let v: number;
-  if (walk === undefined) v = spm(run) - k.belowRunPeakSpm;
+  // no walking peak: only ever lowered from the default (a slow runner), never raised
+  if (walk === undefined) v = Math.min(c.performance.runCadenceSpm, spm(run) - k.belowRunPeakSpm);
   else {
     let m = walk;
     for (let i = walk; i <= run; i++) if (sm[i] < sm[m]) m = i;
     v = lo + m * k.binSpm; // the valley's lower edge
   }
   v = Math.max(k.minSpm, Math.min(k.maxSpm, v));
-  return { value: v, source: 'yours', walkPeak: walk === undefined ? NaN : spm(walk), runPeak: spm(run) };
+  return { value: v, source: v === c.performance.runCadenceSpm ? 'default' : 'yours', walkPeak: walk === undefined ? NaN : spm(walk), runPeak: spm(run) };
 }
 
 /**

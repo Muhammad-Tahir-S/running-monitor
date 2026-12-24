@@ -239,7 +239,7 @@ export const defaultConfig = {
       minPeakShare: 0.03, // a peak holds at least 3% of the seconds (3-bin window)
       walkPeakMaxSpm: 132, // walking peaks lie below 132 spm; running peaks at or above
       minPeakGapSpm: 16, // walking and running peaks at least 16 spm apart
-      belowRunPeakSpm: 12, // no walking peak: 12 spm below the running peak
+      belowRunPeakSpm: 12, // no walking peak: 12 spm below the running peak, at most runCadenceSpm
       minSpm: 120, // bounded to 120–150
       maxSpm: 150,
     },
@@ -279,6 +279,8 @@ export const defaultConfig = {
       powerSpikeRatio: 1.8, // a power second (at ≥ powerRatioMinKmh) more than 1.8 × what the kept speed implies is dropped (hills stay inside)
       stepCoverMin: 0.5, // step cadence needs step counts on half the span's seconds
       strideMaxM: 2.6, // speed ÷ cadence above 2.6 m per step is not running at that speed
+      vetoMaxSpm: 125, // cadence overrides power only when clearly walking (below 125 spm) ...
+      vetoStrideM: 3.2, // ... or with a stride over 3.2 m (round 4, I7)
       hrPreSec: 15, // heart-rate response: the highest within 40 s after the span against the lowest in the 15 s
       hrResponseSec: 40, // before it ...
       hrRiseBpm: 8, // ... at least 8 bpm higher
