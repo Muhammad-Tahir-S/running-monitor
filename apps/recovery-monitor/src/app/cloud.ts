@@ -67,13 +67,13 @@ export async function sendMagicLink(email: string): Promise<void> {
     email,
     options: { emailRedirectTo: window.location.origin + window.location.pathname },
   });
-  if (error) throw error;
+  if (error) throw dbError(error);
 }
 
 /** Sign in with the 6-digit code from the email instead of the link (needed in a home-screen app, which has its own storage). */
 export async function verifyCode(email: string, code: string): Promise<void> {
   const { error } = await sb().auth.verifyOtp({ email, token: code.trim(), type: 'email' });
-  if (error) throw error;
+  if (error) throw dbError(error);
 }
 
 export async function signOut(): Promise<void> {
@@ -87,38 +87,70 @@ export async function signOut(): Promise<void> {
  */
 export async function loadAnalysis(): Promise<Analysis | null> {
   const mine = await sb().from('analyses_v2').select('result').eq('engine_version', ENGINE_VERSION).maybeSingle();
-  if (mine.error) throw mine.error;
+  if (mine.error) throw dbError(mine.error);
   if (mine.data) return mine.data.result as Analysis;
   const any = await sb().from('analyses_v2').select('result').order('as_of', { ascending: false }).order('updated_at', { ascending: false }).limit(1).maybeSingle();
-  if (any.error) throw any.error;
+  if (any.error) throw dbError(any.error);
   if (any.data) return any.data.result as Analysis;
   const old = await sb().from('analyses').select('result').maybeSingle();
-  if (old.error) throw old.error;
+  if (old.error) throw dbError(old.error);
   return (old.data?.result as Analysis) ?? null;
 }
 
 export async function loadPlan(): Promise<Plan | null> {
   const { data, error } = await sb().from('plans').select('plan').maybeSingle();
-  if (error) throw error;
+  if (error) throw dbError(error);
   return (data?.plan as Plan) ?? null;
 }
 
 export async function savePlan(user_id: string, plan: Plan | null): Promise<void> {
   if (plan === null) {
     const { error } = await sb().from('plans').delete().not('user_id', 'is', null);
-    if (error) throw error;
+    if (error) throw dbError(error);
     return;
   }
   const { error } = await sb().from('plans').upsert({ user_id, plan, updated_at: new Date().toISOString() });
-  if (error) throw error;
+  if (error) throw dbError(error);
+}
+
+/**
+ * Supabase returns database and network failures as plain objects ({ message, code, hint }), not Errors, so they
+ * printed as "[object Object]". This turns them into an Error with a message a person can read.
+ */
+export function dbError(e: unknown): Error {
+  if (e instanceof Error) return e;
+  const o = (e ?? {}) as { message?: string; code?: string; hint?: string };
+  const msg = o.message || 'unknown error';
+  if (/^(TypeError|FetchError|AbortError)\b|Load failed|Failed to fetch|NetworkError/i.test(msg))
+    return Object.assign(new Error('the connection dropped before the upload finished (this happens when you switch apps mid-upload)'), { network: true });
+  return new Error([msg, o.hint, o.code && `code ${o.code}`].filter(Boolean).join(' · '));
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const whenVisible = () =>
+  typeof document === 'undefined' || document.visibilityState === 'visible'
+    ? Promise.resolve()
+    : new Promise<void>((r) => document.addEventListener('visibilitychange', function f() { if (document.visibilityState === 'visible') { document.removeEventListener('visibilitychange', f); r(); } }));
+
+/**
+ * Runs a request again when it failed for lack of a connection (status 0), after the page is back on screen:
+ * iOS pauses or drops requests while you are in another app. Writes here are upserts, so repeating one is safe.
+ */
+async function retry<T extends { error: unknown; status?: number }>(make: () => PromiseLike<T>, tries = 5): Promise<T> {
+  for (let i = 0; ; i++) {
+    const r = await make();
+    if (!r.error || r.status !== 0 || i >= tries - 1) return r;
+    await whenVisible();
+    await sleep(1000 * 2 ** i);
+  }
 }
 
 /** Every row of a column pair for this user, paged (the API returns at most 1,000 rows per request). */
 async function allRows(table: string, cols: string): Promise<Record<string, string | null>[]> {
   const out: Record<string, string | null>[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await sb().from(table).select(cols).range(from, from + 999);
-    if (error) throw error;
+    const { data, error } = await retry(() => sb().from(table).select(cols).range(from, from + 999));
+    if (error) throw dbError(error);
     out.push(...((data ?? []) as unknown as Record<string, string | null>[]));
     if (!data || data.length < 1000) return out;
   }
@@ -146,19 +178,19 @@ export async function saveAnalysis(
 ): Promise<{ replacedLatest: boolean; uploaded: { days: number; sessions: number } }> {
   const c = sb();
   const meta = { user_id, input_fingerprint: a.inputFingerprint, as_of: a.generatedFor.asOf, engine_version: a.engineVersion, config_hash: a.configHash };
-  const ex = await c
+  const ex = await retry(() => c
     .from('exports')
     .upsert({ ...meta, file_name: file?.name ?? null, file_bytes: file?.size ?? null }, { onConflict: 'user_id,input_fingerprint,engine_version,config_hash' })
     .select('id')
-    .single();
-  if (ex.error) throw ex.error;
+    .single());
+  if (ex.error) throw dbError(ex.error);
   const export_id = ex.data.id as number;
 
-  const cur = await c.from('analyses_v2').select('as_of').eq('engine_version', meta.engine_version).maybeSingle();
-  if (cur.error) throw cur.error;
+  const cur = await retry(() => c.from('analyses_v2').select('as_of').eq('engine_version', meta.engine_version).maybeSingle());
+  if (cur.error) throw dbError(cur.error);
   const replacedLatest = !cur.data || cur.data.as_of <= meta.as_of;
   if (replacedLatest) {
-    const r = await c.from('analyses_v2').upsert({
+    const r = await retry(() => c.from('analyses_v2').upsert({
       user_id,
       as_of: meta.as_of,
       engine_version: meta.engine_version,
@@ -166,8 +198,8 @@ export async function saveAnalysis(
       export_id,
       result: a,
       updated_at: new Date().toISOString(),
-    });
-    if (r.error) throw r.error;
+    }));
+    if (r.error) throw dbError(r.error);
   }
 
   // only rows whose content changed since the last upload are sent
@@ -186,8 +218,8 @@ export async function saveAnalysis(
   const report = (n: number, total: number) => onProgress?.(0.1 + 0.85 * (total ? n / total : 1), total ? `Uploaded ${n.toLocaleString()} of ${total.toLocaleString()} changed rows` : 'Nothing new to upload');
   const pending = { days: days.length, sessions: 0 };
   for (const part of chunks(days, 500)) {
-    const r = await c.from('daily_facts').upsert(part, { onConflict: 'user_id,day' });
-    if (r.error) throw r.error;
+    const r = await retry(() => c.from('daily_facts').upsert(part, { onConflict: 'user_id,day' }));
+    if (r.error) throw dbError(r.error);
     report((sent += part.length), pending.days + pending.sessions);
   }
   const sessions = [...(a.earlierSessions ?? []), ...a.sessions]
@@ -208,12 +240,12 @@ export async function saveAnalysis(
   pending.sessions = sessions.length;
   report(sent, pending.days + pending.sessions);
   for (const part of chunks(sessions, 300)) {
-    const r = await c.from('sessions').upsert(part, { onConflict: 'user_id,started_at' });
-    if (r.error) throw r.error;
+    const r = await retry(() => c.from('sessions').upsert(part, { onConflict: 'user_id,started_at' }));
+    if (r.error) throw dbError(r.error);
     report((sent += part.length), pending.days + pending.sessions);
   }
   const st = a.status as unknown as { recommendation: { level: string; text: string; reasons: string[] }; flags: unknown[] };
-  const log = await c.from('advice_log').upsert(
+  const log = await retry(() => c.from('advice_log').upsert(
     {
       user_id,
       as_of: a.generatedFor.asOf,
@@ -226,8 +258,8 @@ export async function saveAnalysis(
       export_id,
     },
     { onConflict: 'user_id,as_of,engine_version,config_hash', ignoreDuplicates: true },
-  );
-  if (log.error) throw log.error;
+  ));
+  if (log.error) throw dbError(log.error);
   return { replacedLatest, uploaded: { days: days.length, sessions: sessions.length } };
 }
 
@@ -239,7 +271,7 @@ export interface AdviceRow {
 }
 export async function loadAdviceLog(limit = 60): Promise<AdviceRow[]> {
   const { data, error } = await sb().from('advice_log').select('as_of,level,advice,engine_version').order('as_of', { ascending: false }).limit(limit);
-  if (error) throw error;
+  if (error) throw dbError(error);
   return (data ?? []) as AdviceRow[];
 }
 
@@ -257,14 +289,14 @@ export interface JournalEntry {
 const JOURNAL_COLS = 'day,feeling,soreness,fatigue,stress,sick,time_off,note,race';
 export async function loadJournal(): Promise<JournalEntry[]> {
   const { data, error } = await sb().from('journal').select(JOURNAL_COLS).order('day', { ascending: false }).limit(1000);
-  if (error) throw error;
+  if (error) throw dbError(error);
   return (data ?? []) as JournalEntry[];
 }
 export async function saveJournalEntry(user_id: string, e: JournalEntry): Promise<void> {
   const { error } = await sb().from('journal').upsert({ user_id, ...e, updated_at: new Date().toISOString() });
-  if (error) throw error;
+  if (error) throw dbError(error);
 }
 export async function deleteJournalEntry(day: string): Promise<void> {
   const { error } = await sb().from('journal').delete().eq('day', day);
-  if (error) throw error;
+  if (error) throw dbError(error);
 }

@@ -4,11 +4,16 @@ import { readFileSync, existsSync } from 'node:fs';
 
 const calls: { table: string; op: string; rows: Record<string, unknown>[]; opts?: unknown }[] = [];
 const stored: Record<string, Record<string, unknown>[]> = {};
+const drop: Record<string, number> = {}; // requests to fail as a lost connection, by table
 function table(name: string) {
   const q: Record<string, unknown> = {};
   const done = (data: unknown) => Object.assign(Promise.resolve({ data, error: null }), q);
   Object.assign(q, {
     upsert: (rows: unknown, opts?: unknown) => {
+      if (drop[name] > 0) {
+        drop[name]--;
+        return Promise.resolve({ data: null, error: { message: 'TypeError: Load failed', details: '', hint: '', code: '' }, status: 0 });
+      }
       const rs = (Array.isArray(rows) ? rows : [rows]) as Record<string, unknown>[];
       calls.push({ table: name, op: 'upsert', rows: rs, opts });
       (stored[name] ||= []).push(...rs);
@@ -68,4 +73,28 @@ describe.skipIf(!existsSync(SAMPLE))('saveAnalysis payloads', () => {
     const r = await saveAnalysis('u-1', a, { name: 'export.zip', size: 1 });
     expect(r.uploaded).toEqual({ days: 0, sessions: 0 });
   });
+});
+
+describe('errors from Supabase', () => {
+  it('read as words, not [object Object]', async () => {
+    const { dbError } = await import('../src/app/cloud');
+    expect(String(dbError({ message: 'new row violates row-level security policy', code: '42501', hint: '' }))).toBe('Error: new row violates row-level security policy · code 42501');
+    expect(dbError({ message: 'TypeError: Load failed' }).message).toMatch(/connection dropped/);
+    const e = new Error('kept');
+    expect(dbError(e)).toBe(e);
+  });
+});
+
+describe.skipIf(!existsSync(SAMPLE))('an upload that loses its connection', () => {
+  it('sends the dropped rows again and finishes', async () => {
+    const { saveAnalysis } = await import('../src/app/cloud');
+    const a = JSON.parse(readFileSync(SAMPLE, 'utf8'));
+    for (const k of Object.keys(stored)) delete stored[k];
+    calls.length = 0;
+    drop.daily_facts = 1;
+    const r = await saveAnalysis('u-1', a, { name: 'export.zip', size: 1 });
+    expect(drop.daily_facts).toBe(0);
+    expect(r.uploaded.days).toBe(a.daily.length);
+    expect(new Set(stored.daily_facts.map((d) => d.day)).size).toBe(a.daily.length);
+  }, 15000);
 });

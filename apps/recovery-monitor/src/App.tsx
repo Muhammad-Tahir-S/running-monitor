@@ -4,7 +4,7 @@ import type { Status } from './engine/status';
 import { trackPlan, validatePlan, type Plan, type PlanResult } from './engine/plan';
 import { load, save } from './app/storage';
 import type { Progress } from './app/runAnalysis';
-import { cloudEnabled, currentSession, onAuthChange, loadAnalysis, loadPlan, saveAnalysis, savePlan, signOut } from './app/cloud';
+import { cloudEnabled, currentSession, onAuthChange, loadAnalysis, loadPlan, saveAnalysis, savePlan, signOut, dbError } from './app/cloud';
 import { deviceToday, fmtDate, isoDiff } from './ui/format';
 import { Icon, Logo, Segmented, Sheet, Toast } from './ui/kit';
 import { SECTIONS, isAuthHash, parseHash, toHash, visibleSubs, type Go, type Route, type Section } from './ui/route';
@@ -203,7 +203,7 @@ export default function App() {
             src = 'your account (synced)';
           }
         } catch (e) {
-          setLoadErr(`Could not reach your synced data (${e instanceof Error ? e.message : String(e)}). Showing what this device has.`);
+          setLoadErr(`Could not reach your synced data (${dbError(e).message}). Showing what this device has.`);
         }
       }
       setA(best);
@@ -234,7 +234,13 @@ export default function App() {
     if (user && user !== 'local') {
       setNote('Saving to your account…');
       setBusy({ phase: 'saving', done: 0, detail: 'Saving to your account' });
-      const r = await saveAnalysis(user.id, res, file ? { name: file.name, size: file.size } : undefined, (done, detail) => setBusy({ phase: 'saving', done, detail }));
+      let r: Awaited<ReturnType<typeof saveAnalysis>>;
+      try {
+        r = await saveAnalysis(user.id, res, file ? { name: file.name, size: file.size } : undefined, (done, detail) => setBusy({ phase: 'saving', done, detail }));
+      } catch (e) {
+        // the analysis is already on screen and saved on this device; only the account copy is incomplete
+        throw new Error(`Your results are saved on this device, but saving them to your account stopped: ${dbError(e).message}. Load the same export again with the app open to finish; only the missing rows are sent.`);
+      }
       setBusy(null);
       toast(r.replacedLatest ? `Updated: data to ${fmtDate(res.generatedFor.asOf, today)}. Your other devices will load it.` : 'Saved. Your account already had newer data, so that stays as the main view.');
       if (!r.replacedLatest) {
@@ -272,7 +278,7 @@ export default function App() {
       setSheet(false);
       go({ section: 'today' });
     } catch (e) {
-      const m = e instanceof Error ? e.message : String(e);
+      const m = dbError(e).message;
       if (isPlan) toast(`That plan could not be used: ${m}`);
       else {
         // engine bugs surface as bare JavaScript errors ("Invalid time value"); say what happened in plain words
