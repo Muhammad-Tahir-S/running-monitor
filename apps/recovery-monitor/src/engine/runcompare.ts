@@ -83,6 +83,9 @@ export interface MetricComparison {
   percentile: number;
   /** share of peers this run beats, when the metric has a better direction */
   betterThanPct: number | null;
+  /** share of peers this run is strictly above (0–100): the same count as betterThanPct, with no direction; what
+   * heart rate shows (round 5, I2) */
+  higherThanPct: number;
   series: { date: string; start: number; workoutId: number; value: number; target: boolean }[];
 }
 
@@ -94,8 +97,9 @@ export function compareMetric(target: RunPerf, peers: RunPerf[], m: CompareMetri
   const below = vals.filter((x) => x < v).length, equal = vals.filter((x) => x === v).length;
   const percentile = vals.length ? ((below + 0.5 * equal) / vals.length) * 100 : NaN;
   const betterThanPct = m.higherIsBetter === null || !vals.length ? null : (vals.filter((x) => (m.higherIsBetter ? v > x : v < x)).length / vals.length) * 100;
+  const higherThanPct = vals.length ? (vals.filter((x) => v > x).length / vals.length) * 100 : NaN;
   const series = [...xs.map((x) => ({ date: x.r.date, start: x.r.start, workoutId: x.r.workoutId, value: x.v, target: false })), { date: target.date, start: target.start, workoutId: target.workoutId, value: v, target: true }].sort((a, b) => a.start - b.start || a.workoutId - b.workoutId);
-  return { key: m.key, value: v, peerMedian: vals.length ? median(vals) : NaN, n: vals.length, percentile, betterThanPct, series };
+  return { key: m.key, value: v, peerMedian: vals.length ? median(vals) : NaN, n: vals.length, percentile, betterThanPct, higherThanPct, series };
 }
 
 /** Every metric this run has, against its peers. */

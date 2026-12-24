@@ -44,6 +44,17 @@ const tickFor = (ticks: number[]) => {
   const d = step >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(step) - 1e-9));
   return (v: number) => (Math.abs(v) >= 10 && d === 0 ? v.toFixed(0) : v === 0 ? '0' : v.toFixed(Math.max(d, Math.abs(v) >= 1 || d > 0 ? d : 2)));
 };
+/** Nice ticks whose labels all differ: with a label format (pace as m:ss rounds to whole seconds), fewer ticks until
+ * no two read the same, and any that still do dropped (round 5: "5:51, 5:51, 5:51" on Compare). Exported for tests. */
+export function uniqueTicks(lo: number, hi: number, count: number, fmt?: (v: number) => string): number[] {
+  if (!fmt) return niceTicks(lo, hi, count);
+  for (let k = count; k >= 2; k--) {
+    const t = niceTicks(lo, hi, k);
+    if (new Set(t.map(fmt)).size === t.length) return t;
+  }
+  const seen = new Set<string>();
+  return niceTicks(lo, hi, 2).filter((v) => !seen.has(fmt(v)) && !!seen.add(fmt(v)));
+}
 const sgnTick = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + tick(Math.abs(v));
 
 /** Every scrubbable chart on the page shares one tab stop (roving tabindex): the chart last focused (else the first)
@@ -318,7 +329,7 @@ export function TimeChart(props: {
         No data in this range yet.
       </div>
     );
-  const yt = niceTicks(y0, y1, props.yTicks ?? 4);
+  const yt = uniqueTicks(y0, y1, props.yTicks ?? 4, props.yFmt);
   const xt = thinTicks((props.xTicks ?? niceTicks(x0, x1, W < 420 ? 3 : 5)).filter((x) => x >= x0 && x <= x1), sx, 44);
   /** The solid line, and a dashed connector across each gap (a missing value, or more than maxGap between points), so
    * a break is shown on purpose rather than as a line that simply stops. */
@@ -396,13 +407,13 @@ export function TimeChart(props: {
         {yt.map((v) => (
           <g key={v}>
             <line x1={L} x2={W - R} y1={sy(v)} y2={sy(v)} className="grid" />
-            <text x={L - 6} y={sy(v) + 4} className="tick" textAnchor="end">
+            <text x={L - 6} y={sy(v) + 4} className="tick" aria-hidden="true" textAnchor="end">
               {props.yFmt ? props.yFmt(v) : tickFor(yt)(v)}
             </text>
           </g>
         ))}
         {xt.map((v, i) => (
-          <text key={v} x={Math.min(W - R - 18, Math.max(L + 18, sx(v)))} y={H - 5} className="tick" textAnchor="middle">
+          <text key={v} x={Math.min(W - R - 18, Math.max(L + 18, sx(v)))} y={H - 5} className="tick" aria-hidden="true" textAnchor="middle">
             {props.xTickFmt(v, i === 0)}
           </text>
         ))}
@@ -530,7 +541,7 @@ export function ResponseChart(props: {
         {niceTicks(y0, y1, 4).map((v) => (
           <g key={v}>
             <line x1={L} x2={W - R} y1={sy(v)} y2={sy(v)} className="grid" />
-            <text x={L - 6} y={sy(v) + 4} className="tick" textAnchor="end">
+            <text x={L - 6} y={sy(v) + 4} className="tick" aria-hidden="true" textAnchor="end">
               {sgnTick(v)}
             </text>
           </g>
@@ -618,7 +629,7 @@ export function Bars(props: {
         {ticks.map((v) => (
           <g key={v}>
             <line x1={L} x2={W - R} y1={sy(v)} y2={sy(v)} className="grid" />
-            <text x={L - 6} y={sy(v) + 4} className="tick" textAnchor="end">
+            <text x={L - 6} y={sy(v) + 4} className="tick" aria-hidden="true" textAnchor="end">
               {tick(v)}
             </text>
           </g>
@@ -633,7 +644,7 @@ export function Bars(props: {
               {h > 0 && <path d={`M${x},${sy(0)}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${sy(0)}Z`} fill={color} opacity={dim ? 0.45 : d.x === props.highlight ? 1 : 0.85} />}
               {d.x === props.highlight && <rect x={x} width={w} y={sy(0) + 2} height={3} rx={1.5} fill="var(--text)" />}
               {labelled.has(i) && (
-                <text x={Math.min(W - R - 14, Math.max(L + 12, x + w / 2))} y={H - 5} className="tick" textAnchor="middle">
+                <text x={Math.min(W - R - 14, Math.max(L + 12, x + w / 2))} y={H - 5} className="tick" aria-hidden="true" textAnchor="middle">
                   {props.xTickFmt(d.x, i === Math.min(...labelled))}
                 </text>
               )}
@@ -664,7 +675,7 @@ export function Forest(props: { rows: { id: string; label: string; v: number; lo
           dependable ≥ {props.guide}
         </text>
         {niceTicks(xmin, xmax, 4).map((v) => (
-          <text key={v} x={sx(v)} y={H - 6} className="tick" textAnchor="middle">
+          <text key={v} x={sx(v)} y={H - 6} className="tick" aria-hidden="true" textAnchor="middle">
             {sgnTick(v)}×
           </text>
         ))}

@@ -45,3 +45,21 @@ describe('M4, M5: styles', () => {
     expect(time('line')).toMatch(/<clipPath id="[^"]+"><rect/);
   });
 });
+
+describe('round 5: pace ticks and tick text', async () => {
+  const { uniqueTicks } = await import('../src/ui/charts');
+  const { pace } = await import('../src/ui/performance'); // seconds per km → m:ss
+  it('pace ticks never repeat a label, even over a span of a few seconds', () => {
+    for (const [lo, hi] of [[350.4, 352.2], [351, 354], [294, 372], [351.06, 351.12]]) {
+      const t = uniqueTicks(lo, hi, 5, pace);
+      expect(t.length).toBeGreaterThanOrEqual(1);
+      expect(new Set(t.map(pace)).size, `${lo}-${hi}`).toBe(t.length);
+    }
+  });
+  it('tick text is hidden from the slider’s accessible content', () => {
+    const html = renderToString(<TimeChart series={[{ name: 'Runs like it', points: pts, style: 'dots' }]} unit="u" xTickFmt={String} xTipFmt={String} ariaLabel="x" />);
+    const ticks = html.match(/<text[^>]*class="tick"[^>]*>/g) ?? [];
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const t of ticks) expect(t).toContain('aria-hidden="true"');
+  });
+});

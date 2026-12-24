@@ -426,9 +426,11 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
   const step = Math.max(1, Math.ceil(ticks.length / 4));
   const rows = [...res.metrics];
   if (sort) {
-    const val = (x: (typeof rows)[number]) => (sort.key === 'metric' ? label(x.key) : sort.key === 'value' ? x.value : sort.key === 'median' ? (x.n ? x.peerMedian : NaN) : x.n ? x.percentile : NaN);
+    // "Better than" sorts the metrics that have a better direction; heart rate (no better or worse) always last
+    const val = (x: (typeof rows)[number]) => (sort.key === 'metric' ? label(x.key) : sort.key === 'value' ? x.value : sort.key === 'median' ? (x.n ? x.peerMedian : NaN) : x.n && x.betterThanPct !== null ? x.betterThanPct : NaN);
     rows.sort((x, y) => {
       const u = val(x), v = val(y);
+      if (sort.key === 'pct' && Number.isNaN(u) && Number.isNaN(v)) return (y.n ? y.higherThanPct : -1) - (x.n ? x.higherThanPct : -1);
       if (typeof u === 'string' || typeof v === 'string') return String(u).localeCompare(String(v)) * sort.dir;
       if (!Number.isFinite(u)) return 1;
       if (!Number.isFinite(v)) return -1;
@@ -484,13 +486,13 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
                 <b className="num">{m.n ? fmt(m.peerMedian) : '—'}</b>
               </div>
               <div>
-                <span>{m.betterThanPct === null ? 'Percentile' : isPace ? 'Faster than' : 'Better than'}</span>
-                <b className="num">{m.n ? pct(m.betterThanPct ?? m.percentile) : '—'}</b>
+                <span>{m.betterThanPct === null ? 'Higher than' : isPace ? 'Faster than' : 'Better than'}</span>
+                <b className="num">{m.n ? pct(m.betterThanPct ?? m.higherThanPct) : '—'}</b>
               </div>
             </div>
             <TimeChart
               series={[
-                { name: 'Others', points: m.series.filter((x) => !x.target).map((x) => ({ x: x.start / 86400, y: x.value })), style: 'dots', color: 'var(--text-3)', r: 3.5 },
+                { name: 'Runs like it', points: m.series.filter((x) => !x.target).map((x) => ({ x: x.start / 86400, y: x.value })), style: 'dots', color: 'var(--text-3)', r: 3.5 },
                 { name: 'This run', points: m.series.filter((x) => x.target).map((x) => ({ x: x.start / 86400, y: x.value })), style: 'dots', color: 'var(--accent)', r: 6 },
               ]}
               refs={m.n ? [{ y: m.peerMedian, label: 'median' }] : []}
@@ -525,8 +527,8 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
         <section className="card flush">
           <div className="card-head pad rowline">
             <h3>Every metric</h3>
-            <InfoTip title="Percentile">
-              Where this run sits among the runs like it: 0% lowest, 100% highest. Heart rate has no better or worse here (the others ran at other paces); efficiency judges it against pace.
+            <InfoTip title="Better than">
+              The share of runs like it that this run beats: faster, more efficient, steadier. Heart rate has no better or worse here (the others ran at other paces), so it shows the share it is higher than and sorts last.
             </InfoTip>
           </div>
           <div className="table-wrap">
@@ -536,7 +538,7 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
                   {head('metric', 'Metric', false)}
                   {head('value', 'Run', true)}
                   {head('median', 'Median', true)}
-                  {head('pct', 'Pctl', true)}
+                  {head('pct', 'Better than', true)}
                 </tr>
               </thead>
               <tbody>
@@ -551,13 +553,20 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
                       </td>
                       <td className="num">{f(x.value)}</td>
                       <td className="num">{x.n ? f(x.peerMedian) : '—'}</td>
-                      <td className="num">{x.n ? pct(x.percentile) : '—'}</td>
+                      <td className="num">
+                        {!x.n ? '—' : x.betterThanPct !== null ? pct(x.betterThanPct) : (
+                          <span className="plainpct" title={`Higher than ${pct(x.higherThanPct)} (no better or worse)`} aria-label={`higher than ${pct(x.higherThanPct)}`}>
+                            ↑{pct(x.higherThanPct)}
+                          </span>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
+          {rows.some((x) => x.n && x.betterThanPct === null) && <p className="foot pad">↑ higher than (heart rate has no better or worse)</p>}
         </section>
       )}
     </div>

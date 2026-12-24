@@ -185,17 +185,18 @@ export function Chip({ tone, icon, children }: { tone: Tone; icon?: IconName; ch
   );
 }
 
-/** Segmented control with tab semantics and arrow-key support. */
+/** Segmented control: a filter, so radio-group semantics (round 5), with arrow-key support and a roving tab stop. */
 export function Segmented<T extends string>({ items, value, onChange, label }: { items: { id: T; label: ReactNode }[]; value: T; onChange: (v: T) => void; label: string }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   return (
-    <div className="seg" role="tablist" aria-label={label}>
+    <div className="seg" role="radiogroup" aria-label={label}>
       {items.map((it, i) => (
         <button
           key={it.id}
           ref={(el) => (refs.current[i] = el)}
-          role="tab"
-          aria-selected={it.id === value}
+          type="button"
+          role="radio"
+          aria-checked={it.id === value}
           tabIndex={it.id === value ? 0 : -1}
           className={it.id === value ? 'on' : ''}
           onClick={() => onChange(it.id)}

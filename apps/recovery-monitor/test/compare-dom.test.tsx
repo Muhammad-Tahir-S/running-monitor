@@ -24,7 +24,7 @@ describe('Compare: sortable metric table', async () => {
     const table = host.querySelector('table.cmp-table')!;
     expect(table).not.toBeNull();
     const ths = [...table.querySelectorAll('th')];
-    expect(ths.map((t) => t.textContent!.replace(/[↕▲▼]/g, ''))).toEqual(['Metric', 'Run', 'Median', 'Pctl']);
+    expect(ths.map((t) => t.textContent!.replace(/[↕▲▼]/g, ''))).toEqual(['Metric', 'Run', 'Median', 'Better than']);
     const names = () => [...table.querySelectorAll('tbody tr td:first-child')].map((t) => t.textContent);
     const btn = (i: number) => table.querySelectorAll<HTMLButtonElement>('th button')[i];
     await act(async () => btn(0).click());
@@ -35,9 +35,39 @@ describe('Compare: sortable metric table', async () => {
     await act(async () => btn(3).click());
     expect(ths[3].getAttribute('aria-sort')).toBe('descending');
     expect(ths[0].getAttribute('aria-sort')).toBe('none');
-    const pcts = [...table.querySelectorAll('tbody tr td:last-child')].map((t) => parseFloat(t.textContent!)).filter(Number.isFinite);
-    expect(pcts).toEqual([...pcts].sort((x, y) => y - x));
+    // round 5, I2: every value in the column is "better than" (one direction), sorted; heart rate ("↑ higher than",
+    // no better or worse) after them all
+    const cells = [...table.querySelectorAll('tbody tr td:last-child')].map((t) => t.textContent!);
+    const better = cells.filter((t) => !t.startsWith('↑') && t !== '—').map(parseFloat);
+    expect(better).toEqual([...better].sort((x, y) => y - x));
+    const firstPlain = cells.findIndex((t) => t.startsWith('↑'));
+    if (firstPlain >= 0) expect(cells.slice(firstPlain).every((t) => t.startsWith('↑') || t === '—')).toBe(true);
     expect(btn(3).tagName).toBe('BUTTON'); // a native button: Enter and Space work from the keyboard
+    await act(async () => root.unmount());
+  });
+  it('I2: the headline and the table give the same "better than" for every metric; heart rate says "higher than"', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => root.render(<CompareRuns a={a} go={() => undefined} />));
+    const table = host.querySelector('table.cmp-table')!;
+    const rowOf = (name: string) => [...table.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('td')!.textContent === name);
+    for (const tr of [...table.querySelectorAll('tbody tr')]) {
+      await act(async () => tr.querySelector<HTMLButtonElement>('.rowbtn')!.click());
+      const fig = host.querySelectorAll('.cmp-figs > div')[2];
+      const cell = tr.querySelectorAll('td')[3].textContent!;
+      const head = fig.querySelector('span')!.textContent!;
+      if (cell === '—') continue;
+      expect(fig.querySelector('b')!.textContent).toBe(cell.replace('↑', ''));
+      expect(head).toMatch(cell.startsWith('↑') ? /Higher than/ : /Better than|Faster than/);
+    }
+    expect(rowOf('Pace')).toBeDefined();
+    // the readout and the key use the same words
+    expect(host.querySelector('.chart')!.textContent).toMatch(/Runs like it/);
+    expect(host.querySelector('.chart')!.textContent).not.toMatch(/Others/);
+    // filters are radio groups
+    expect(host.querySelectorAll('.cmp-controls [role="radiogroup"]').length).toBe(2);
+    expect(host.querySelectorAll('[role="tablist"]').length).toBe(0);
     await act(async () => root.unmount());
   });
 });
@@ -59,13 +89,13 @@ describe('Progress: one range filter for every chart', async () => {
     document.body.appendChild(host);
     const root = createRoot(host);
     await act(async () => root.render(<Progress a={a} />));
-    const tabs = [...host.querySelectorAll<HTMLButtonElement>('.range-bar [role="tab"]')];
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('.range-bar [role="radio"]')];
     expect(tabs.map((t) => t.textContent)).toEqual(['3M', '6M', '1Y', 'All']);
     const bars = () => Number(host.querySelector('svg[data-scrub]')!.getAttribute('aria-valuemax'));
     await act(async () => tabs[3].click());
     const all = bars();
     await act(async () => tabs[0].click());
-    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    expect(tabs[0].getAttribute('aria-checked')).toBe('true');
     expect(bars()).toBeLessThan(all);
     await act(async () => root.unmount());
   });
