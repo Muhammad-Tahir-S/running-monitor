@@ -2,8 +2,8 @@
 // config hash written into the analysis, so results stay traceable.
 import { hashString } from './stats';
 
-export const ENGINE_VERSION = '0.13.0';
-export const SCHEMA_VERSION = 6; // 6: round 4 (recovery days need every later morning back, walking HR per minute with per-sample timing, power/cadence evidence); 5: round 3
+export const ENGINE_VERSION = '0.14.0';
+export const SCHEMA_VERSION = 7; // 7: round 5 (recovery days from a distributed-lag regression, source 'at least', walking HR at a reference cadence);  6: round 4 (recovery days need every later morning back, walking HR per minute with per-sample timing, power/cadence evidence); 5: round 3
 
 export const defaultConfig = {
   sessions: {
@@ -203,6 +203,10 @@ export const defaultConfig = {
     ciLevel: 0.95,
     backLevel: 0.95,
     swcMult: 1, // × each marker's SWC (0.5 × the SD of its clean-night deviations)
+    // the responses come from one distributed-lag regression per marker over all days (round 5, C1): Newey–West
+    // errors with this lag, the HC1 small-sample factor and Student-t bounds; band·activity columns with fewer than
+    // responseMinEffN days are pooled into their band's "other" column
+    hacLag: 3,
   },
   status: {
     windowNights: 3,

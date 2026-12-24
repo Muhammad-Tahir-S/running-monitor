@@ -145,6 +145,12 @@ export class MarkerEvaluator {
     const v = this.value(e + k + (def.kind === 'daily' ? -1 : 0), def.id);
     return Number.isFinite(b) && Number.isFinite(v) ? v - b : NaN;
   }
+  /** The day's own deviation from its baseline (night t for nightly markers, day t for daily ones). */
+  devDay(t: number, def: MarkerDef): number {
+    const b = this.baseline(t, def);
+    const v = this.value(t, def.id);
+    return Number.isFinite(b) && Number.isFinite(v) ? v - b : NaN;
+  }
   /** Mean deviation over nights 1–2 after event e (days 0–1 for daily markers). */
   dev12(e: number, def: MarkerDef): number {
     return mean([this.devAt(e, 1, def), this.devAt(e, 2, def)].filter(Number.isFinite));

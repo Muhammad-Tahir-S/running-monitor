@@ -611,7 +611,8 @@ export function Recovery({ a }: { a: Analysis }) {
             const band = g.band ?? legacyBandOf(g.cls ?? 'hard');
             const bandWord = band === 'very-high' ? 'very high' : band;
             const title = g.key ? `After a ${bandWord}-load ${(GROUP_NAME[g.group] ?? g.group).toLowerCase()} day` : `After ${CLASS_NAME[g.cls ?? '']?.toLowerCase() ?? g.cls}`;
-            const chip = g.source === 'your data' ? `your data · ${g.nEvents}` : g.source === 'blend' ? `blend · ${g.nEvents} of yours` : 'research default';
+            // honest labels (round 5): your data only when measured; otherwise the default or the raised span
+            const chip = g.source === 'your data' ? `your data · ${g.nEvents}` : g.source === 'at least' ? `at least ${g.easyDays} · raised` : g.source === 'blend' ? `blend · ${g.nEvents} of yours` : 'default';
             return (
               <li key={g.key ?? g.cls}>
                 <div className="gap-main">
@@ -629,7 +630,7 @@ export function Recovery({ a }: { a: Analysis }) {
                     </span>
                   </div>
                   <span className={g.source === 'your data' ? 'src good-text' : 'src muted'}>
-                    <Chip tone={g.source === 'your data' ? 'good' : g.source === 'blend' ? 'neutral' : 'pending'}>{chip}</Chip>
+                    <Chip tone={g.source === 'your data' ? 'good' : g.source === 'blend' || g.source === 'at least' ? 'neutral' : 'pending'}>{chip}</Chip>
                     {g.prior === 'pre-break' && <span className="foot"> · pre-break prior</span>}
                   </span>
                 </div>
@@ -641,6 +642,13 @@ export function Recovery({ a }: { a: Analysis }) {
             );
           })}
         </ul>
+        <p className="foot pad daykey" aria-hidden="true">
+          <i className="dd s" style={{ background: clsVar('hard') }} /> session <i className="dd e" /> easy day{' '}
+          <span className="dd ok">
+            <Icon name="check" size={12} />
+          </span>{' '}
+          hard OK
+        </p>
         {strengthFirst(a) && <p className="foot pad">Lifting: 48 h spacing rule (markers don't track it).</p>}
         {(a.breaks ?? []).map((br) => (
           <p key={br.day + br.kind} className="foot pad">
@@ -650,7 +658,7 @@ export function Recovery({ a }: { a: Analysis }) {
         <Disclosure summary="Method">
           <p className="foot">
             {a.recoveryGaps.some((g) => g.key)
-              ? `Per load band (your day's load against your last 90 days) and activity, each morning after such days is raised (beyond the smallest worthwhile change, CI above 0), back (one-sided upper bound below it) or unclear. Recovery counts as measured only when every dependable marker is back on every morning to ${(a.config as { evaluation: { kMax: number } }).evaluation.kMax}; then it is blended with the research default (mid 1, high 2, very high 3; strength 2), never below the raised mornings. Otherwise the default stands, or the raised mornings if longer. 1–${cfg.recovery.maxEasyDays} days.`
+              ? `One regression over all your days separates overlapping sessions: each morning's change after a day of each load band and activity is raised, back (within the smallest worthwhile change) or unclear. Your data counts only when every dependable marker is back on every later morning to ${(a.config as { evaluation: { kMax: number } }).evaluation.kMax}. Otherwise the default (mid 1, high 2, very high 3; lifting 2) stands, or the raised mornings if longer. 1–${cfg.recovery.maxEasyDays} days.`
               : `The last night on which a dependable marker is still out of its normal range after that kind of session. 1–${cfg.recovery.maxEasyDays} days.`}
           </p>
         </Disclosure>

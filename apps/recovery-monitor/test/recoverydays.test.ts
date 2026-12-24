@@ -7,17 +7,12 @@ import { defaultConfig as c } from '../src/engine/config';
 import { morningState, recoveryGaps } from '../src/engine/recovery';
 import type { DayLoad } from '../src/engine/load';
 import { synthExport } from './synth';
+import { eventEvaluator } from './recsim';
 
 /** A stand-in evaluator: high-load days every 7 days, the marker's deviation on morning k from `dev`. */
 function fakeRun(dev: (event: number, k: number, i: number) => number, nEvents: number) {
   const events = Array.from({ length: nEvents }, (_, i) => 1000 + 7 * i);
-  const band = new Map(events.map((d) => [d, 'high' as const]));
-  const idx = new Map(events.map((d, i) => [d, i]));
-  const ev = {
-    band: (d: number) => band.get(d) ?? 'low',
-    devAt: (d: number, k: number) => dev(d, k, idx.get(d)!),
-    ctx: { excluded: new Set<number>() },
-  };
+  const ev = eventEvaluator(events, (_, k, i) => dev(events[i], k, i));
   const days: DayLoad[] = events.map((d) => ({ day: d, load: 100, countedLoad: 100, band: 'high', pct: 0.8, cut: { p33: 1, p67: 2, p90: 3, n: 50 } }));
   const evals = [{ id: 'night_hr', tier: 'dependable', swc: 1.3, halfLifeUsed: 1e9 }];
   const gaps = recoveryGaps(ev as never, evals as never, (id) => ({ id, kind: 'nightly', dir: 1 }) as never, days, new Map(events.map((d) => [d, { group: 'run', share: 1 }])), new Set(['run']), 'run', -Infinity, 2000, c);

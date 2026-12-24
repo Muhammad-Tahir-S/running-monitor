@@ -5,6 +5,7 @@ import { defaultConfig as c } from '../src/engine/config';
 import { morningState, recoveryGaps } from '../src/engine/recovery';
 import { tInv } from '../src/engine/stats';
 import type { DayLoad } from '../src/engine/load';
+import { eventEvaluator } from './recsim';
 
 const noise = (i: number, k: number) => {
   const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
@@ -14,9 +15,9 @@ type Mk = { id: string; swc: number; dev: (k: number, i: number) => number };
 function run(markers: Mk[], nEvents: number, band: 'mid' | 'high' | 'very-high' = 'high') {
   const events = Array.from({ length: nEvents }, (_, i) => 1000 + 7 * i);
   const bandM = new Map(events.map((d) => [d, band]));
-  const idx = new Map(events.map((d, i) => [d, i]));
+  void bandM;
   const byId = new Map(markers.map((m) => [m.id, m]));
-  const ev = { band: (d: number) => bandM.get(d) ?? 'low', devAt: (d: number, k: number, def: { id: string }) => byId.get(def.id)!.dev(k, idx.get(d)!), ctx: { excluded: new Set<number>() } };
+  const ev = eventEvaluator(events, (id, k, i) => byId.get(id)!.dev(k, i));
   const days: DayLoad[] = events.map((d) => ({ day: d, load: 100, countedLoad: 100, band, pct: 0.8, cut: { p33: 1, p67: 2, p90: 3, n: 50 } }));
   const evals = markers.map((m) => ({ id: m.id, tier: 'dependable', swc: m.swc, halfLifeUsed: 1e9 }));
   const gaps = recoveryGaps(ev as never, evals as never, (id) => ({ id, kind: 'nightly', dir: 1 }) as never, days, new Map(events.map((d) => [d, { group: 'run', share: 1 }])), new Set(['run']), 'run', -Infinity, 2000, c);
@@ -42,9 +43,15 @@ describe('round 4: recovery days', () => {
       if (i % 10 !== 0) band.set(d + 1, 'mid');
     });
     const truth = [0, 0.4, 3.0, 1.5, 0];
-    const dev = new Map<string, number>();
-    const ev = { band: (d: number) => band.get(d) ?? 'low', devAt: (d: number, k: number) => { const key = `${d}|${k}`; if (!dev.has(key)) dev.set(key, truth[k] + 3 * gauss()); return dev.get(key)!; }, ctx: { excluded: new Set<number>() } };
-    const days = events.map((d) => ({ day: d, load: 100, countedLoad: 100, band: 'high', pct: 0.8, cut: { p33: 1, p67: 2, p90: 3, n: 50 } }));
+    // each day: noise plus the planted response to every high-load day of the previous 4 days
+    const val = new Map<number, number>();
+    for (let d = 1000; d <= 1000 + 3 * 60 + 5; d++) {
+      let v = 3 * gauss();
+      for (let k = 1; k <= 4; k++) if (band.get(d - k) === 'high') v += truth[k];
+      val.set(d, v);
+    }
+    const ev = { devDay: (t: number) => val.get(t) ?? NaN, ctx: { excluded: new Set<number>(), firstDay: 1000 } };
+    const days = [...band].map(([d, b]) => ({ day: d, load: 100, countedLoad: 100, band: b, pct: 0.8, cut: { p33: 1, p67: 2, p90: 3, n: 50 } }));
     const g = recoveryGaps(ev as never, [{ id: 'night_hr', tier: 'dependable', swc: 1.5, halfLifeUsed: 1e9 }] as never, (id) => ({ id, kind: 'nightly', dir: 1 }) as never, days as never, new Map(events.map((d) => [d, { group: 'run', share: 1 }])), new Set(['run']), 'run', -Infinity, 2000, c).find((x) => x.key === 'high·run')!;
     expect(g.measured).toBe(false);
     expect(g.easyDays).toBeGreaterThanOrEqual(2);
@@ -61,7 +68,7 @@ describe('round 4: recovery days', () => {
     expect(g.personal).toBe(c.evaluation.kMax);
     expect(g.easyDays).toBe(Math.min(c.recovery.maxEasyDays, c.evaluation.kMax));
     expect(g.detail).not.toMatch(/^Back/);
-    expect(g.detail).toMatch(new RegExp(`within ${c.evaluation.kMax}`));
+    expect(g.detail).toMatch(new RegExp(`night_hr morning ${c.evaluation.kMax} still raised`)); // round 5: names the marker
   });
   it('I1: raised 3 mornings and back on the 4th never gives fewer than 3 days (more evidence, never fewer days)', () => {
     const b = run([{ id: 'night_hr', swc: 1.3, dev: (k, i) => (k <= 3 ? 4 : 0) + 0.5 * noise(i, k) }], 8, 'mid');
@@ -84,7 +91,7 @@ describe('round 4: recovery days', () => {
     expect(g.easyDays).toBe(2);
     expect(g.detail).toMatch(/Raised for 2 mornings/);
     expect(g.detail).not.toMatch(/default 1/);
-    expect(g.source).toBe('blend');
+    expect(g.source).toBe('at least'); // round 5: never "blend" when not measured
   });
   it('I3: the back bound is t-based with the small-sample variance (n = 8 is unclear, not back)', () => {
     const xs = [0.9, -0.6, 1.4, -0.2, 0.3, 1.1, -0.9, 0.6];
@@ -99,7 +106,7 @@ describe('round 4: recovery days', () => {
   });
   it('I3: a marker with no bad direction is never used', () => {
     const events = [1000, 1007, 1014];
-    const ev = { band: () => 'high', devAt: () => 0, ctx: { excluded: new Set<number>() } };
+    const ev = { devDay: () => 0, ctx: { excluded: new Set<number>() } };
     const days = events.map((d) => ({ day: d, load: 100, countedLoad: 100, band: 'high', pct: 0.8, cut: { p33: 1, p67: 2, p90: 3, n: 50 } }));
     const g = recoveryGaps(ev as never, [{ id: 'x', tier: 'dependable', swc: 1, halfLifeUsed: 1e9 }] as never, (id) => ({ id, kind: 'nightly', dir: 0 }) as never, days as never, new Map(events.map((d) => [d, { group: 'run', share: 1 }])), new Set(['run']), 'run', -Infinity, 2000, c).find((x) => x.key === 'high·run')!;
     expect(g.personal).toBeNull();

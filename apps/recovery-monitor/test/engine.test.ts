@@ -72,7 +72,10 @@ describe('engine on a synthetic runner with planted effects', async () => {
     const g = a.recoveryGaps.find((x) => x.key === 'high·run')!;
     expect(g.easyDays).toBe(2);
     expect(g.nEff).toBeGreaterThanOrEqual(8);
-    expect(g.source).not.toBe('research default');
+    // round 5: the night-1 rise is found by the regression; the planted night-2 rise sits at the SWC, so night 2 is
+    // not shown back and the default 2 stands (named, with the morning that blocks)
+    expect(g.personal).toBeGreaterThanOrEqual(1);
+    expect(g.measured ? g.source : g.detail).toMatch(g.measured ? /your data/ : /morning 2/);
   });
 });
 

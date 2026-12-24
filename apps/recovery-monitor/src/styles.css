@@ -3480,3 +3480,18 @@ table.data.compact td {
 .range-bar .seg button {
   min-width: 44px;
 }
+/* the Easy days dots' key (round 5) */
+.daykey {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.daykey .dd {
+  width: 12px;
+  height: 12px;
+}
+.daykey .dd + .dd,
+.daykey span.dd {
+  margin-left: 6px;
+}
