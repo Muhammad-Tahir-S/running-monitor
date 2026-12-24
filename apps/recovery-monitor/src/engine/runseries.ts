@@ -157,3 +157,28 @@ export function bestWindowAt(g: Float64Array, sec: number, zeroGaps: boolean, mi
   }
   return { value: best, start };
 }
+
+/** Per-second cycling power as a series (speed = power in W), for structure detection on rides with power. */
+export function buildPowerSeries(raw: RawData, workouts: RawWorkout[], hr: HrSamples, c: Config): Map<number, RunSeries> {
+  const p = c.performance;
+  const pw = sorted(raw.records.CyclingPower);
+  const out = new Map<number, RunSeries>();
+  if (!pw.t.length) return out;
+  for (const w of workouts) {
+    if (w.type !== 'Cycling' && w.type !== 'HandCycling') continue;
+    if (lowerBound(pw.t, w.t2) - lowerBound(pw.t, w.t) < p.minSpeedSamples) continue;
+    const g = grid(pw.t, pw.v, w.t, w.t2, (v) => v >= 0 && v <= p.powerMax, p.gridGapSec);
+    out.set(w.id, {
+      workoutId: w.id,
+      t0: w.t,
+      L: g.length,
+      speed: g,
+      speedSource: 'samples',
+      hr: grid(hr.t, hr.v, w.t, w.t2, (v) => v >= p.hrMin && v <= p.hrMax, p.gridGapSec),
+      hrDense: isDenseHr(hr, w.t, w.t2, w.durationMin),
+      power: g,
+      smooth: rollingMedian(interpolateGaps(g, c.structure.interpGapSec), c.structure.smoothSec, c.structure.smoothMinValues),
+    });
+  }
+  return out;
+}

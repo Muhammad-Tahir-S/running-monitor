@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Analysis, Session } from '../engine/types';
 import type { Plan, PlanResult } from '../engine/plan';
 import { CLASS_NAME, GROUP_NAME, clsVar, fixed, fmtDate, isoAdd, isoDiff, plural, tidy, weekdayShort, dayOfMonth, fmtSpan } from './format';
-import { Checks, Chip, ClassTag, Disclosure, FilterChips, Icon, Overflow, useMedia } from './kit';
+import { Checks, Chip, ClassTag, Disclosure, FilterChips, Icon, LabelTag, Overflow, useMedia } from './kit';
 import { KIND_LABEL, actualText, kindCls, planRows, splitDetail, statusChip, type PlanRow } from './plandays';
 
 const mondayOf = (iso: string) => {
@@ -264,8 +264,9 @@ export function PastePlan({ onPaste, onCancel }: { onPaste: (text: string) => Pr
 
 /* ───────────────────────── Log ───────────────────────── */
 const CLASSES = ['all', 'hard', 'hard+long', 'long', 'easy', 'nodata', 'other'] as const;
-type ClassFilter = (typeof CLASSES)[number];
-const CLASS_FILTER_LABEL: Record<ClassFilter, string> = { all: 'All training', hard: 'Hard', 'hard+long': 'Hard + long', long: 'Long', easy: 'Easy', nodata: 'No HR data', other: 'Not training' };
+type ClassFilter = string;
+const CLASS_FILTER_LABEL: Record<string, string> = { all: 'All training', hard: 'Hard', 'hard+long': 'Hard + long', long: 'Long', easy: 'Easy', nodata: 'No HR data', other: 'Not training' };
+const SESSION_KIND_LABEL = (k: string) => (k.startsWith('run-walk ') ? `Run–walk ${k.slice(9)}` : ({ steady: 'Steady', progressive: 'Progressive', variable: 'Variable', intervals: 'Intervals', long: 'Long', race: 'Race', unknown: 'Unknown structure', strength: 'Strength', sport: 'Sport', other: 'Other', walk: 'Walk' } as Record<string, string>)[k] ?? k);
 
 type AnyCrit = Session['crit'] & { sustained?: boolean; intensity?: boolean; repeated?: boolean };
 const why = (s: Session) =>
@@ -300,7 +301,9 @@ export function Log({ a }: { a: Analysis }) {
   const [n, setN] = useState(40);
   const asOf = a.generatedFor.asOf;
   const inGroup = (s: Session) => g === 'all' || s.group === g;
-  const inClass = (s: Session, c: ClassFilter) => (c === 'all' ? s.cls !== 'other' : s.cls === c);
+  // with labels, the filter is by kind of session (generated from the data); older analyses filter by class
+  const kindOf = (s: Session) => (!s.label ? '' : s.label.family === 'run-walk' ? s.label.pattern ?? 'run-walk' : s.label.family === 'session' ? s.group : s.label.family === 'intervals' ? 'intervals' : s.label.duration === 'long' ? 'long' : s.label.family);
+  const inClass = (s: Session, c: ClassFilter) => (c === 'all' ? s.cls !== 'other' : a.sessions.some((x) => x.label) ? s.cls !== 'other' && kindOf(s) === c : s.cls === c);
   const groups = [...new Set(a.sessions.filter((s) => inClass(s, f)).map((s) => s.group))].sort((x, y) => (x === 'run' ? -1 : y === 'run' ? 1 : x.localeCompare(y)));
   const list = [...a.sessions.filter((s) => inClass(s, f) && inGroup(s))].reverse();
   const count = (c: ClassFilter) => a.sessions.filter((s) => inClass(s, c) && inGroup(s)).length;
@@ -318,7 +321,11 @@ export function Log({ a }: { a: Analysis }) {
             setF(v);
             setN(40);
           }}
-          items={CLASSES.filter((c) => c === 'all' || count(c) > 0).map((c) => ({ id: c, label: CLASS_FILTER_LABEL[c], count: c === 'all' ? undefined : count(c), color: c === 'all' ? undefined : clsVar(c) }))}
+          items={
+            a.sessions.some((x) => x.label)
+              ? [{ id: 'all', label: 'All training' }, ...[...new Set(a.sessions.filter((x) => x.cls !== 'other' && x.label).map(kindOf))].sort().map((k) => ({ id: k, label: SESSION_KIND_LABEL(k), count: count(k) }))]
+              : CLASSES.filter((c) => c === 'all' || count(c) > 0).map((c) => ({ id: c, label: CLASS_FILTER_LABEL[c], count: c === 'all' ? undefined : count(c), color: c === 'all' ? undefined : clsVar(c) }))
+          }
         />
         {groups.length > 1 && (
           <FilterChips
@@ -359,7 +366,7 @@ export function Log({ a }: { a: Analysis }) {
                   <tr key={s.id} className={s.excluded ? 'excl' : ''}>
                     <td>{fmtDate(s.date, asOf)}</td>
                     <td>
-                      <ClassTag cls={s.cls} />
+                      {s.label ? <LabelTag label={s.label} /> : <ClassTag cls={s.cls} />}
                       {s.hardByRating && <Chip tone="neutral">Rated hard, heart rate stayed easy</Chip>}
                     </td>
                     <td>{s.cls === 'other' ? s.types.join(' + ') : GROUP_NAME[s.group] ?? s.group}</td>
@@ -386,7 +393,7 @@ export function Log({ a }: { a: Analysis }) {
               <li key={s.id} className={s.excluded ? 'excl' : ''}>
                 <div className="rowline between">
                   <span className="rowline">
-                    <b>{fmtDate(s.date, asOf)}</b> <ClassTag cls={s.cls} label={s.cls === 'other' ? s.types.join(' + ') : `${CLASS_NAME[s.cls]} · ${GROUP_NAME[s.group]?.toLowerCase() ?? s.group}`} />
+                    <b>{fmtDate(s.date, asOf)}</b> {s.label ? <LabelTag label={s.label} /> : <ClassTag cls={s.cls} label={s.cls === 'other' ? s.types.join(' + ') : `${CLASS_NAME[s.cls]} · ${GROUP_NAME[s.group]?.toLowerCase() ?? s.group}`} />}
                     {s.hardByRating && <Chip tone="neutral">Rated hard, heart rate stayed easy</Chip>}
                   </span>
                   <span className="num">

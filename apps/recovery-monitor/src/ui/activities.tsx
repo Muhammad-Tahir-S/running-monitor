@@ -6,7 +6,7 @@ import type { Analysis, Session } from '../engine/types';
 import { groupOf, type ActivityGroup } from '../engine/activity';
 import { weekStart } from '../engine/time';
 import { Bars } from './charts';
-import { ClassTag, FilterChips } from './kit';
+import { ClassTag, FilterChips, LabelTag } from './kit';
 import { GROUP_NAME, dayFromIso, fixed, fmtDate, fmtMonth, isoFromDay, plural } from './format';
 
 const WEEKS = 12; // the comparison window: last 12 weeks against the 12 before
@@ -350,7 +350,7 @@ function Detail({ a, g, ps, now, span, recent, before }: { a: Analysis; g: Activ
               <span className="act-date">{fmtDate(s.date, asOf)}</span>
               <span className="act-mid">
                 {s.group === g && s.cls !== 'other' ? (
-                  <ClassTag cls={s.cls} />
+                  s.label ? <LabelTag label={s.label} /> : <ClassTag cls={s.cls} />
                 ) : (
                   <span className="foot">{s.group === g ? 'not training' : `with ${(GROUP_NAME[s.group] ?? s.group).toLowerCase()}`}</span>
                 )}
@@ -358,6 +358,7 @@ function Detail({ a, g, ps, now, span, recent, before }: { a: Analysis; g: Activ
               <span className="num act-fig">
                 {Math.round(min)} min{dist && km ? ` · ${fixed(km, 1)} km` : ''}
                 {Number.isFinite(hr) ? ` · ${Math.round(hr)} bpm` : ''}
+                {s.label?.intensityBasis === 'srpe-relative' ? (Number.isFinite(s.label.srpe ?? NaN) ? ` · sRPE ${Math.round(s.label.srpe!)}` : ' · unrated') : ''}
               </span>
             </li>
           );

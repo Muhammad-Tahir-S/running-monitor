@@ -17,6 +17,9 @@ import { analyzePerformance, loadSeries } from './performance';
 import { buildRunSeries } from './runseries';
 import { bestCyclingPower, bestEfforts, buildAnchors, monthEnds, slimCheckpoints, walkRunSplit } from './anchors';
 import { speedDomain } from './zones';
+import { labelSessions } from './taxonomy';
+import { compareSession, type Comparison } from './compare';
+import { buildPowerSeries } from './runseries';
 import { detectStructure, type Structure } from './structure';
 import { localDay } from './time';
 
@@ -112,6 +115,19 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     for (const v of rs.smooth) if (v >= kmh) n++;
     return n;
   }, c);
+  // cycling structure from power (work at or above cyclePowerFrac × threshold power); no power or no FTP: unknown
+  const powerSeries = buildPowerSeries(raw, kept, hr, c);
+  const cycleStructures = new Map<number, Structure>();
+  for (const [id, ps] of powerSeries) {
+    const day = localDay(workoutsById.get(id)!.t, workoutsById.get(id)!.off);
+    const A = anchors.at(day);
+    const ftp = A.ftp.value;
+    if (!Number.isFinite(ftp)) continue;
+    const workIsEasy = (b: { hr: number; kmh: number }) => (Number.isFinite(b.hr) ? b.hr < A.easyCeiling.cycle.value : b.kmh < c.zones.speedEasyFrac * ftp);
+    cycleStructures.set(id, detectStructure(ps, workoutsById.get(id)!, c.taxonomy.cyclePowerFrac * ftp, workIsEasy, c, c.performance.powerMin));
+  }
+  // 3b. the session label: sport / structure / intensity / duration; the legacy class is derived from it
+  labelSessions(sessions, { workoutsById, structures, cycleStructures, series: new Map([...series, ...powerSeries]), hr, anchorsAt: anchors.at, c });
   const latestA = anchors.latest;
   const refs: Refs = {
     hrMax: latestA.hrMax.value,
@@ -193,7 +209,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const counted = new Set<string>([primaryGroup]);
   const runPass = () => {
     for (const s of sessions) s.counts = counted.has(s.group);
-    const er = easyRunAnalysis(sessions, workoutsById, series, structures, excluded, c);
+    const er = easyRunAnalysis(sessions, workoutsById, series, structures, excluded, c, (s) => (s.label ? s.label.intensity === 'easy' : s.cls === 'easy'));
     for (const r of er.residualByRun) put(r.day, 'easy_hr', r.resid);
     // 6. evaluate every marker
     const ev = new MarkerEvaluator({ panel, sessions, excluded, firstDay, lastDay, c });
@@ -467,6 +483,14 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     daily.push(row);
   }
   onStep?.(0.85, 'Analysing runs');
+  const allSessions = [...earlierSessions, ...sessions];
+  const performance = analyzePerformance(raw, kept, allSessions, series, structures, refs, anchors.at, anchors.latest, c);
+  // like-for-like comparisons for every training session of the last 365 days (never across structure families)
+  const perfByWorkout = new Map(performance.runs.map((r) => [r.workoutId, r]));
+  const betaOf = (family: string) => [...er.readings].reverse().find((r) => r.family === family)?.beta ?? NaN;
+  const comparisons: Comparison[] = allSessions.filter((s) => s.label && s.cls !== 'other' && s.day > lastDay - c.compare.l3Days).map((s) => compareSession(s, allSessions, perfByWorkout, c, betaOf));
+  const lastRun = performance.runs[performance.runs.length - 1];
+  performance.latest = lastRun ? comparisons.find((x) => x.sessionId === lastRun.sessionId) ?? null : null;
   const out: Analysis = {
     schemaVersion: SCHEMA_VERSION,
     engineVersion: ENGINE_VERSION,
@@ -482,7 +506,8 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     earlierSessions,
     available: dataAvailable(raw, kept),
     load: loadSeries([...earlierSessions, ...sessions], lastDay),
-    performance: analyzePerformance(raw, kept, [...earlierSessions, ...sessions], series, structures, refs, anchors.at, anchors.latest, c),
+    performance,
+    comparisons,
     markers: MARKERS,
     daily,
     evaluation,

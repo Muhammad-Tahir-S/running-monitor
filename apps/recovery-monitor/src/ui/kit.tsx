@@ -144,6 +144,24 @@ export function ClassTag({ cls, label }: { cls: string; label?: string }) {
   );
 }
 
+/** The session label as one compact tag: sport, structure, an intensity dot and the duration word. */
+export function LabelTag({ label }: { label: { sport: string; family: string; pattern: string | null; intensity: string; duration: string; text: string } }) {
+  const [sport, fam, inten, dur] = label.text.split(' / ');
+  const color = label.intensity === 'hard' ? 'var(--cls-hard)' : label.intensity === 'moderate' ? 'var(--cls-moderate)' : label.intensity === 'easy' ? 'var(--cls-easy)' : 'var(--cls-other)';
+  return (
+    <span className="tag" title={label.text}>
+      <i className="dot" style={{ background: color }} aria-hidden />
+      <span className="lt-sport">{sport}</span> <span className="lt-sep">·</span> {fam} <span className="lt-sep">·</span> {inten}
+      {dur && dur !== '—' && dur !== 'Normal' ? (
+        <>
+          {' '}
+          <span className="lt-sep">·</span> {dur}
+        </>
+      ) : null}
+    </span>
+  );
+}
+
 const LEVEL_ICON: Record<string, 'check' | 'alert' | 'x' | 'pause'> = { green: 'check', amber: 'alert', red: 'x', na: 'pause' };
 export function StatusPill({ level, label }: { level: string; label?: string }) {
   return (

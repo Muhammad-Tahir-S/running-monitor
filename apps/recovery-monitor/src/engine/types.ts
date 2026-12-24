@@ -163,6 +163,8 @@ export interface Session {
   hardByRating?: boolean;
   /** the anchors checkpoint (month end) used for this session */
   anchorsAsOf?: string;
+  /** sport / structure / intensity / duration (absent for non-training sessions and older analyses) */
+  label?: import('./taxonomy').SessionLabel;
   /** one entry per workout in the session, for checking plan targets */
   parts: SessionPart[];
   cls: SessionClass;
@@ -280,6 +282,8 @@ export interface Analysis {
   performance?: import('./performance').Performance;
   /** sessions before the analysis span (before the first night of marker data): volume and performance history only */
   earlierSessions?: Session[];
+  /** each training session of the last 365 days against similar earlier sessions (never across structures) */
+  comparisons?: import('./compare').Comparison[];
   /** what kinds of data this export holds (counts and first/last day), so screens show only what the data supports */
   available?: Record<import('./available').AvailableKey, import('./available').Available>;
   markers: MarkerDef[];

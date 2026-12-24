@@ -2,7 +2,7 @@
 // config hash written into the analysis, so results stay traceable.
 import { hashString } from './stats';
 
-export const ENGINE_VERSION = '0.6.0';
+export const ENGINE_VERSION = '0.7.0';
 export const SCHEMA_VERSION = 2;
 
 export const defaultConfig = {
@@ -71,6 +71,30 @@ export const defaultConfig = {
     cyclePctLthr: [0.81, 0.9, 0.94, 1.0], // Friel cycling: Z1 < 81%, Z2 81–89, Z3 90–93, Z4 94–99, Z5 ≥ 100 (checked against TrainingPeaks, Friel's quick guide, Dec 2026)
     speedEasyFrac: 0.8, // running speed domains: easy < 0.80 × CS ...
     speedHardFrac: 0.97, // ... hard ≥ 0.97 × CS
+  },
+  taxonomy: {
+    // session label = sport / structure / intensity / duration (METHOD §4)
+    easyShare: 0.9, // easy: at least 90% of the time easy (and not moderate or hard by the rules below)
+    moderateMin: 15, // moderate: at least 15 minutes moderate or hard
+    shortRel: 0.67, // short: at most 0.67 × the typical duration of the same sport and structure family
+    srpeDays: 180, // strength, sport, other: sRPE (effort × minutes) against your own sessions of the same type ...
+    srpeMinRated: 8, // ... needs 8 rated sessions in 180 days ...
+    srpePct: [0.4, 0.8] as [number, number], // ... easy ≤ P40, hard ≥ P80
+    effortScale: { easyMax: 4, hardMin: 7 }, // otherwise the absolute effort scale
+    hrOscReps: 3, // HIIT and sports: 3 rises above 0.9 × LTHR separated by falls of more than 15 bpm ...
+    hrOscFrac: 0.9,
+    hrOscDropBpm: 15, // ... give pattern "intervals (HR)"
+    cyclePowerFrac: 0.6, // cycling bouts: work at or above 0.6 × threshold power
+    raceDistancesM: [1609.344, 3000, 5000, 10000, 21097.5, 42195],
+    raceTolPct: 3, // a continuous run within ±3% of a standard distance ...
+    raceHrFrac: 0.97, // ... at a mean heart rate of 0.97 × LTHR or more is a race
+  },
+  compare: {
+    // like-for-like comparison levels; never across structure families
+    l1Days: 180, // L1: same pattern, same intensity, duration within ±durationTol, last 180 days; L2: without duration
+    l3Days: 365, // L3: same sport and structure family, last 365 days
+    durationTol: 0.3,
+    minPeers: 3,
   },
   nights: {
     sessionGapMin: 90,
@@ -151,8 +175,6 @@ export const defaultConfig = {
     sustainedFromM: 200, // efforts of 200 m or more need every second at or above ...
     recordMinKmh: 5, // ... max(your walk/run split, 5 km/h): no walking inside a record, slow joggers still get records
     windowMin: [1, 2, 3, 5, 6, 10, 12, 20, 30, 45, 60], // best mean speed and power windows (fatigue curve; 3, 6, 12 for critical speed)
-    peerDays: 120, // the latest run is compared with runs of the same structure and class in the last 120 days ...
-    peerDurationTol: 0.3, // ... within 30% of its length
   },
   structure: {
     // Structure detection (METHOD §4): bouts from the watch's interval steps, else from speed segmented at your

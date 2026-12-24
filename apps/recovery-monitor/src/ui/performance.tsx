@@ -1,10 +1,10 @@
 // Performance: how each run went and how running is changing. Descriptive only: what happened and how it compares,
 // never advice. Every number comes from analysis.performance; a card appears only when its data exists.
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type { Analysis } from '../engine/types';
-import type { Performance, RunPerf } from '../engine/performance';
+import type { Comparison, Performance, RunPerf } from '../engine/performance';
 import { CLASS_NAME, dayFromIso, fixed, fmtDate, fmtMonth, isoFromDay, plural, structureName } from './format';
-import { ClassTag, Icon, InfoTip } from './kit';
+import { ClassTag, Icon, InfoTip, LabelTag, Segmented } from './kit';
 import { Bars, TimeChart } from './charts';
 import type { Go } from './route';
 
@@ -78,8 +78,8 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
             <h3>
               {fmtDate(r.date, asOf)}, {r.time}
             </h3>
-            <ClassTag cls={r.cls} />
-            {r.structure ? <span className="tag">{structureName(r.structure)}</span> : r.runWalk && <span className="tag">Run–walk {r.runWalk.kind}</span>}
+            {r.label ? <LabelTag label={r.label} /> : <ClassTag cls={r.cls} />}
+            {!r.label && (r.structure ? <span className="tag">{structureName(r.structure)}</span> : r.runWalk && <span className="tag">Run–walk {r.runWalk.kind}</span>)}
             {isLatest && <span className="tag">Latest run</span>}
           </div>
         </div>
@@ -104,7 +104,7 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
         {r.speedSource !== 'samples' && <p className="foot">{r.speedSource === 'gps' ? 'Pace from the GPS route (no running-speed samples for this run).' : 'No speed data for this run: totals only.'}</p>}
       </section>
 
-      {isLatest && p.latest && p.latest.metrics.length > 0 && <Compare r={r} p={p} />}
+      {a.comparisons ? <Compare r={r} cmp={a.comparisons.find((x) => x.sessionId === r.sessionId) ?? null} /> : isLatest && p.latest && p.latest.metrics.length > 0 && <Compare r={r} cmp={p.latest} legacy />}
 
       {r.trace.min.length > 3 && <Traces r={r} />}
 
@@ -232,32 +232,41 @@ function Stat({ label, value, sub, tip }: { label: string; value: string; sub?: 
   );
 }
 
-function Compare({ r, p }: { r: RunPerf; p: Performance }) {
-  const L = p.latest!;
-  const label: Record<string, string> = { paceSecKm: 'Pace', hrAvg: 'Heart rate', efSpeed: 'Efficiency', efPower: 'Power per beat', decSpeed: 'Decoupling (size)' };
-  const fmt = (k: string, v: number) => (k === 'paceSecKm' ? `${pace(v)} /km` : k === 'hrAvg' ? `${Math.round(v)} bpm` : k === 'decSpeed' ? `${v.toFixed(1)}%` : v.toFixed(2));
-  const word = (k: string, m: { higherIsBetter: boolean }) => (k === 'paceSecKm' ? 'faster than' : k === 'hrAvg' ? 'lower than' : k === 'decSpeed' ? 'steadier than' : m.higherIsBetter ? 'higher than' : 'lower than');
+const CMP_LABEL: Record<string, string> = { paceSecKm: 'Pace', hrAvg: 'Heart rate', hrAtSpeed: 'Heart rate at this speed', efSpeed: 'Efficiency', efPower: 'Power per beat', decSpeed: 'Decoupling (size)', runPaceSecKm: 'Run-bout pace', runHr: 'Work-bout heart rate', hrDrop: 'Heart-rate drop in recoveries', minutes: 'Minutes', srpe: 'sRPE (effort × minutes)' };
+function Compare({ r, cmp, legacy }: { r: RunPerf; cmp: Comparison | null; legacy?: boolean }) {
+  const fmt = (k: string, v: number) => (k === 'paceSecKm' || k === 'runPaceSecKm' ? `${pace(v)} /km` : k === 'hrAvg' || k === 'hrAtSpeed' || k === 'runHr' || k === 'hrDrop' ? `${Math.round(v)} bpm` : k === 'decSpeed' ? `${v.toFixed(1)}%` : k === 'minutes' || k === 'srpe' ? `${Math.round(v)}` : v.toFixed(2));
+  const word = (k: string, m: { higherIsBetter: boolean }) => (k === 'paceSecKm' || k === 'runPaceSecKm' ? 'faster than' : k === 'hrAvg' || k === 'hrAtSpeed' || k === 'runHr' ? 'lower than' : k === 'decSpeed' ? 'steadier than' : m.higherIsBetter ? 'higher than' : 'lower than');
+  const kind = r.label ? `${(r.label.pattern ?? r.label.family).replace(/^run-walk/, 'run–walk')} ${r.label.intensity}` : r.structure ? `${structureName(r.structure).toLowerCase()}, ${CLASS_NAME[r.cls]?.toLowerCase()}` : CLASS_NAME[r.cls]?.toLowerCase();
+  const sub = !cmp || cmp.level === 'none'
+    ? `No comparable sessions yet: you have fewer than 3 earlier ${r.label ? (r.label.pattern ?? r.label.family).replace(/^run-walk/, 'run–walk') : 'similar'} runs. Runs are never compared across kinds.`
+    : legacy
+      ? `${plural(cmp.peers, 'earlier run')} in the last 4 months of the same kind (${kind}) and similar length.`
+      : cmp.level === 'L1'
+        ? `Compared with ${plural(cmp.peers, 'earlier run')} of the same kind (${kind}) and similar length (last 6 months).`
+        : cmp.level === 'L2'
+          ? `Compared with ${plural(cmp.peers, 'earlier run')} of the same kind (${kind}), any length (last 6 months): too few of similar length.`
+          : `Compared with ${plural(cmp.peers, 'earlier run')} of the same structure family, any pattern or intensity (last 12 months): too few of exactly this kind.`;
   return (
     <section className="card">
       <div className="card-head">
         <h3>Against similar runs</h3>
-        <p className="sub">
-          {plural(L.peers, 'earlier run')} in the last 4 months of the same kind ({r.structure ? `${structureName(r.structure).toLowerCase()}, ` : ''}{CLASS_NAME[r.cls]?.toLowerCase()}) and similar length.
-        </p>
+        <p className="sub">{sub}</p>
       </div>
-      <ul className="cmprows">
-        {L.metrics.map((m) => (
-          <li key={m.key}>
-            <b>{label[m.key] ?? m.key}</b>
-            <span className="num">
-              {fmt(m.key, m.value)} <span className="muted">· usual {fmt(m.key, m.peerMedian)}</span>
-            </span>
-            <span className="foot">
-              {word(m.key, m)} {Math.round(m.betterThanPct)}% of them
-            </span>
-          </li>
-        ))}
-      </ul>
+      {cmp && cmp.metrics.length > 0 && (
+        <ul className="cmprows">
+          {cmp.metrics.map((m) => (
+            <li key={m.key}>
+              <b>{CMP_LABEL[m.key] ?? m.key}</b>
+              <span className="num">
+                {fmt(m.key, m.value)} <span className="muted">· usual {fmt(m.key, m.peerMedian)}</span>
+              </span>
+              <span className="foot">
+                {word(m.key, m)} {Math.round(m.betterThanPct)}% of them
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -345,6 +354,7 @@ function Zones({ r, p, hrMax, lthr }: { r: RunPerf; p: Performance; hrMax: numbe
 export function Progress({ a }: { a: Analysis }) {
   const p = perf(a);
   const asOf = a.generatedFor.asOf;
+  const [fam, setFam] = useState('steady');
   const data = useMemo(() => {
     if (!p) return null;
     const wk = p.weeks.slice(-52);
@@ -423,16 +433,26 @@ export function Progress({ a }: { a: Analysis }) {
           )}
         </section>
       )}
-      {has((r) => r.easyPaceSecKm) && (
-        <section className="card">
-          <div className="card-head">
-            <h3>Easy runs: pace and heart rate</h3>
-            <p className="sub">Monthly median of steady easy runs.</p>
-          </div>
-          <TimeChart series={[{ name: 'Pace', points: line((r) => r.easyPaceSecKm), style: 'line-dots', color: 'var(--s1)', maxGap: 45 }]} unit="pace, min per km" yFmt={pace} invert xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Easy-run pace by month" />
-          <TimeChart series={[{ name: 'Heart rate', points: line((r) => r.easyHr), style: 'line-dots', color: 'var(--cls-hard)', maxGap: 45 }]} unit="bpm" decimals={0} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel="Easy-run heart rate by month" />
-        </section>
-      )}
+      {(() => {
+        // each kind of easy run on its own line: steady easy runs, and each run–walk pattern (run-bout pace and HR)
+        const fams = [...new Set(t.flatMap((r) => Object.keys(r.byFamily ?? {})))].sort((x, y) => (x === 'steady' ? -1 : y === 'steady' ? 1 : x.localeCompare(y)));
+        const sel = fams.includes(fam) ? fam : fams[0] ?? 'steady';
+        const famPace = (r: (typeof t)[number]) => (r.byFamily ? r.byFamily[sel]?.paceSecKm ?? NaN : r.easyPaceSecKm);
+        const famHr = (r: (typeof t)[number]) => (r.byFamily ? r.byFamily[sel]?.hr ?? NaN : r.easyHr);
+        if (!has(famPace)) return null;
+        const name = (k: string) => (k === 'steady' ? 'Steady easy' : k.replace(/^run-walk/, 'Run–walk'));
+        return (
+          <section className="card">
+            <div className="card-head">
+              <h3>Easy runs: pace and heart rate</h3>
+              <p className="sub">{sel === 'steady' ? 'Monthly median of steady easy runs.' : `Monthly median of easy ${name(sel).toLowerCase()} runs: pace and heart rate of the run bouts.`} Each kind of run is shown on its own; they are never mixed.</p>
+            </div>
+            {fams.length > 1 && <Segmented label="Kind of run" value={sel} onChange={setFam} items={fams.map((k) => ({ id: k, label: name(k) }))} />}
+            <TimeChart series={[{ name: 'Pace', points: line(famPace), style: 'line-dots', color: 'var(--s1)', maxGap: 45 }]} unit="pace, min per km" yFmt={pace} invert xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel={`${name(sel)} pace by month`} />
+            <TimeChart series={[{ name: 'Heart rate', points: line(famHr), style: 'line-dots', color: 'var(--cls-hard)', maxGap: 45 }]} unit="bpm" decimals={0} xTicks={mticks} xTickFmt={monthTick} xTipFmt={monthTip} ariaLabel={`${name(sel)} heart rate by month`} />
+          </section>
+        );
+      })()}
       {has((r) => r.decSpeed) && (
         <section className="card">
           <div className="card-head">
@@ -575,9 +595,17 @@ export function LatestRunCard({ a, go }: { a: Analysis; go: Go }) {
         <h3 id="lr-h">Latest run</h3>
         <button className="textbtn num" onClick={() => go({ section: 'performance', sub: 'run', id: String(r.workoutId) })}>
           {fmtDate(r.date, asOf)}
-          {r.runWalk ? ` · run–walk ${r.runWalk.kind}` : ''} <Icon name="chev" size={14} />
+          {!r.label && r.runWalk ? ` · run–walk ${r.runWalk.kind}` : ''} <Icon name="chev" size={14} />
         </button>
       </div>
+      {r.label && (
+        <div className="pad">
+          <LabelTag label={r.label} />
+          {p.latest && 'level' in p.latest && (
+            <p className="foot">{p.latest.level === 'none' ? 'No comparable earlier runs of this kind yet.' : `Against ${plural(p.latest.peers, 'earlier run')}: ${p.latest.levelText}.`}</p>
+          )}
+        </div>
+      )}
       <div className="lr-figs">
         {figs.map((f) => (
           <span key={f.u}>

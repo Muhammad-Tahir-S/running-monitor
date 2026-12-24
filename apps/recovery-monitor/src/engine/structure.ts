@@ -65,13 +65,13 @@ function boutStats(s: RunSeries, a: number, b: number, stopKmh: number) {
 
 /** Bouts from the watch's interval steps: a step is work when clearly faster than its neighbours (or, without speed,
  * when its heart rate is higher than theirs). */
-function boutsFromSteps(s: RunSeries, w: RawWorkout, c: Config): Bout[] | null {
+function boutsFromSteps(s: RunSeries, w: RawWorkout, c: Config, stop: number): Bout[] | null {
   const k = c.structure;
   const steps = w.steps.filter((x) => x.durationMin >= 0.25 && x.durationMin < 0.9 * w.durationMin).sort((x, y) => x.t - y.t);
   if (steps.length < k.minSteps) return null;
   const stats = steps.map((x) => {
     const a = Math.max(0, Math.floor(x.t - s.t0)), b = Math.min(s.L, Math.max(a, Math.floor(x.t2 - s.t0)));
-    const g = boutStats(s, a, b, k.split.stopKmh);
+    const g = boutStats(s, a, b, stop);
     return { a, b, kmh: Number.isFinite(x.speedKmh) ? x.speedKmh : g.kmh, hr: Number.isFinite(x.hrAvg) ? x.hrAvg : g.hr, hrMin: Number.isFinite(x.hrMin) ? x.hrMin : g.hrMin };
   });
   return stats.map((x, i) => {
@@ -85,8 +85,7 @@ function boutsFromSteps(s: RunSeries, w: RawWorkout, c: Config): Bout[] | null {
 
 /** Bouts from speed: seconds at or above the split are work, between the stop speed and the split recovery, below the
  * stop speed stopped (skipped: they neither form a bout nor break one). */
-function boutsFromSpeed(s: RunSeries, splitKmh: number, c: Config): Bout[] {
-  const stop = c.structure.split.stopKmh;
+function boutsFromSpeed(s: RunSeries, splitKmh: number, stop: number): Bout[] {
   const out: Bout[] = [];
   let cur: { kind: Bout['kind']; a: number; b: number } | null = null;
   for (let i = 0; i < s.L; i++) {
@@ -117,9 +116,10 @@ function mergeBouts(bouts: Bout[], minSec: number): Bout[] {
   return out;
 }
 
-export function detectStructure(s: RunSeries, w: RawWorkout, splitKmh: number, workIsEasy: (bout: Bout) => boolean, c: Config): Structure {
+/** `stopAt`: the stop threshold (km/h; for cycling power, W). Defaults to structure.split.stopKmh. */
+export function detectStructure(s: RunSeries, w: RawWorkout, splitKmh: number, workIsEasy: (bout: Bout) => boolean, c: Config, stopAt?: number): Structure {
   const k = c.structure;
-  const stop = k.split.stopKmh;
+  const stop = stopAt ?? k.split.stopKmh;
   const hasSpeed = s.speedSource !== 'none' && s.speed.length === s.L;
   const base = { cv30: NaN, trendPct: NaN, splitKmh };
   // continuous statistics on the core of the run: leading and trailing walking (warm-up, cool-down) left out
@@ -182,7 +182,7 @@ export function detectStructure(s: RunSeries, w: RawWorkout, splitKmh: number, w
   };
 
   if (w.steps?.length) {
-    const fromSteps = boutsFromSteps(s, w, c);
+    const fromSteps = boutsFromSteps(s, w, c, stop);
     if (fromSteps) {
       const r = intermittentOf(fromSteps, 'steps');
       if (r.ok) {
@@ -193,7 +193,7 @@ export function detectStructure(s: RunSeries, w: RawWorkout, splitKmh: number, w
   }
   let speedBouts: Bout[] = [];
   if (!bouts && hasSpeed) {
-    speedBouts = boutsFromSpeed(s, splitKmh, c);
+    speedBouts = boutsFromSpeed(s, splitKmh, stop);
     const r = intermittentOf(speedBouts, 'speed');
     if (r.ok) bouts = r.merged;
     source = 'speed';

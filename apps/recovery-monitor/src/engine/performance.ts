@@ -51,6 +51,8 @@ export interface RunPerf {
   /** detected structure (family, pattern, bouts) */
   structure: Omit<Structure, never>;
   splitKmh: number; // the walk/run split speed used
+  /** the session's label (sport / structure / intensity / duration) */
+  label?: import('./taxonomy').SessionLabel;
   tempC: number;
   humidity: number;
   elevM: number;
@@ -114,6 +116,8 @@ export interface VolumeRow {
 export interface TrendRow {
   month: string;
   runs: number;
+  /** per family: steady easy runs, and each run–walk pattern with at least 3 runs in the month (run-bout pace and HR) */
+  byFamily?: Record<string, { efSpeed: number; paceSecKm: number; hr: number; runs: number }>;
   efSpeed: number; // median, steady easy runs
   efPower: number;
   easyPaceSecKm: number;
@@ -125,11 +129,8 @@ export interface TrendRow {
   strideM: number;
 }
 
-export interface Comparison {
-  workoutId: number;
-  peers: number; // earlier runs of the same structure, class and similar length in the window
-  metrics: { key: string; value: number; peerMedian: number; betterThanPct: number; higherIsBetter: boolean }[];
-}
+export type { Comparison } from './compare';
+import type { Comparison } from './compare';
 
 /** Repeated run-then-walk steps from the watch's interval steps, any durations (at least 3 pairs). Kept for reference
  * and its tests; the engine detects structure in structure.ts (steps first, then speed). */
@@ -418,6 +419,7 @@ export function analyzePerformance(
       runWalk,
       structure: st,
       splitKmh: st.splitKmh,
+      ...(s.label ? { label: s.label } : {}),
       tempC: w.tempC,
       humidity: w.humidity,
       elevM: w.elevM,
@@ -511,11 +513,19 @@ export function analyzePerformance(
   const trends: TrendRow[] = [...byMonth.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([month, rs]) => {
-      const easy = rs.filter((r) => r.steady && r.cls === 'easy');
+      const isEasy = (r: RunPerf) => (r.label ? r.label.intensity === 'easy' : r.cls === 'easy');
+      const easy = rs.filter((r) => r.steady && isEasy(r));
+      const byFamily: NonNullable<TrendRow['byFamily']> = {};
+      if (easy.length) byFamily.steady = { efSpeed: med(easy.map((r) => r.efSpeed)), paceSecKm: med(easy.map((r) => r.paceSecKm)), hr: med(easy.map((r) => r.hrAvg)), runs: easy.length };
+      const rw = new Map<string, RunPerf[]>();
+      for (const r of rs) if (r.structure?.family === 'run-walk' && r.structure.pattern && isEasy(r)) (rw.get(r.structure.pattern) || rw.set(r.structure.pattern, []).get(r.structure.pattern)!).push(r);
+      for (const [k, xs] of rw)
+        if (xs.length >= 3) byFamily[k] = { efSpeed: med(xs.map((r) => (r.runPaceSecKm > 0 && r.runHr > 0 ? 1000 / r.runPaceSecKm * 60 / r.runHr : NaN))), paceSecKm: med(xs.map((r) => r.runPaceSecKm)), hr: med(xs.map((r) => r.runHr)), runs: xs.length };
       const durable = rs.filter((r) => r.steady && r.durationMin >= p.durabilityMin);
       return {
         month,
         runs: rs.length,
+        byFamily,
         efSpeed: med(easy.map((r) => r.efSpeed)),
         efPower: med(easy.map((r) => r.efPower)),
         easyPaceSecKm: med(easy.map((r) => r.paceSecKm)),
@@ -528,31 +538,8 @@ export function analyzePerformance(
       };
     });
 
-  // the latest run against earlier runs of the same class and similar length
-  let latest: Comparison | null = null;
-  const last = runs[runs.length - 1];
-  if (last) {
-    const lo = last.start - p.peerDays * 86400;
-    // never across structures: steady with steady, each run–walk pattern with its own pattern
-    const peers = runs.filter((r) => r !== last && r.start >= lo && r.start < last.start && r.cls === last.cls && familyKey(r.structure) === familyKey(last.structure) && Math.abs(r.durationMin - last.durationMin) <= p.peerDurationTol * last.durationMin);
-    const metric = (key: string, get: (r: RunPerf) => number, higherIsBetter: boolean) => {
-      const v = get(last), xs = peers.map(get).filter(Number.isFinite);
-      if (!Number.isFinite(v) || xs.length < 3) return null;
-      const better = xs.filter((x) => (higherIsBetter ? v > x : v < x)).length / xs.length;
-      return { key, value: v, peerMedian: median(xs), betterThanPct: better * 100, higherIsBetter };
-    };
-    latest = {
-      workoutId: last.workoutId,
-      peers: peers.length,
-      metrics: [
-        metric('paceSecKm', (r) => r.paceSecKm, false),
-        metric('hrAvg', (r) => r.hrAvg, false),
-        metric('efSpeed', (r) => r.efSpeed, true),
-        metric('efPower', (r) => r.efPower, true),
-        metric('decSpeed', (r) => Math.abs(r.decSpeed), false),
-      ].filter((x): x is NonNullable<typeof x> => !!x),
-    };
-  }
+  // the latest run's comparison is filled in by analyze (compare.ts)
+  const latest: Comparison | null = null;
 
   const lr = latestAnchors.lthr.run;
   return { runs, records, peakSpeed, mmp, fatigue, weeks, months, trends, latest, zoneEdgesLatest: hrZoneEdges(latestAnchors, 'run', c), zoneBasis: lr.confidence === 'low' || lr.confidence === 'default' ? 'lthr-estimated' : 'lthr' };

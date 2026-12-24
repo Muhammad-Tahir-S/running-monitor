@@ -44,6 +44,7 @@
   --cls-long: light-dark(oklch(0.58 0.09 200), oklch(0.72 0.08 200));
   --cls-hardlong: light-dark(oklch(0.52 0.14 320), oklch(0.72 0.12 320));
   --cls-easy: var(--text-3);
+  --cls-moderate: light-dark(oklch(0.6 0.1 75), oklch(0.78 0.1 78));
   --cls-other: var(--line-2);
   --cls-demanding: var(--cls-hard);
   --s1: var(--accent);
@@ -3042,4 +3043,11 @@ button.fig {
 .infotip-body b {
   font: 650 14px/20px var(--font);
   letter-spacing: 0;
+}
+
+.tag .lt-sport {
+  font-weight: 600;
+}
+.tag .lt-sep {
+  color: var(--text-3);
 }
