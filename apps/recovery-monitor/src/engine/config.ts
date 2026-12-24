@@ -258,11 +258,13 @@ export const defaultConfig = {
       // evidence, strongest first: Apple's running power (it is computed from speed, grade and weight, and the watch
       // leaves it out on seconds it does not trust), then the step cadence and stride, then the heart-rate response
       powerMatchSec: 1.5, // a power sample within 1.5 s of the speed sample (the watch writes them together)
-      powerCoverMin: 0.5, // the run "has power" when half its running samples (≥ powerRatioMinKmh) have one
+      powerCoverMin: 0.5, // the run "has power" when half its running samples (≥ powerRatioMinKmh) have one ...
+      powerLocalSec: 30, // ... but a sample's missing power contradicts it only when its running neighbours within ±30 s ...
+      powerLocalCoverMin: 0.9, // ... have power on at least 90% of samples; otherwise cadence, heart rate or duration decide
       powerRatioMinKmh: 7, // the run's watts per km/h: median over steady samples at or above 7 km/h ...
       powerSteadyPct: 10, // ... (both neighbours within 10%: power and speed are out of step while you speed up or slow down) ...
       powerRatioMinN: 20, // ... from at least 20 of them, else the median of your earlier runs' ratios
-      speedPerPowerMax: 1.4, // a sample more than 1.4 × the speed its power implies is contradicted (missing power too)
+      speedPerPowerMax: 1.4, // a sample more than 1.4 × the speed its power implies is contradicted
       powerSpikeRatio: 1.8, // a power second (at ≥ powerRatioMinKmh) more than 1.8 × what the kept speed implies is dropped (hills stay inside)
       stepCoverMin: 0.5, // step cadence needs step counts on half the span's seconds
       strideMaxM: 2.6, // speed ÷ cadence above 2.6 m per step is not running at that speed

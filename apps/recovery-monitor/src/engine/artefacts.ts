@@ -165,14 +165,38 @@ export function flagSamples(t: number[], v: number[], priorKmh: number, ev: Evid
   const check = new Uint8Array(n);
   if (!n) return { why, check };
   const hold = (i: number) => Math.min(gapSec, i + 1 < n ? t[i + 1] - t[i] : i > 0 ? t[i] - t[i - 1] : 1);
+  // suspect samples: above the prior, or a burst above the surrounding speed
+  const ctx = contextMedian(t, v, k.contextSec);
+  const above = (i: number) => v[i] > priorKmh;
+  const suspect = (i: number) => above(i) || (v[i] >= ctx[i] * k.burstRatio && v[i] - ctx[i] >= k.burstMinDiffKmh);
+  // missing power is evidence only where the watch wrote power on nearly every sample around it (round 4, I7): the
+  // share of the samples within ±powerLocalSec that are not suspect themselves and have power (prefix sums)
+  const pw = ev.power;
+  const nIdx = new Float64Array(n + 1), withP = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const r = suspect(i) ? 0 : 1;
+    nIdx[i + 1] = nIdx[i] + r;
+    withP[i + 1] = withP[i] + (r && pw && Number.isFinite(pw[i]) ? 1 : 0);
+  }
+  const localCover = new Float64Array(n);
+  for (let i = 0, la = 0, lb = 0; i < n; i++) {
+    while (t[la] < t[i] - k.powerLocalSec) la++;
+    while (lb < n && t[lb] <= t[i] + k.powerLocalSec) lb++;
+    const m = nIdx[lb] - nIdx[la];
+    localCover[i] = m > 0 ? (withP[lb] - withP[la]) / m : 0;
+  }
   // 1. power, per sample
   // the sample's power, or the next sample's (Apple's power trails a change of speed by about one sample)
   const powerVerdict = (i: number): Verdict => {
     if (!ev.hasPower || !ev.power || !(ev.wPerKmh! > 0)) return 'none';
-    const next = i + 1 < n && t[i + 1] - t[i] <= gapSec ? ev.power[i + 1] : NaN;
-    const p = Math.max(Number.isFinite(ev.power[i]) ? ev.power[i] : -Infinity, Number.isFinite(next) ? next : -Infinity);
-    if (!Number.isFinite(p)) return 'contradict';
-    return v[i] <= (p / ev.wPerKmh!) * k.speedPerPowerMax ? 'support' : 'contradict';
+    const pw = ev.power;
+    const next = i + 1 < n && t[i + 1] - t[i] <= gapSec ? pw[i + 1] : NaN;
+    const p = Math.max(Number.isFinite(pw[i]) ? pw[i] : -Infinity, Number.isFinite(next) ? next : -Infinity);
+    const missing = localCover[i] >= k.powerLocalCoverMin ? 'contradict' : 'none';
+    if (!Number.isFinite(p)) return missing;
+    if (v[i] <= (p / ev.wPerKmh!) * k.speedPerPowerMax) return 'support';
+    // only the next sample's power, and it does not back this one: as missing (the next sample may be slower)
+    return Number.isFinite(pw[i]) ? 'contradict' : missing;
   };
   // GPS on every sample: the route's fastest second within ±gpsWinSec/2 (the route is smoothed and lags)
   const g = ev.gpsKmh;
@@ -187,10 +211,6 @@ export function flagSamples(t: number[], v: number[], priorKmh: number, ev: Evid
     const r = gpsNear(t[i]);
     if (Number.isFinite(r) && v[i] > r * k.gpsMaxRatio && v[i] - r > k.gpsMinDiffKmh && powerVerdict(i) !== 'support') why[i] = 'gps';
   }
-  // suspect samples: above the prior, or a burst above the surrounding speed
-  const ctx = contextMedian(t, v, k.contextSec);
-  const above = (i: number) => v[i] > priorKmh;
-  const suspect = (i: number) => above(i) || (v[i] >= ctx[i] * k.burstRatio && v[i] - ctx[i] >= k.burstMinDiffKmh);
   // per-second evidence over [s0, s1)
   const cadenceOver = (s0: number, s1: number) => {
     const cad = ev.cadence;
@@ -222,35 +242,34 @@ export function flagSamples(t: number[], v: number[], priorKmh: number, ev: Evid
       for (let x = i; x <= b; x++) if (above(x)) return true;
       return false;
     })();
-    if (ev.hasPower) {
-      // 1. power decides, sample by sample
-      for (let x = i; x <= b; x++) {
-        if (why[x]) continue;
-        if (powerVerdict(x) === 'support') check[x] = CHECK_CORROBORATED;
-        else why[x] = 'power';
+    // 2. cadence and stride over the span; 3. heart rate (effort only: not for speed above the prior); with none, the
+    // span must last long enough
+    const cad = cadenceOver(s0, s1);
+    let verdict: Verdict = 'none', reason: ArtefactReason = 'uncorroborated';
+    if (Number.isFinite(cad)) {
+      const stride = vMean / 3.6 / (cad / 60);
+      verdict = cad >= c.performance.runCadenceSpm && stride <= k.strideMaxM ? 'support' : 'contradict';
+      reason = 'cadence';
+    } else if (!anyAbove) {
+      const pre = hrRange(s0 - k.hrPreSec, s0 + 1, Math.min, Infinity);
+      const post = hrRange(s0, s1 + k.hrResponseSec, Math.max, -Infinity);
+      if (Number.isFinite(pre) && Number.isFinite(post)) {
+        verdict = post - pre >= k.hrRiseBpm ? 'support' : 'contradict';
+        reason = 'hr';
       }
-    } else {
-      // 2. cadence and stride; 3. heart rate (effort only: not for speed above the prior)
-      const cad = cadenceOver(s0, s1);
-      let verdict: Verdict = 'none', reason: ArtefactReason = 'uncorroborated';
-      if (Number.isFinite(cad)) {
-        const stride = vMean / 3.6 / (cad / 60);
-        verdict = cad >= c.performance.runCadenceSpm && stride <= k.strideMaxM ? 'support' : 'contradict';
-        reason = 'cadence';
-      } else if (!anyAbove) {
-        const pre = hrRange(s0 - k.hrPreSec, s0 + 1, Math.min, Infinity);
-        const post = hrRange(s0, s1 + k.hrResponseSec, Math.max, -Infinity);
-        if (Number.isFinite(pre) && Number.isFinite(post)) {
-          verdict = post - pre >= k.hrRiseBpm ? 'support' : 'contradict';
-          reason = 'hr';
-        }
-      }
-      if (verdict === 'none') verdict = dur >= (anyAbove ? k.sustainSec : k.burstMinSec) ? 'none' : 'contradict';
-      for (let x = i; x <= b; x++) {
-        if (why[x]) continue;
-        if (verdict === 'contradict') why[x] = reason;
-        else check[x] = verdict === 'support' ? CHECK_CORROBORATED : CHECK_UNVERIFIED;
-      }
+    }
+    const fallback: Verdict = verdict === 'none' ? (dur >= (anyAbove ? k.sustainSec : k.burstMinSec) ? 'none' : 'contradict') : verdict;
+    for (let x = i; x <= b; x++) {
+      if (why[x]) continue;
+      // 1. power decides where it has a verdict, except that a clear cadence contradiction (walking cadence, or a
+      // stride too long for the speed) vetoes it: Apple's power is computed from speed, so their agreement is partly
+      // circular (round 4, I7)
+      const pv = powerVerdict(x);
+      if (reason === 'cadence' && verdict === 'contradict') why[x] = 'cadence';
+      else if (pv === 'support') check[x] = CHECK_CORROBORATED;
+      else if (pv === 'contradict') why[x] = 'power';
+      else if (fallback === 'contradict') why[x] = reason;
+      else check[x] = fallback === 'support' ? CHECK_CORROBORATED : CHECK_UNVERIFIED;
     }
     i = b;
   }
