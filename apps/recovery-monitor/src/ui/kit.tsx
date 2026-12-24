@@ -1,5 +1,6 @@
 // Small shared pieces: icons, tags, chips, segmented control, disclosure, sheet, toast, copy button.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import * as RSelect from '@radix-ui/react-select';
 import { CLASS_NAME, TIER_NAME, LEVEL_NAME, clsVar } from './format';
 
 type IconName =
@@ -210,6 +211,46 @@ export function Segmented<T extends string>({ items, value, onChange, label }: {
         </button>
       ))}
     </div>
+  );
+}
+
+/**
+ * A select built the way shadcn/ui builds its Select (Radix Select primitives: trigger, portal content, viewport, item
+ * with an indicator), styled with the app's own tokens instead of Tailwind (round 4). Touch, keyboard (type-ahead,
+ * arrows, Home/End, Escape) and screen readers come from Radix; the list sits in a portal so it is never clipped.
+ */
+export function Select<T extends string>({ value, onChange, items, label, className }: { value: T; onChange: (v: T) => void; items: { id: T; label: ReactNode; text?: string }[]; label: string; className?: string }) {
+  return (
+    <RSelect.Root value={value} onValueChange={(v) => onChange(v as T)}>
+      <RSelect.Trigger className={`sel-trigger${className ? ' ' + className : ''}`} aria-label={label}>
+        <span className="sel-value">
+          <RSelect.Value />
+        </span>
+        <RSelect.Icon className="sel-icon">
+          <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </RSelect.Icon>
+      </RSelect.Trigger>
+      <RSelect.Portal>
+        <RSelect.Content className="sel-content" position="popper" sideOffset={4} collisionPadding={12}>
+          <RSelect.ScrollUpButton className="sel-scroll">▲</RSelect.ScrollUpButton>
+          <RSelect.Viewport className="sel-viewport">
+            {items.map((it) => (
+              <RSelect.Item key={it.id} value={it.id} className="sel-item" textValue={it.text}>
+                <RSelect.ItemText>{it.label}</RSelect.ItemText>
+                <RSelect.ItemIndicator className="sel-check">
+                  <svg viewBox="0 0 24 24" width={14} height={14} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m5 12 5 5 9-10" />
+                  </svg>
+                </RSelect.ItemIndicator>
+              </RSelect.Item>
+            ))}
+          </RSelect.Viewport>
+          <RSelect.ScrollDownButton className="sel-scroll">▼</RSelect.ScrollDownButton>
+        </RSelect.Content>
+      </RSelect.Portal>
+    </RSelect.Root>
   );
 }
 

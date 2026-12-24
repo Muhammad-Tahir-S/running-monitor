@@ -168,19 +168,41 @@ export function useScrub(n: number, pxOf: (i: number) => number, W: number, labe
   return { active: a, props, readoutId };
 }
 
-const SCRUB_HINT = 'Touch and drag for values';
+const SCRUB_HINT = 'Drag across for values';
 const SCRUB_HINT_KEYS = 'No value selected. Left and right arrow keys step through the values.';
 
-/** Frame shared by every chart: unit caption, readout line, plot, "Show as table". */
-function Frame(props: { unit: string; readout: ReactNode; readoutId?: string; children: ReactNode; table?: { head: string[]; rows: (string | number)[][] }; wrapRef: RefObject<HTMLDivElement> }) {
+export interface LegendItem {
+  name: string;
+  kind: 'dot' | 'line' | 'dash' | 'band';
+  color?: string;
+  big?: boolean;
+}
+/** A compact key in the chart's top line (round 4): what each mark is, so no mark is unexplained. */
+export function ChartLegend({ items }: { items: LegendItem[] }) {
+  return (
+    <span className="chart-legend">
+      {items.map((it) => (
+        <span key={it.name}>
+          <i className={`lg-${it.kind}${it.big ? ' big' : ''}`} style={{ color: it.color ?? 'var(--s1)' }} aria-hidden="true" />
+          {it.name}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** Frame shared by every chart: unit caption (and key), a one-line readout of fixed height (so scrubbing never moves the
+ * layout; round 4), plot, "Show as table". */
+function Frame(props: { unit: string; readout: ReactNode; readoutId?: string; children: ReactNode; table?: { head: string[]; rows: (string | number)[][] }; wrapRef: RefObject<HTMLDivElement>; legend?: LegendItem[] }) {
   const [showTable, setShowTable] = useState(false);
   return (
     <div className="chart" ref={props.wrapRef}>
       <div className="chart-top">
         <span className="chart-unit">{props.unit}</span>
-        <span className="chart-readout" id={props.readoutId} aria-live="polite">
-          {props.readout}
-        </span>
+        {props.legend && <ChartLegend items={props.legend} />}
+      </div>
+      <div className="chart-readout" id={props.readoutId} aria-live="polite">
+        {props.readout}
       </div>
       {props.children}
       {props.table && (
@@ -251,6 +273,9 @@ export function TimeChart(props: {
   invert?: boolean; // larger values lower (pace: faster is higher)
   /** faint vertical bands (e.g. luteal days), x in the chart's units */
   bands?: { x0: number; x1: number; color: string }[];
+  /** a key in the top line; with one, reference lines are named there and not in the plot */
+  legend?: LegendItem[];
+  yTicks?: number;
 }) {
   const { series, decimals = 1 } = props;
   const wrap = useRef<HTMLDivElement>(null);
@@ -265,7 +290,9 @@ export function TimeChart(props: {
   const pad = (y1 - y0) * 0.08 || 1;
   y0 -= pad;
   y1 += pad;
-  const sx = (x: number) => L + ((x - x0) / (x1 - x0)) * (W - L - R);
+  // dots keep clear of the plot's edges, so the first and last are drawn whole (round 4)
+  const P = series.some((s) => (s.style ?? 'line') !== 'line') ? Math.max(6, ...series.map((s) => (s.r ?? 3) + 2)) : 0;
+  const sx = (x: number) => L + P + ((x - x0) / (x1 - x0)) * (W - L - R - 2 * P);
   const sy = (y: number) => T + (props.invert ? (y - y0) / (y1 - y0) : 1 - (y - y0) / (y1 - y0)) * (H - T - B);
   const yf = props.yFmt ?? ((v: number) => v.toFixed(decimals));
   const clipId = useId();
@@ -285,7 +312,7 @@ export function TimeChart(props: {
         No data in this range yet.
       </div>
     );
-  const yt = niceTicks(y0, y1, 4);
+  const yt = niceTicks(y0, y1, props.yTicks ?? 4);
   const xt = thinTicks((props.xTicks ?? niceTicks(x0, x1, W < 420 ? 3 : 5)).filter((x) => x >= x0 && x <= x1), sx, 44);
   /** The solid line, and a dashed connector across each gap (a missing value, or more than maxGap between points), so
    * a break is shown on purpose rather than as a line that simply stops. */
@@ -342,7 +369,7 @@ export function TimeChart(props: {
     })]),
   };
   return (
-    <Frame unit={props.unit} readout={readout} readoutId={readoutId} table={table} wrapRef={wrap}>
+    <Frame unit={props.unit} readout={readout} readoutId={readoutId} table={table} wrapRef={wrap} legend={props.legend}>
       <svg viewBox={`0 0 ${W} ${H}`} {...scrub}>
         <defs>
           <clipPath id={clipId}>
@@ -354,8 +381,8 @@ export function TimeChart(props: {
           .map((b, i) => (
             <rect key={`vb${i}`} x={sx(Math.max(x0, b.x0))} width={Math.max(1, sx(Math.min(x1, b.x1)) - sx(Math.max(x0, b.x0)))} y={T} height={H - T - B} fill={b.color} opacity={0.12} />
           ))}
-        {props.band && <rect x={L} width={W - L - R} y={sy(props.band.hi)} height={Math.max(0, sy(props.band.lo) - sy(props.band.hi))} className="band" />}
-        {props.band?.label && (
+        {props.band && <rect x={L} width={W - L - R} y={Math.min(sy(props.band.hi), sy(props.band.lo))} height={Math.abs(sy(props.band.lo) - sy(props.band.hi))} className="band" />}
+        {props.band?.label && !props.legend && (
           <text x={W - R - 2} y={Math.max(T + 9, sy(props.band.hi) - 4)} className="ref-label" textAnchor="end">
             {props.band.label}
           </text>
@@ -377,9 +404,11 @@ export function TimeChart(props: {
         {(props.refs ?? []).map((r) => (
           <g key={r.label}>
             <line x1={L} x2={W - R} y1={sy(r.y)} y2={sy(r.y)} className="ref" />
-            <text x={W - R - 2} y={Math.max(T + 9, sy(r.y) - 4)} className="ref-label" textAnchor="end">
-              {r.label}
-            </text>
+            {!props.legend && (
+              <text x={W - R - 2} y={Math.max(T + 9, sy(r.y) - 4)} className="ref-label" textAnchor="end">
+                {r.label}
+              </text>
+            )}
           </g>
         ))}
         <g clipPath={`url(#${clipId})`}>

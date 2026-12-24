@@ -4,12 +4,13 @@ import { useMemo, useState } from 'react';
 import type { Analysis } from '../engine/types';
 import type { Comparison, Performance, RunPerf } from '../engine/performance';
 import { CLASS_NAME, dayFromIso, fixed, fmtDate, fmtMonth, isoFromDay, plural, structureName } from './format';
-import { ClassTag, Icon, InfoTip, LabelTag, Segmented } from './kit';
+import { ClassTag, Icon, InfoTip, LabelTag, Segmented, Select } from './kit';
 import { Bars, TimeChart } from './charts';
 import type { Go } from './route';
 import { RateSession } from './profile';
 import { COMPARE_METRICS, compareRun, defaultLevel, searchRuns, type CompareLevel } from '../engine/runcompare';
 import { defaultConfig } from '../engine/config';
+import { quantile } from '../engine/stats';
 
 const COUZENS_DEC = 'http://alancouzens.blogspot.com/2009/10/science-of-decoupling.html';
 const COUZENS_EF = 'https://alancouzens.com/blog/kona_conditions.html';
@@ -63,13 +64,13 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
         <button className="iconbtn" aria-label="Earlier run" disabled={idx <= 0} onClick={() => pick(idx - 1)}>
           <Icon name="back" />
         </button>
-        <select aria-label="Choose a run" value={r.workoutId} onChange={(e) => go({ section: 'performance', sub: 'run', id: e.target.value })}>
-          {(recent.includes(r) ? recent : [r, ...recent]).map((x) => (
-            <option key={x.workoutId} value={x.workoutId}>
-              {fmtDate(x.date, asOf)} · {fixed(x.distKm, 2)} km{x.structure ? ` · ${structureName(x.structure)}` : x.runWalk ? ` · ${x.runWalk.kind}` : ''}
-            </option>
-          ))}
-        </select>
+        <Select
+          className="grow"
+          label="Choose a run"
+          value={String(r.workoutId)}
+          onChange={(v) => go({ section: 'performance', sub: 'run', id: v })}
+          items={(recent.includes(r) ? recent : [r, ...recent]).map((x) => ({ id: String(x.workoutId), label: `${fmtDate(x.date, asOf)} · ${fixed(x.distKm, 2)} km${x.structure ? ` · ${structureName(x.structure)}` : x.runWalk ? ` · ${x.runWalk.kind}` : ''}` }))}
+        />
         <button className="iconbtn" aria-label="Later run" disabled={idx >= runs.length - 1} onClick={() => pick(idx + 1)}>
           <Icon name="chev" />
         </button>
@@ -88,19 +89,18 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
         </div>
         <div className="statgrid">
           <Stat label="Distance" value={`${fixed(r.distKm, 2)} km`} />
-          <Stat label="Time" value={clock(r.durationMin * 60)} sub={r.movingMin > 0 ? `${clock(r.movingMin * 60)} moving (walks included)` : undefined} />
-          {r.runningMin !== undefined && r.runningMin > 0 && <Stat label="Running time" value={clock(r.runningMin * 60)} sub="at or above your walk/run split" />}
-          <Stat label={r.runningMin !== undefined ? 'Running pace' : 'Pace'} value={`${pace(r.paceSecKm)} /km`} sub={Number.isFinite(kmhOf(r.paceSecKm)) ? `${fixed(kmhOf(r.paceSecKm), 1)} km/h${r.movingPaceSecKm !== undefined && Math.abs(r.movingPaceSecKm - r.paceSecKm) >= 1 ? ` · ${pace(r.movingPaceSecKm)} /km with walks` : ''}` : undefined} />
-          <Stat label="Heart rate" value={Number.isFinite(r.hrAvg) ? `${Math.round(r.hrAvg)} bpm` : ''} sub={`${r.runningMin !== undefined ? 'while running' : ''}${Number.isFinite(r.hrMax) ? `${r.runningMin !== undefined ? ' · ' : ''}max ${Math.round(r.hrMax)}` : ''}` || undefined} />
+          <Stat label="Time" value={clock(r.durationMin * 60)} sub={r.runningMin ? `${clock(r.runningMin * 60)} running` : r.movingMin > 0 ? `${clock(r.movingMin * 60)} moving` : undefined} />
+          <Stat label="Pace" value={`${pace(r.paceSecKm)} /km`} sub={Number.isFinite(kmhOf(r.paceSecKm)) ? `${fixed(kmhOf(r.paceSecKm), 1)} km/h` : undefined} tip={r.runningMin !== undefined ? 'run' : undefined} />
+          <Stat label="Heart rate" value={Number.isFinite(r.hrAvg) ? `${Math.round(r.hrAvg)} bpm` : ''} sub={Number.isFinite(r.hrMax) ? `max ${Math.round(r.hrMax)}` : undefined} />
           {r.structure && (r.structure.family === 'run-walk' || r.structure.family === 'intervals') && (
             <>
               <Stat label={r.structure.family === 'run-walk' ? 'Run pace' : 'Rep pace'} value={Number.isFinite(r.runPaceSecKm) ? `${pace(r.runPaceSecKm)} /km` : ''} sub={Number.isFinite(kmhOf(r.runPaceSecKm)) ? `${fixed(kmhOf(r.runPaceSecKm), 1)} km/h` : undefined} />
               <Stat label={r.structure.family === 'run-walk' ? 'Run HR' : 'Rep HR'} value={Number.isFinite(r.runHr) ? `${Math.round(r.runHr)} bpm` : ''} />
             </>
           )}
-          <Stat label="Power" value={Number.isFinite(r.powerW) ? `${Math.round(r.powerW)} W` : ''} sub={r.runningMin !== undefined ? 'while running' : undefined} />
-          <Stat label="Efficiency" value={Number.isFinite(r.efSpeed) ? fixed(r.efSpeed, 2) : ''} sub="metres per beat" tip="ef" />
-          <Stat label="Decoupling" value={Number.isFinite(r.decSpeed) ? `${r.decSpeed >= 0 ? '+' : '−'}${Math.abs(r.decSpeed).toFixed(1)}%` : ''} sub={r.steady ? 'steady run' : r.structure ? `${structureName(r.structure).toLowerCase()}: read with care` : 'not steady'} tip="dec" />
+          <Stat label="Power" value={Number.isFinite(r.powerW) ? `${Math.round(r.powerW)} W` : ''} />
+          <Stat label="Efficiency" value={Number.isFinite(r.efSpeed) ? fixed(r.efSpeed, 2) : ''} sub="m per beat" tip="ef" />
+          <Stat label="Decoupling" value={Number.isFinite(r.decSpeed) ? `${r.decSpeed >= 0 ? '+' : '−'}${Math.abs(r.decSpeed).toFixed(1)}%` : ''} sub={r.steady ? 'steady' : 'not steady'} tip="dec" />
           <Stat label="Elevation gain" value={Number.isFinite(r.elevM) ? `${Math.round(r.elevM)} m` : ''} />
           <Stat label="Weather" value={Number.isFinite(r.tempC) ? `${Math.round(r.tempC)} °C` : ''} sub={Number.isFinite(r.humidity) ? `${Math.round(r.humidity)}% humidity` : undefined} />
           <Stat label="Energy" value={Number.isFinite(r.kcal) ? `${Math.round(r.kcal)} kcal` : ''} />
@@ -113,7 +113,7 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
             </p>
           ) : null;
         })()}
-        {r.speedSource !== 'samples' && <p className="foot">{r.speedSource === 'gps' ? 'Pace from the GPS route (no running-speed samples for this run).' : 'No speed data for this run: totals only.'}</p>}
+        {r.speedSource !== 'samples' && <p className="foot">{r.speedSource === 'gps' ? 'Pace from GPS route' : 'No speed data: totals only'}</p>}
       </section>
 
       {a.comparisons ? <Compare r={r} cmp={a.comparisons.find((x) => x.sessionId === r.sessionId) ?? null} /> : isLatest && p.latest && p.latest.metrics.length > 0 && <Compare r={r} cmp={p.latest} legacy />}
@@ -157,7 +157,7 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
           <div className="card-head pad">
             <h3>Run–walk: {plural(r.runWalk.pairs, 'piece')}</h3>
             <p className="sub">
-              Run pieces at {pace(r.runWalk.runPaceSecKm)} /km and {Math.round(r.runWalk.runHr)} bpm on average. Heart rate falls {Math.round(r.runWalk.hrDrop)} bpm on each walk (run average to the walk's lowest).
+              Run {pace(r.runWalk.runPaceSecKm)} /km · {Math.round(r.runWalk.runHr)} bpm · −{Math.round(r.runWalk.hrDrop)} bpm per walk
             </p>
           </div>
           <div className="table-wrap">
@@ -206,7 +206,7 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
         <section className="card">
           <div className="card-head">
             <h3>Best efforts in this run</h3>
-            {records.length > 0 && <p className="sub">Records set in this run: {records.map((x) => x.label).join(', ')}.</p>}
+            {records.length > 0 && <p className="sub">Records: {records.map((x) => x.label).join(', ')}</p>}
           </div>
           <div className="statgrid">
             {p.records
@@ -221,12 +221,17 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
   );
 }
 
-function Stat({ label, value, sub, tip }: { label: string; value: string; sub?: string; tip?: 'ef' | 'dec' }) {
+function Stat({ label, value, sub, tip }: { label: string; value: string; sub?: string; tip?: 'ef' | 'dec' | 'run' }) {
   if (!value) return null;
   return (
     <div>
       <span>
         {label}
+        {tip === 'run' && (
+          <InfoTip title="Running seconds">
+            Pace, heart rate and power use running seconds only: step cadence at or above your walk/run split (speed where the watch counted no steps). Walk breaks and stops are left out.
+          </InfoTip>
+        )}
         {tip === 'ef' && (
           <InfoTip title="Efficiency factor" href={COUZENS_EF} source="Couzens, Kona conditions">
             Speed in metres per minute divided by heart rate, on running seconds (walk breaks and stops left out). Compare it only between similar efforts: heat and hills lower it without any loss of fitness.
@@ -249,15 +254,16 @@ function Compare({ r, cmp, legacy }: { r: RunPerf; cmp: Comparison | null; legac
   const fmt = (k: string, v: number) => (k === 'paceSecKm' || k === 'runPaceSecKm' ? `${pace(v)} /km` : k === 'hrAvg' || k === 'hrAtSpeed' || k === 'runHr' || k === 'hrDrop' ? `${Math.round(v)} bpm` : k === 'decSpeed' ? `${v.toFixed(1)}%` : k === 'minutes' || k === 'srpe' ? `${Math.round(v)}` : v.toFixed(2));
   const word = (k: string, m: { higherIsBetter: boolean }) => (k === 'paceSecKm' || k === 'runPaceSecKm' ? 'faster than' : k === 'hrAvg' || k === 'hrAtSpeed' || k === 'runHr' ? 'lower than' : k === 'decSpeed' ? 'steadier than' : m.higherIsBetter ? 'higher than' : 'lower than');
   const kind = r.label ? `${(r.label.pattern ?? r.label.family).replace(/^run-walk/, 'run–walk')} ${r.label.intensity}` : r.structure ? `${structureName(r.structure).toLowerCase()}, ${CLASS_NAME[r.cls]?.toLowerCase()}` : CLASS_NAME[r.cls]?.toLowerCase();
+  const n = cmp ? plural(cmp.peers, 'earlier run') : '';
   const sub = !cmp || cmp.level === 'none'
-    ? `No comparable sessions yet: you have fewer than 3 earlier ${r.label ? (r.label.pattern ?? r.label.family).replace(/^run-walk/, 'run–walk') : 'similar'} runs. Runs are never compared across kinds.`
+    ? 'Fewer than 3 earlier runs of this kind.'
     : legacy
-      ? `${plural(cmp.peers, 'earlier run')} in the last 4 months of the same kind (${kind}) and similar length.`
+      ? `${n} · ${kind} · similar length · 4 mo`
       : cmp.level === 'L1'
-        ? `Compared with ${plural(cmp.peers, 'earlier run')} of the same kind (${kind}) and similar length (last 6 months).`
+        ? `${n} · ${kind} · similar length · 6 mo`
         : cmp.level === 'L2'
-          ? `Compared with ${plural(cmp.peers, 'earlier run')} of the same kind (${kind}), any length (last 6 months): too few of similar length.`
-          : `Compared with ${plural(cmp.peers, 'earlier run')} of the same structure family, any pattern or intensity (last 12 months): too few of exactly this kind.`;
+          ? `${n} · ${kind} · any length · 6 mo`
+          : `${n} · same structure · 12 mo`;
   return (
     <section className="card">
       <div className="card-head">
@@ -273,7 +279,7 @@ function Compare({ r, cmp, legacy }: { r: RunPerf; cmp: Comparison | null; legac
                 {fmt(m.key, m.value)} <span className="muted">· usual {fmt(m.key, m.peerMedian)}</span>
               </span>
               <span className="foot">
-                {word(m.key, m)} {Math.round(m.betterThanPct)}% of them
+                {word(m.key, m)} {Math.round(m.betterThanPct)}%
               </span>
             </li>
           ))}
@@ -340,11 +346,7 @@ function Zones({ r, p, hrMax, lthr }: { r: RunPerf; p: Performance; hrMax: numbe
       <div className="card-head">
         <h3>Time by heart rate</h3>
         <p className="sub">
-          {p.zoneEdgesLatest
-            ? p.zoneBasis === 'lthr-estimated'
-              ? `Zones from your threshold heart rate, estimated (LTHR ${Math.round(lthr ?? NaN)} bpm, Friel); bands shown at today's values.`
-              : `Zones from your threshold heart rate (LTHR ${Math.round(lthr ?? NaN)} bpm, Friel); bands shown at today's values.`
-            : `Bands are 60, 70, 80 and 90% of your max heart rate (${Math.round(hrMax)} bpm).`}
+          {p.zoneEdgesLatest ? `From LTHR ${Math.round(lthr ?? NaN)} bpm${p.zoneBasis === 'lthr-estimated' ? ' (estimated)' : ''}, Friel` : `60–90% of max HR (${Math.round(hrMax)} bpm)`}
         </p>
       </div>
       <div className="zonebar" role="img" aria-label={names.map((n, i) => `${n} bpm ${Math.round((100 * r.zonesSec[i]) / total)}%`).join(', ')}>
@@ -364,12 +366,23 @@ function Zones({ r, p, hrMax, lthr }: { r: RunPerf; p: Performance; hrMax: numbe
 
 /* ───────────────────────── Compare ───────────────────────── */
 const LEVEL_NAME: Record<CompareLevel, string> = { L1: 'Similar length', L2: 'Any length', L3: 'Any pattern' };
-const LEVEL_HELP: Record<CompareLevel, string> = {
-  L1: 'same structure and pattern, same intensity, within ±{tol}% of its minutes',
-  L2: 'same structure and pattern, same intensity, any length',
-  L3: 'same structure, any pattern or intensity',
-};
+const LEVEL_HELP: Record<CompareLevel, string> = { L1: 'same kind, ±{tol}% length', L2: 'same kind, any length', L3: 'same structure' };
 const windowName = (d: number) => (d % 365 === 0 ? `${d / 365} yr` : `${Math.round(d / 30)} mo`);
+const SHORT_LABEL: Record<string, string> = { hrDrop: 'HR drop (recoveries)', efPower: 'Power per beat', vo: 'Bounce' };
+const decOf = (key: string) => (key === 'efSpeed' || key === 'efPower' || key === 'stride' ? 2 : key === 'speed' || key === 'decSpeed' || key === 'vo' ? 1 : 0);
+type SortKey = 'metric' | 'value' | 'median' | 'pct';
+const describeRun = (x: RunPerf) => `${x.structure ? structureName(x.structure) : ''} ${x.label?.intensity ?? x.cls}`;
+/** The first day of each month in [d0, d1] (chart ticks). */
+const monthStarts = (d0: number, d1: number) => {
+  const out: number[] = [];
+  const s = isoFromDay(Math.floor(d0));
+  for (let y = +s.slice(0, 4), m = +s.slice(5, 7); ; m === 12 ? ((m = 1), y++) : m++) {
+    const d = dayFromIso(`${y}-${String(m).padStart(2, '0')}-01`);
+    if (d > d1) break;
+    if (d >= d0) out.push(d);
+  }
+  return out;
+};
 
 /** One run against earlier runs of the same type: each metric over time, its percentile and the peers' median. */
 export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
@@ -387,118 +400,153 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
   const [win, setWin] = useState<number>(c.compare.l1Days);
   const [metric, setMetric] = useState('pace');
   const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
   // the default level is the closest with enough peers in the chosen window
   const autoLevel = useMemo(() => (r ? defaultLevel(r, runs, c, win) : 'L1'), [r, runs, c, win]);
   const lv: CompareLevel = level ?? autoLevel;
   const res = useMemo(() => (r ? compareRun(r, runs, lv, win, c) : null), [r, runs, lv, win, c]);
-  const describe = (x: RunPerf) => `${x.structure ? structureName(x.structure) : ''} ${x.label?.intensity ?? x.cls}`;
-  const found = useMemo(() => searchRuns(runs, query, describe), [runs, query]);
+  const found = useMemo(() => searchRuns(runs, query, describeRun), [runs, query]);
   if (!p || !r || !res) return <Empty text="Compare appears once the export has running workouts." />;
   const asOf = a.generatedFor.asOf;
   const m = res.metrics.find((x) => x.key === metric) ?? res.metrics[0];
   const def = COMPARE_METRICS.find((x) => x.key === m?.key);
   const isPace = def?.key === 'pace';
-  const dec = def?.key === 'efSpeed' || def?.key === 'efPower' || def?.key === 'stride' ? 2 : def?.key === 'speed' || def?.key === 'decSpeed' || def?.key === 'vo' ? 1 : 0;
+  const dec = decOf(def?.key ?? '');
   const fmt = (v: number) => (isPace ? pace(v) : fixed(v, dec));
   const byX = new Map((m?.series ?? []).map((x) => [x.start / 86400, x]));
   const PICK_MAX = 200;
   const shown = found.slice(0, PICK_MAX);
   const pickRun = (wid: string) => go({ section: 'performance', sub: 'compare', id: wid });
   const pct = (x: number) => `${Math.round(x)}%`;
+  const label = (k: string) => SHORT_LABEL[k] ?? COMPARE_METRICS.find((d) => d.key === k)?.label ?? k;
+  const others = (m?.series ?? []).filter((x) => !x.target).map((x) => x.value).filter(Number.isFinite);
+  const iqr = others.length >= 4 ? { lo: quantile(others, 0.25), hi: quantile(others, 0.75) } : undefined;
+  const xs = (m?.series ?? []).map((x) => x.start / 86400);
+  const ticks = xs.length ? monthStarts(Math.min(...xs), Math.max(...xs)) : [];
+  const step = Math.max(1, Math.ceil(ticks.length / 4));
+  const rows = [...res.metrics];
+  if (sort) {
+    const val = (x: (typeof rows)[number]) => (sort.key === 'metric' ? label(x.key) : sort.key === 'value' ? x.value : sort.key === 'median' ? (x.n ? x.peerMedian : NaN) : x.n ? x.percentile : NaN);
+    rows.sort((x, y) => {
+      const u = val(x), v = val(y);
+      if (typeof u === 'string' || typeof v === 'string') return String(u).localeCompare(String(v)) * sort.dir;
+      if (!Number.isFinite(u)) return 1;
+      if (!Number.isFinite(v)) return -1;
+      return (u - v) * sort.dir;
+    });
+  }
+  const head = (key: SortKey, text: string, num: boolean) => {
+    const on = sort?.key === key;
+    return (
+      <th className={num ? 'num' : ''} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+        <button type="button" className={`sortbtn${on ? ' on' : ''}`} onClick={() => setSort(on && sort!.dir === -1 ? null : { key, dir: on ? -1 : key === 'metric' ? 1 : -1 })}>
+          {text}
+          <span className="sort-ind" aria-hidden="true">{on ? (sort!.dir === 1 ? '▲' : '▼') : '↕'}</span>
+        </button>
+      </th>
+    );
+  };
   return (
     <div className="stack">
       <div className="runpick">
-        <input type="search" aria-label="Search runs by date, distance or type" placeholder="Search runs: 2025-11, 5 km, run–walk…" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <select aria-label="Choose a run to compare" value={r.workoutId} onChange={(e) => pickRun(e.target.value)}>
-          {(shown.includes(r) ? shown : [r, ...shown]).map((x) => (
-            <option key={x.workoutId} value={x.workoutId}>
-              {fmtDate(x.date, asOf)} · {fixed(x.distKm, 2)} km{x.structure ? ` · ${structureName(x.structure)}` : ''}
-            </option>
-          ))}
-        </select>
-        <span className="muted foot">{found.length > PICK_MAX ? `Showing the newest ${PICK_MAX} of ${found.length} runs; search to narrow them.` : `${plural(found.length, 'run')}${query ? ' found' : ''}.`}</span>
+        <input type="search" aria-label="Search runs by date, distance or type" placeholder="Search runs" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <Select
+          className="grow"
+          label="Choose a run to compare"
+          value={String(r.workoutId)}
+          onChange={pickRun}
+          items={(shown.includes(r) ? shown : [r, ...shown]).map((x) => ({ id: String(x.workoutId), label: `${fmtDate(x.date, asOf)} · ${fixed(x.distKm, 2)} km${x.structure ? ` · ${structureName(x.structure)}` : ''}` }))}
+        />
+        <span className="muted foot">{found.length > PICK_MAX ? `Newest ${PICK_MAX} of ${found.length}` : plural(found.length, 'run')}</span>
       </div>
       <section className="card">
         <div className="card-head">
-          <h3>Against runs like it</h3>
-          <div className="rowline wrap">{r.label ? <LabelTag label={r.label} /> : <ClassTag cls={r.cls} />}</div>
-          <p className="sub">
-            {res.peers.length ? `${plural(res.peers.length, 'earlier run')}: ${LEVEL_HELP[lv].replace('{tol}', String(Math.round(c.compare.durationTol * 100)))}, in the ${windowName(win)} before it.` : `No earlier runs of this type in the ${windowName(win)} before it. Widen the comparison below.`}
-          </p>
+          <div className="rowline wrap">
+            <h3>Against runs like it</h3>
+            {r.label ? <LabelTag label={r.label} /> : <ClassTag cls={r.cls} />}
+          </div>
+          <p className="sub">{res.peers.length ? `${plural(res.peers.length, 'earlier run')} · ${LEVEL_HELP[lv].replace('{tol}', String(Math.round(c.compare.durationTol * 100)))} · ${windowName(win)}` : `None in the ${windowName(win)} before it: widen below`}</p>
         </div>
         <div className="cmp-controls">
           <Segmented label="Which runs count as alike" value={lv} onChange={(v) => setLevel(v)} items={(['L1', 'L2', 'L3'] as const).map((k) => ({ id: k, label: LEVEL_NAME[k] }))} />
           <Segmented label="How far back" value={String(win)} onChange={(v) => setWin(Number(v))} items={c.compare.windowDays.map((d) => ({ id: String(d), label: windowName(d) }))} />
-          <label className="cmp-metric">
-            <span className="muted foot">Metric</span>
-            <select aria-label="Metric" value={m?.key ?? ''} onChange={(e) => setMetric(e.target.value)}>
-              {res.metrics.map((x) => (
-                <option key={x.key} value={x.key}>
-                  {COMPARE_METRICS.find((d) => d.key === x.key)?.label}
-                </option>
-              ))}
-            </select>
-          </label>
         </div>
         {m && def ? (
           <>
-            <div className="statgrid">
-              <Stat label={`This run · ${def.label.toLowerCase()}`} value={`${fmt(m.value)}${isPace ? ' /km' : ''}`} sub={def.unit} />
-              <Stat label="Median of the others" value={m.n ? `${fmt(m.peerMedian)}${isPace ? ' /km' : ''}` : '—'} sub={plural(m.n, 'run')} />
-              {m.betterThanPct === null ? (
-                <Stat label="Percentile" value={m.n ? pct(m.percentile) : '—'} sub={m.n ? 'of the others are lower' : 'no others with this metric'} />
-              ) : (
-                <Stat label={isPace ? 'Faster than' : 'Better than'} value={m.n ? pct(m.betterThanPct) : '—'} sub={m.n ? 'of the others' : 'no others with this metric'} />
-              )}
+            <Select label="Metric" className="cmp-metric" value={m.key} onChange={setMetric} items={res.metrics.map((x) => ({ id: x.key, label: label(x.key) }))} />
+            <div className="cmp-figs">
+              <div>
+                <span>This run</span>
+                <b className="num">{fmt(m.value)}</b>
+              </div>
+              <div>
+                <span>Median ({m.n})</span>
+                <b className="num">{m.n ? fmt(m.peerMedian) : '—'}</b>
+              </div>
+              <div>
+                <span>{m.betterThanPct === null ? 'Percentile' : isPace ? 'Faster than' : 'Better than'}</span>
+                <b className="num">{m.n ? pct(m.betterThanPct ?? m.percentile) : '—'}</b>
+              </div>
             </div>
             <TimeChart
               series={[
-                { name: 'Runs like it', points: m.series.filter((x) => !x.target).map((x) => ({ x: x.start / 86400, y: x.value })), style: 'dots', color: 'var(--s1)' },
+                { name: 'Others', points: m.series.filter((x) => !x.target).map((x) => ({ x: x.start / 86400, y: x.value })), style: 'dots', color: 'var(--text-3)', r: 3.5 },
                 { name: 'This run', points: m.series.filter((x) => x.target).map((x) => ({ x: x.start / 86400, y: x.value })), style: 'dots', color: 'var(--accent)', r: 6 },
               ]}
               refs={m.n ? [{ y: m.peerMedian, label: 'median' }] : []}
-              unit={`${def.label}, ${def.unit}`}
+              band={iqr}
+              legend={[
+                { name: 'This run', kind: 'dot', color: 'var(--accent)', big: true },
+                { name: 'Runs like it', kind: 'dot', color: 'var(--text-3)' },
+                ...(m.n ? [{ name: 'Median', kind: 'dash' as const, color: 'var(--text-2)' }] : []),
+                ...(iqr ? [{ name: 'Middle half', kind: 'band' as const, color: 'var(--good)' }] : []),
+              ]}
+              unit={def.unit === 'min per km' ? 'min/km' : def.unit}
               decimals={dec}
               yFmt={isPace ? pace : undefined}
+              yTicks={5}
               invert={isPace}
+              height={200}
+              xTicks={ticks.filter((_, i) => i % step === 0)}
               xTickFmt={(x, first) => fmtMonth(isoFromDay(Math.floor(x)), first)}
               xTipFmt={(x) => {
                 const row = byX.get(x);
                 const run = row ? runs.find((q) => q.workoutId === row.workoutId) : undefined;
-                return run ? `${fmtDate(run.date, asOf)}, ${run.time}${row?.target ? ' (this run)' : ''}` : fmtDate(isoFromDay(Math.floor(x)), asOf);
+                return run ? fmtDate(run.date, asOf, { weekday: false }) : fmtDate(isoFromDay(Math.floor(x)), asOf, { weekday: false });
               }}
               ariaLabel={`${def.label} of this run and of ${plural(m.n, 'earlier run')} like it`}
             />
           </>
         ) : (
-          <p className="foot">This run has none of the metrics to compare.</p>
+          <p className="foot">No metrics to compare.</p>
         )}
       </section>
       {res.metrics.length > 0 && (
-        <section className="card">
-          <div className="card-head">
+        <section className="card flush">
+          <div className="card-head pad rowline">
             <h3>Every metric</h3>
-            <p className="sub">This run, the median of the {plural(res.peers.length, 'run')} like it, and where it sits among them (0% lowest, 100% highest). Heart rate has no better or worse here: the others ran at other paces; efficiency judges it against pace.</p>
+            <InfoTip title="Percentile">
+              Where this run sits among the runs like it: 0% lowest, 100% highest. Heart rate has no better or worse here (the others ran at other paces); efficiency judges it against pace.
+            </InfoTip>
           </div>
           <div className="table-wrap">
-            <table className="data">
+            <table className="data cmp-table">
               <thead>
                 <tr>
-                  <th>Metric</th>
-                  <th className="num">This run</th>
-                  <th className="num">Median</th>
-                  <th className="num">Percentile</th>
+                  {head('metric', 'Metric', false)}
+                  {head('value', 'Run', true)}
+                  {head('median', 'Median', true)}
+                  {head('pct', 'Pctl', true)}
                 </tr>
               </thead>
               <tbody>
-                {res.metrics.map((x) => {
-                  const d = COMPARE_METRICS.find((q) => q.key === x.key)!;
-                  const f = (v: number) => (d.key === 'pace' ? pace(v) : fixed(v, d.key === 'efSpeed' || d.key === 'efPower' || d.key === 'stride' ? 2 : d.key === 'speed' || d.key === 'decSpeed' || d.key === 'vo' ? 1 : 0));
+                {rows.map((x) => {
+                  const f = (v: number) => (x.key === 'pace' ? pace(v) : fixed(v, decOf(x.key)));
                   return (
-                    <tr key={x.key} className={x.key === m?.key ? 'on' : ''} onClick={() => setMetric(x.key)}>
+                    <tr key={x.key} className={x.key === m?.key ? 'on' : ''}>
                       <td>
-                        <button type="button" className="textbtn" aria-pressed={x.key === m?.key} onClick={(e) => (e.stopPropagation(), setMetric(x.key))}>
-                          {d.label}
+                        <button type="button" className="rowbtn" aria-pressed={x.key === m?.key} onClick={() => setMetric(x.key)}>
+                          {label(x.key)}
                         </button>
                       </td>
                       <td className="num">{f(x.value)}</td>
