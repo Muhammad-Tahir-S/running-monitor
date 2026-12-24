@@ -40,11 +40,12 @@ describe('easy-run heart rate, like for like', async () => {
     expect(flag?.level ?? 'na').not.toBe('red');
     // test-only: the old approach, one regression of whole-run heart rate on whole-run moving speed over both kinds
     const a8 = await run({ ...base, runWalkHrOffset: 8 });
-    const runs = a8.performance!.runs.filter((r) => r.cls === 'easy' && Number.isFinite(r.hrAvg) && r.paceSecKm > 0);
-    const fit = ols(runs.map((r) => [1, 3600 / r.paceSecKm]), runs.map((r) => r.hrAvg));
+    // (whole-run moving speed, walks included, as the old approach used)
+    const runs = a8.performance!.runs.filter((r) => r.cls === 'easy' && Number.isFinite(r.hrAvg) && r.movingPaceSecKm! > 0);
+    const fit = ols(runs.map((r) => [1, 3600 / r.movingPaceSecKm!]), runs.map((r) => r.hrAvg));
     const lastSteady = [...runs].reverse().find((r) => r.structure.family === 'steady')!;
-    const pooled = lastSteady.hrAvg - (fit.beta[0] + fit.beta[1] * (3600 / lastSteady.paceSecKm));
-    expect(pooled).toBeGreaterThan(3);
+    const pooled = lastSteady.hrAvg - (fit.beta[0] + fit.beta[1] * (3600 / lastSteady.movingPaceSecKm!));
+    expect(pooled).toBeGreaterThan(2); // with running-seconds heart rate (round 2) the old model's error is ~2.8 bpm here
   });
 
   it('absorbs fitness drift without a calendar trend term', async () => {

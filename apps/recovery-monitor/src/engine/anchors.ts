@@ -496,7 +496,7 @@ export function bestEfforts(series: Map<number, RunSeries>, runDays: Map<number,
   for (const [id, rs] of series) {
     if (rs.speed.length !== rs.L) continue;
     for (const m of c.anchors.csWindowsMin) {
-      const b = bestWindowAt(rs.speed, m * 60, true);
+      const b = bestWindowAt(rs.effortSpeed ?? rs.speed, m * 60, true);
       if (!Number.isFinite(b.value)) continue;
       out.push({ workoutId: id, day: runDays.get(id)!, min: m, value: b.value, hr: meanWhere(rs.hr, () => true, b.start, b.start + m * 60), effort: sessionOf.get(id)?.effort ?? NaN });
     }

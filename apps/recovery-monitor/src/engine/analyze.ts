@@ -18,7 +18,8 @@ import { dayToIso, isoToDay, monthKey, weekStart } from './time';
 import { hashString, mean, median, quantile } from './stats';
 import { dataAvailable } from './available';
 import { analyzePerformance, loadSeries } from './performance';
-import { buildRunSeries } from './runseries';
+import { buildRunSeries, sorted } from './runseries';
+import { cleanEffortSeries } from './artefacts';
 import { bestCyclingPower, bestEfforts, buildAnchors, prevMonthEnd, slimCheckpoints, walkRunSplit } from './anchors';
 import { speedDomain } from './zones';
 import { labelSessions } from './taxonomy';
@@ -114,6 +115,9 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const sessions = assembleSessions(raw, kept, hr, gps, c, inputs?.efforts);
   const series = buildRunSeries(raw, kept, hr, gps, c);
   const runDays = new Map(kept.filter((w) => w.type === 'Running').map((w) => [w.id, localDay(w.t, w.off)]));
+  // speed and power for efforts, with artefacts (sensor spikes) removed (review B1)
+  const speedSamples = sorted(raw.records.RunningSpeed);
+  const artefactSummary = cleanEffortSeries(series, runDays, speedSamples.t, speedSamples.v, gps, c);
   const sessionOfWorkout = new Map<number, Session>();
   for (const s of sessions) for (const id of s.workoutIds) sessionOfWorkout.set(id, s);
   // 3. personal anchors at each month end, and the run structures that need them (METHOD §2)
@@ -564,7 +568,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const caps = capabilities({ raw, sessions, evals: evaluation, nights: nightsWithData, primaryGroup, ext: ext.source && markerList.some((m) => m.id.endsWith('_ext')) ? [ext.source] : [], menstrual: !!cycles?.valid, available, c });
   onStep?.(0.85, 'Analysing runs');
   const allSessions = [...earlierSessions, ...sessions];
-  const performance = analyzePerformance(raw, kept, allSessions, series, structures, refs, anchors.at, anchors.latest, c);
+  const performance = analyzePerformance(raw, kept, allSessions, series, structures, refs, anchors.at, anchors.latest, c, artefactSummary);
   // like-for-like comparisons for every training session of the last 365 days (never across structure families)
   const perfByWorkout = new Map(performance.runs.map((r) => [r.workoutId, r]));
   const betaOf = (family: string) => [...er.readings].reverse().find((r) => r.family === family)?.beta ?? NaN;

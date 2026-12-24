@@ -17,6 +17,10 @@ export interface RunSeries {
   power: Float64Array; // W per second (RunningPower), NaN gaps
   /** rolling median of speed over `structure.smoothSec` seconds (needs `smoothMinValues` finite values), else NaN */
   smooth: Float64Array;
+  /** speed and power for efforts (records, best windows, peak speed, critical speed): artefacts are NaN (artefacts.ts) */
+  effortSpeed?: Float64Array;
+  effortPower?: Float64Array;
+  artefacts?: import('./artefacts').RunArtefacts;
 }
 
 /** Sorted (by start time) view of a record series, for slicing by time. */

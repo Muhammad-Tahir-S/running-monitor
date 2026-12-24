@@ -86,16 +86,17 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
         </div>
         <div className="statgrid">
           <Stat label="Distance" value={`${fixed(r.distKm, 2)} km`} />
-          <Stat label="Time" value={clock(r.durationMin * 60)} sub={r.movingMin > 0 ? `${clock(r.movingMin * 60)} moving` : undefined} />
-          <Stat label="Pace" value={`${pace(r.paceSecKm)} /km`} sub={Number.isFinite(kmhOf(r.paceSecKm)) ? `${fixed(kmhOf(r.paceSecKm), 1)} km/h` : undefined} />
-          <Stat label="Heart rate" value={Number.isFinite(r.hrAvg) ? `${Math.round(r.hrAvg)} bpm` : ''} sub={Number.isFinite(r.hrMax) ? `max ${Math.round(r.hrMax)}` : undefined} />
+          <Stat label="Time" value={clock(r.durationMin * 60)} sub={r.movingMin > 0 ? `${clock(r.movingMin * 60)} moving (walks included)` : undefined} />
+          {r.runningMin !== undefined && r.runningMin > 0 && <Stat label="Running time" value={clock(r.runningMin * 60)} sub="at or above your walk/run split" />}
+          <Stat label={r.runningMin !== undefined ? 'Running pace' : 'Pace'} value={`${pace(r.paceSecKm)} /km`} sub={Number.isFinite(kmhOf(r.paceSecKm)) ? `${fixed(kmhOf(r.paceSecKm), 1)} km/h${r.movingPaceSecKm !== undefined && Math.abs(r.movingPaceSecKm - r.paceSecKm) >= 1 ? ` · ${pace(r.movingPaceSecKm)} /km with walks` : ''}` : undefined} />
+          <Stat label="Heart rate" value={Number.isFinite(r.hrAvg) ? `${Math.round(r.hrAvg)} bpm` : ''} sub={`${r.runningMin !== undefined ? 'while running' : ''}${Number.isFinite(r.hrMax) ? `${r.runningMin !== undefined ? ' · ' : ''}max ${Math.round(r.hrMax)}` : ''}` || undefined} />
           {r.structure && (r.structure.family === 'run-walk' || r.structure.family === 'intervals') && (
             <>
               <Stat label={r.structure.family === 'run-walk' ? 'Run pace' : 'Rep pace'} value={Number.isFinite(r.runPaceSecKm) ? `${pace(r.runPaceSecKm)} /km` : ''} sub={Number.isFinite(kmhOf(r.runPaceSecKm)) ? `${fixed(kmhOf(r.runPaceSecKm), 1)} km/h` : undefined} />
               <Stat label={r.structure.family === 'run-walk' ? 'Run HR' : 'Rep HR'} value={Number.isFinite(r.runHr) ? `${Math.round(r.runHr)} bpm` : ''} />
             </>
           )}
-          <Stat label="Power" value={Number.isFinite(r.powerW) ? `${Math.round(r.powerW)} W` : ''} />
+          <Stat label="Power" value={Number.isFinite(r.powerW) ? `${Math.round(r.powerW)} W` : ''} sub={r.runningMin !== undefined ? 'while running' : undefined} />
           <Stat label="Efficiency" value={Number.isFinite(r.efSpeed) ? fixed(r.efSpeed, 2) : ''} sub="metres per beat" tip="ef" />
           <Stat label="Decoupling" value={Number.isFinite(r.decSpeed) ? `${r.decSpeed >= 0 ? '+' : '−'}${Math.abs(r.decSpeed).toFixed(1)}%` : ''} sub={r.steady ? 'steady run' : r.structure ? `${structureName(r.structure).toLowerCase()}: read with care` : 'not steady'} tip="dec" />
           <Stat label="Elevation gain" value={Number.isFinite(r.elevM) ? `${Math.round(r.elevM)} m` : ''} />
@@ -226,12 +227,12 @@ function Stat({ label, value, sub, tip }: { label: string; value: string; sub?: 
         {label}
         {tip === 'ef' && (
           <InfoTip title="Efficiency factor" href={COUZENS_EF} source="Couzens, Kona conditions">
-            Speed in metres per minute divided by heart rate, on moving seconds. Compare it only between similar efforts: heat and hills lower it without any loss of fitness.
+            Speed in metres per minute divided by heart rate, on running seconds (walk breaks and stops left out). Compare it only between similar efforts: heat and hills lower it without any loss of fitness.
           </InfoTip>
         )}
         {tip === 'dec' && (
           <InfoTip title="Decoupling" href={COUZENS_DEC} source="Couzens, The Science of Decoupling">
-            How much speed per heartbeat fell from the first half of the run to the second. Within about ±5% on a steady run is normal tiredness; a larger swing either way is worth noticing. It means little on intervals.
+            How much speed per heartbeat fell from the first half of the run to the second, on running seconds. Within about ±5% on a steady run is normal tiredness; a larger swing either way is worth noticing. It means little on intervals.
           </InfoTip>
         )}
       </span>
@@ -595,7 +596,7 @@ export function LatestRunCard({ a, go }: { a: Analysis; go: Go }) {
   const figs = [
     { v: fixed(r.distKm, 2), u: 'km' },
     { v: clock(r.durationMin * 60), u: 'time' },
-    { v: pace(r.paceSecKm), u: `/km · ${fixed(3600 / r.paceSecKm, 1)} km/h` },
+    { v: pace(r.paceSecKm), u: `/km${r.runningMin !== undefined ? ' running' : ''} · ${fixed(3600 / r.paceSecKm, 1)} km/h` },
     ...(Number.isFinite(r.hrAvg) ? [{ v: String(Math.round(r.hrAvg)), u: 'bpm avg' }] : []),
   ];
   return (

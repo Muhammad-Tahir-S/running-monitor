@@ -12,6 +12,7 @@ import { hrZoneEdges } from './zones';
 import { ewma } from './load';
 import { dayToIso, localDay, monthKey, weekStart } from './time';
 import { mean, median, sd } from './stats';
+import { consistentRecords, type ArtefactSummary } from './artefacts';
 
 export interface RunWalk {
   kind: string; // e.g. "4–1": run minutes – walk minutes
@@ -33,9 +34,14 @@ export interface RunPerf {
   cls: string;
   speedSource: 'samples' | 'gps' | 'none';
   durationMin: number;
-  movingMin: number;
+  movingMin: number; // seconds at or above the stop speed (walking included)
+  /** seconds at or above your walk/run split (smoothed speed): the run metrics below are over these (review B2) */
+  runningMin?: number;
   distKm: number;
-  paceSecKm: number; // moving pace (walking included; stops excluded)
+  paceSecKm: number; // running pace (walk breaks and stops excluded); older analyses: moving pace
+  movingPaceSecKm?: number; // moving pace (walking included; stops excluded)
+  /** seconds left out of records and best efforts as sensor artefacts */
+  artefactSec?: number;
   /** work-bout pace and heart rate (run bouts of a run–walk, reps of intervals); the moving values for continuous runs */
   runPaceSecKm: number;
   runHr: number;
@@ -84,6 +90,8 @@ export interface RecordRow {
 export interface Performance {
   runs: RunPerf[];
   records: RecordRow[];
+  /** sensor artefacts left out of records, best efforts and peak speed (review B1) */
+  artefacts?: ArtefactSummary;
   peakSpeed: { kmh: number; date: string; workoutId: number } | null;
   mmp: { min: number; speedKmh: number; speedDate: string; powerW: number; powerDate: string }[];
   fatigue: { speed: FatigueFit | null; power: FatigueFit | null };
@@ -274,6 +282,7 @@ export function analyzePerformance(
   anchorsAt: (day: number) => Anchors,
   latestAnchors: Anchors,
   c: Config,
+  artefactSummary?: Omit<ArtefactSummary, 'recordsInconsistent'>,
 ): Performance {
   const p = c.performance;
   const stop = c.structure.split.stopKmh;
@@ -296,19 +305,29 @@ export function analyzePerformance(
     const pwG = rs.power;
     const has = speed.length === L;
     const moving = (i: number) => has && speed[i] >= stop;
-    let movingSec = 0;
-    if (has) for (let i = 0; i < L; i++) if (moving(i)) movingSec++;
-    const vMove = has ? meanWhere(speed, moving) : NaN;
-    const hrMove = has ? meanWhere(hrG, moving) : meanWhere(hrG, () => true);
-    const pwMove = has ? meanWhere(pwG, moving) : NaN;
-    // decoupling on moving seconds, halves by clock time, outputs matched within halfMatch
+    // running seconds: smoothed speed at or above your walk/run split, so walk breaks inside a run do not feed its pace,
+    // heart rate, power, efficiency or decoupling (review B2); a run with too few such seconds uses its moving seconds
+    const sm = rs.smooth.length === L ? rs.smooth : speed;
+    const isRunning = (i: number) => has && speed[i] >= stop && (Number.isFinite(sm[i]) ? sm[i] : speed[i]) >= st.splitKmh;
+    let movingSec = 0, runningSec = 0;
+    if (has)
+      for (let i = 0; i < L; i++) {
+        if (moving(i)) movingSec++;
+        if (isRunning(i)) runningSec++;
+      }
+    const running = runningSec >= p.minRunningSec ? isRunning : moving;
+    const vMoving = has ? meanWhere(speed, moving) : NaN;
+    const vMove = has ? meanWhere(speed, running) : NaN;
+    const hrMove = has ? meanWhere(hrG, running) : meanWhere(hrG, () => true);
+    const pwMove = has ? meanWhere(pwG, running) : NaN;
+    // decoupling on running seconds, halves by clock time, outputs matched within halfMatch
     let decSpeed = NaN, decPower = NaN;
     if (has) {
       const mid = Math.floor(L / 2);
       const half = (a: number, b: number) => {
         let n = 0;
-        for (let i = a; i < b; i++) if (moving(i)) n++;
-        return { n, hr: meanWhere(hrG, moving, a, b), v: meanWhere(speed, moving, a, b), p: meanWhere(pwG, moving, a, b) };
+        for (let i = a; i < b; i++) if (running(i)) n++;
+        return { n, hr: meanWhere(hrG, running, a, b), v: meanWhere(speed, running, a, b), p: meanWhere(pwG, running, a, b) };
       };
       const A = half(0, mid), B = half(mid, L);
       const matched = (x: number, y: number) => x > 0 && y > 0 && Math.abs(x - y) / Math.max(x, y) <= p.halfMatch;
@@ -322,7 +341,7 @@ export function analyzePerformance(
     if (has) {
       const bins: number[] = [];
       for (let a = 0; a < L; a += p.binSec) {
-        const m = meanWhere(speed, moving, a, Math.min(L, a + p.binSec));
+        const m = meanWhere(speed, running, a, Math.min(L, a + p.binSec));
         if (Number.isFinite(m)) bins.push(m);
       }
       if (bins.length >= 4) cv = sd(bins) / mean(bins);
@@ -376,21 +395,20 @@ export function analyzePerformance(
     const bestPowerW: Record<string, number> = {};
     let peakKmh = NaN;
     if (has) {
+      // efforts use the cleaned series: artefact seconds are NaN, so no window spans them (artefacts.ts)
+      const eSpeed = rs.effortSpeed ?? speed, ePower = rs.effortPower ?? pwG;
       for (const m of p.recordMeters) {
         if (m < p.gpsMinEffortM && speedSource !== 'samples') continue; // GPS is too noisy for short efforts
-        const t = fastestOver(speed, m, m >= p.sustainedFromM ? Math.max(st.splitKmh, p.recordMinKmh) : stop);
+        const t = fastestOver(eSpeed, m, m >= p.sustainedFromM ? Math.max(st.splitKmh, p.recordMinKmh) : stop);
         if (Number.isFinite(t)) bestSec[m] = t;
       }
       for (const min of p.windowMin) {
-        const v = bestWindow(speed, min * 60, true);
+        const v = bestWindow(eSpeed, min * 60, true);
         if (Number.isFinite(v)) bestSpeedKmh[min] = v;
-        const q = bestWindow(pwG, min * 60, false);
+        const q = bestWindow(ePower, min * 60, false);
         if (Number.isFinite(q)) bestPowerW[min] = q;
       }
-      if (speedSource === 'samples') {
-        const a = lowerBound(sp.t, t0), b = lowerBound(sp.t, t1);
-        for (let i = a; i < b; i++) if (okSpeed(sp.v[i]) && !(sp.v[i] <= peakKmh)) peakKmh = sp.v[i];
-      }
+      if (speedSource === 'samples') for (let i = 0; i < eSpeed.length; i++) if (!(eSpeed[i] <= peakKmh) && Number.isFinite(eSpeed[i])) peakKmh = eSpeed[i];
     }
     const part = s.parts.find((x, i) => s.workoutIds[i] === w.id);
     const distKm = Number.isFinite(part?.km ?? NaN) && (part!.km as number) > 0 ? (part!.km as number) : w.distKm;
@@ -404,8 +422,11 @@ export function analyzePerformance(
       speedSource,
       durationMin: w.durationMin,
       movingMin: movingSec / 60,
+      runningMin: (running === isRunning ? runningSec : movingSec) / 60,
       distKm,
       paceSecKm: vMove > 0 ? 3600 / vMove : distKm > 0 ? (w.durationMin * 60) / distKm : NaN,
+      movingPaceSecKm: vMoving > 0 ? 3600 / vMoving : distKm > 0 ? (w.durationMin * 60) / distKm : NaN,
+      artefactSec: rs.artefacts?.rejectedSec ?? 0,
       runPaceSecKm: runKmh > 0 ? 3600 / runKmh : vMove > 0 ? 3600 / vMove : distKm > 0 ? (w.durationMin * 60) / distKm : NaN,
       runHr: Number.isFinite(runHr) ? runHr : Number.isFinite(hrMove) ? hrMove : w.hrAvg,
       hrAvg: Number.isFinite(hrMove) ? hrMove : w.hrAvg,
@@ -440,21 +461,25 @@ export function analyzePerformance(
   runs.sort((a, b) => a.start - b.start || a.workoutId - b.workoutId);
 
   // records: fastest segment inside any run, or a whole run that covers the distance (runs without speed data)
-  const records: RecordRow[] = [];
+  // every run's best per distance is a candidate; across distances a record must be consistent with the next longer
+  // distance's record (artefacts.ts)
+  const cands = new Map<number, RecordRow[]>();
   for (const m of p.recordMeters) {
-    let best: RecordRow | null = null;
     const label = m === 1609.344 ? '1 mile' : m >= 1000 ? `${m / 1000} km` : `${m} m`;
+    const xs: RecordRow[] = [];
     for (const r of runs) {
       const t = r.bestSec[m];
-      if (Number.isFinite(t) && (!best || t < best.sec)) best = { key: String(m), label, meters: m, sec: t, paceSecKm: (t / m) * 1000, date: r.date, workoutId: r.workoutId, source: 'segment' };
+      if (Number.isFinite(t)) xs.push({ key: String(m), label, meters: m, sec: t, paceSecKm: (t / m) * 1000, date: r.date, workoutId: r.workoutId, source: 'segment' });
       if (m >= 1000 && r.distKm >= (0.97 * m) / 1000 && r.distKm <= (2 * m) / 1000) {
         const pace = (r.durationMin * 60) / r.distKm;
-        const sec = (pace * m) / 1000;
-        if (!best || sec < best.sec) best = { key: String(m), label, meters: m, sec, paceSecKm: pace, date: r.date, workoutId: r.workoutId, source: 'whole run' };
+        xs.push({ key: String(m), label, meters: m, sec: (pace * m) / 1000, paceSecKm: pace, date: r.date, workoutId: r.workoutId, source: 'whole run' });
       }
     }
-    if (best) records.push(best);
+    if (xs.length) cands.set(m, xs);
   }
+  const cons = consistentRecords(cands, p.artefact.consistencyRatio);
+  const records: RecordRow[] = p.recordMeters.filter((m) => cons.chosen.has(m)).map((m) => cons.chosen.get(m)!);
+  const artefacts: ArtefactSummary = { runs: artefactSummary?.runs ?? 0, seconds: artefactSummary?.seconds ?? 0, reasons: artefactSummary?.reasons ?? { accel: 0, ceiling: 0, gps: 0, excursion: 0, power: 0 }, recordsInconsistent: cons.dropped };
   let peakSpeed: Performance['peakSpeed'] = null;
   for (const r of runs) if (Number.isFinite(r.peakKmh) && (!peakSpeed || r.peakKmh > peakSpeed.kmh)) peakSpeed = { kmh: r.peakKmh, date: r.date, workoutId: r.workoutId };
 
@@ -543,7 +568,7 @@ export function analyzePerformance(
   const latest: Comparison | null = null;
 
   const lr = latestAnchors.lthr.run;
-  return { runs, records, peakSpeed, mmp, fatigue, weeks, months, trends, latest, zoneEdgesLatest: hrZoneEdges(latestAnchors, 'run', c), zoneBasis: lr.confidence === 'low' || lr.confidence === 'default' ? 'lthr-estimated' : 'lthr' };
+  return { runs, records, artefacts, peakSpeed, mmp, fatigue, weeks, months, trends, latest, zoneEdgesLatest: hrZoneEdges(latestAnchors, 'run', c), zoneBasis: lr.confidence === 'low' || lr.confidence === 'default' ? 'lthr-estimated' : 'lthr' };
 }
 
 /** Training load by day: the last 7 days' load (acute, a plain total), fitness and fatigue (exponentially weighted

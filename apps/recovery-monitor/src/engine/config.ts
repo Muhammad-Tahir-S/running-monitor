@@ -206,6 +206,7 @@ export const defaultConfig = {
     binSec: 15, // bin width for pace steadiness
     minHalfSec: 120, // decoupling: each half needs at least this many moving seconds ...
     halfMatch: 0.15, // ... and outputs within 15% of each other (Couzens: steady sessions only)
+    minRunningSec: 120, // run metrics use running seconds (at or above your walk/run split); with fewer, moving seconds
     durabilityMin: 40, // durability (decoupling trend) uses steady runs of 40 minutes or more
     runWalkSpeedGap: 0.25, // watch steps: each run step at least 25% faster than the walk after it
     maxSplits: 60,
@@ -215,6 +216,25 @@ export const defaultConfig = {
     sustainedFromM: 200, // efforts of 200 m or more need every second at or above ...
     recordMinKmh: 5, // ... max(your walk/run split, 5 km/h): no walking inside a record, slow joggers still get records
     windowMin: [1, 2, 3, 5, 6, 10, 12, 20, 30, 45, 60], // best mean speed and power windows (fatigue curve; 3, 6, 12 for critical speed)
+    // artefact rejection for records, best efforts, peak speed and critical speed (artefacts.ts; review B1)
+    artefact: {
+      maxAccelMs2: 3, // a speed change needing more than 3 m/s² from the last accepted sample is rejected ...
+      acceptAfterSec: 30, // ... unless the new level holds this long
+      ceilingFromM: [400, 800, 1000], // personal ceiling: your best sustained speed over these distances ...
+      ceilingRank: 2, // ... the 2nd-best of your earlier runs (one bad run cannot set it) ...
+      ceilingMinRuns: 3, // ... from at least 3 runs ...
+      ceilingMult: 1.75, // ... × 1.75 (a distance runner's flat-out 100 m is rarely 75% faster than their best 400 m–1 km)
+      defaultCeilingKmh: 26, // fewer earlier runs: 26 km/h
+      gpsWinSec: 10, // GPS check: the route's highest speed within ±5 s of the sample (the route lags) ...
+      gpsMaxRatio: 1.4, // ... a sample more than 1.4 × that ...
+      gpsMinDiffKmh: 4, // ... and 4 km/h above it is rejected
+      excursionContextSec: 60, // a rejected span grows over neighbours above 1.5 × (and 3 km/h over) the median of the
+      excursionRatio: 1.5, // kept samples within 60 s around it
+      excursionMinDiffKmh: 3,
+      excursionMaxSec: 10, // ... and grows at most 10 s each side, from a ceiling or acceleration span only
+      powerCeilMult: 1.8, // running power: above 1.8 × your 2nd-best 5-min power of earlier runs is rejected
+      consistencyRatio: 1.3, // a record may not imply more than 1.3 × the speed of the next longer distance's record
+    },
   },
   structure: {
     // Structure detection (METHOD §4): bouts from the watch's interval steps, else from speed segmented at your

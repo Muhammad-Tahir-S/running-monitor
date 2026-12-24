@@ -65,7 +65,7 @@ export function daysSinceDemanding(sessions: Session[], day: number): number {
   return best;
 }
 
-/** The unit of one run: steady → moving seconds after minute `skipMin` within the core of the run; run–walk → the
+/** The unit of one run: steady → running seconds after minute `skipMin` within the core of the run; run–walk → the
  * seconds of its run bouts, the first one excluded. Other families give no unit. */
 export function unitOf(rs: RunSeries, st: Structure, c: Config): { hr: number; kmh: number; sec: number } | null {
   const k = c.easyRun;
@@ -82,7 +82,9 @@ export function unitOf(rs: RunSeries, st: Structure, c: Config): { hr: number; k
   } else return null;
   let hs = 0, vs = 0, n = 0;
   for (let i = 0; i < rs.L; i++) {
-    if (!mask[i] || !(rs.speed[i] >= stop) || !Number.isFinite(rs.hr[i])) continue;
+    // running seconds only (smoothed speed at or above the walk/run split): a walk break in a steady run is left out
+    const sm = rs.smooth.length === rs.L && Number.isFinite(rs.smooth[i]) ? rs.smooth[i] : rs.speed[i];
+    if (!mask[i] || !(rs.speed[i] >= stop) || !(sm >= st.splitKmh) || !Number.isFinite(rs.hr[i])) continue;
     hs += rs.hr[i];
     vs += rs.speed[i];
     n++;
