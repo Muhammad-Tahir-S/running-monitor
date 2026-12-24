@@ -333,6 +333,20 @@ export function normInv(p: number): number {
   return ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q) / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
 }
 
+/** Student-t quantile: the t with tCdf(t, df) = p (bisection; df may be fractional, e.g. an effective n − 1). */
+export function tInv(p: number, df: number): number {
+  if (!(df > 0) || !(p > 0 && p < 1)) return NaN;
+  if (p < 0.5) return -tInv(1 - p, df);
+  let lo = 0, hi = 1;
+  while (tCdf(hi, df) < p && hi < 1e6) hi *= 2;
+  for (let i = 0; i < 100; i++) {
+    const mid = (lo + hi) / 2;
+    if (tCdf(mid, df) < p) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
 /** A t statistic with `df` degrees of freedom as the normal z with the same tail probability (so a z line means
  * the same false-alarm rate whatever the sample size). */
 export const tToZ = (t: number, df: number) => (df > 0 ? Math.max(-8, Math.min(8, normInv(tCdf(t, df)))) : NaN);

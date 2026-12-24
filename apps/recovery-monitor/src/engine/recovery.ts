@@ -1,13 +1,14 @@
 // Personal recovery days per load band and activity (METHOD §8): the last morning a dependable marker stays raised after
 // such days, weighted towards recent events and shrunk towards the research default (or the estimate from before the
-// latest break) with weight shrinkPriorN. Round 3 (R2): recovery counts as measured only when the morning after the
-// last raised one is shown to be back within the normal range (an equivalence test: its whole confidence interval
-// below the smallest worthwhile change). A response that was not detected is not a recovery time of zero: without
-// that evidence the research default stands, raised to the last raised morning when that is longer.
+// latest break) with weight shrinkPriorN, never below the mornings shown raised. Recovery counts as measured only when
+// every dependable marker is shown back within the normal range (one-sided upper bound below the smallest worthwhile
+// change) on every morning after its last raised one, up to kMax (round 3 R2, round 4 C1, C2, I2). A response that
+// was not detected is not a recovery time of zero: without that evidence the research default stands, raised to the
+// last raised morning when that is longer.
 import type { Config } from './config';
 import type { MarkerDef, MarkerEval } from './types';
 import type { MarkerEvaluator } from './evaluate';
-import { kishN, weightedMean } from './stats';
+import { kishN, tInv, weightedMean } from './stats';
 import { effectiveBand, type DayLoad } from './load';
 
 export interface RecoveryGap {
@@ -16,7 +17,7 @@ export interface RecoveryGap {
   group: string;
   easyDays: number;
   personal: number | null; // last morning k with a dependable marker raised (0 if none); null if not estimable
-  /** recovery was measured: the morning after `personal` is shown back within the normal range on every marker */
+  /** recovery was measured: every morning after each marker's last raised one, up to kMax, is shown back in range */
   measured?: boolean;
   /** per marker and morning: the weighted mean deviation (in the marker's bad direction), its CI, effective n, the
    * smallest worthwhile change and the state (round 3, R2) */
@@ -75,33 +76,45 @@ export interface Morning {
 interface Est {
   personal: number | null;
   measured: boolean;
+  /** the weakest morning that decides (the smallest effective n among the mornings that must be back) */
   nEff: number;
   n: number;
+  /** the best-sampled first morning over the markers: whether there is enough data to say anything */
+  firstNEff: number;
+  firstN: number;
+  /** the first morning that keeps recovery from being measured (not back), if any */
+  blocking?: Morning;
   mornings: Morning[];
 }
 
-/** A morning's state: raised (beyond the SWC, 95% CI above zero), back (its one-sided 95% upper bound below the SWC:
- * within the normal range, an equivalence test), unclear (neither), or too few events (effective n below
- * responseMinEffN). Exported for tests. */
+/** A morning's state: raised (beyond the SWC, two-sided ciLevel CI above zero), back (its one-sided backLevel upper
+ * bound below the SWC: within the normal range), unclear (neither), or too few events (effective n below
+ * responseMinEffN). Student-t quantiles with df = nEff − 1 (round 4, I3). Exported for tests. */
 export function morningState(mean: number, se: number, nEff: number, swc: number, c: Config): Morning['state'] {
-  if (!Number.isFinite(mean) || nEff < c.recency.responseMinEffN) return 'too-few';
-  if (mean > swc && mean - c.recovery.ciZ * se > 0) return 'raised';
-  if (mean + c.recovery.backZ * se < swc) return 'back';
+  if (!Number.isFinite(mean) || !Number.isFinite(se) || nEff < c.recency.responseMinEffN) return 'too-few';
+  const { tc, tb } = tQuantiles(nEff, c);
+  if (mean > swc && mean - tc * se > 0) return 'raised';
+  if (mean + tb * se < swc) return 'back';
   return 'unclear';
 }
 
+const tQuantiles = (nEff: number, c: Config) => {
+  const df = Math.max(1, nEff - 1);
+  return { tc: tInv(1 - (1 - c.recovery.ciLevel) / 2, df), tb: tInv(c.recovery.backLevel, df) };
+};
+
 /**
- * Weighted personal estimate from a set of event days (review C2, round 3 R2). For each dependable marker and each
- * morning k (1..kMax) after the event, only events with no other mid, high or very-high day between the event and that
- * morning are used, so the next session's response is not read as slow recovery. Morning k is night k for nightly
- * markers and day k for daily ones. Each morning is raised, back, unclear or too few (morningState). personal = the
- * last raised morning over all markers (0 if none). It is measured when every marker that rose is back on the morning
- * after its own last raised one (or rose until kMax); with no rise at all, only when every marker with enough events
- * is back on the first morning (a claim of no recovery time needs that evidence). nEff is the smallest effective n
- * among the mornings that decide it.
+ * Weighted personal estimate from a set of event days (review C2, round 3 R2, round 4 C1, C2, I1, I2). For each
+ * dependable marker and each morning k (1..kMax) after the event, only events with no other mid, high or very-high day
+ * between the event and that morning are used, so the next session's response is not read as slow recovery. Morning k
+ * is night k for nightly markers and day k for daily ones. Each morning is raised, back, unclear or too few
+ * (morningState). personal = the last raised morning over all markers (0 if none). Recovery is measured only when
+ * every dependable marker, raised or not, is back on every morning after its own last raised one, up to kMax: a later
+ * morning that is unclear or has too few events could still carry a delayed response, and a marker still raised on
+ * morning kMax was never shown back. nEff is the smallest effective n among those mornings.
  */
 function estimate(ev: MarkerEvaluator, events: number[], markers: { def: MarkerDef; e: MarkerEval }[], weightOf: (e: number, m: MarkerEval) => number, swcOf: (m: MarkerEval) => number, c: Config): Est {
-  if (!markers.length) return { personal: null, measured: false, nEff: 0, n: 0, mornings: [] };
+  if (!markers.length) return { personal: null, measured: false, nEff: 0, n: 0, firstNEff: 0, firstN: 0, mornings: [] };
   const kMax = c.evaluation.kMax;
   const busy = (d: number) => {
     const b = ev.band(d);
@@ -110,7 +123,7 @@ function estimate(ev: MarkerEvaluator, events: number[], markers: { def: MarkerD
   const mornings: Morning[] = [];
   for (const { def, e } of markers) {
     const daily = def.kind === 'daily';
-    const dir = def.dir || 1;
+    const dir = def.dir;
     for (let k = 1; k <= kMax; k++) {
       const xs: number[] = [], ws: number[] = [];
       for (const d of events) {
@@ -127,24 +140,31 @@ function estimate(ev: MarkerEvaluator, events: number[], markers: { def: MarkerD
       const m = weightedMean(xs, ws);
       const nEff = kishN(ws);
       const sw = ws.reduce((a, b) => a + b, 0);
-      const se = xs.length ? Math.sqrt(xs.reduce((a, x, i) => a + ws[i] * ws[i] * (x - m) ** 2, 0)) / sw : NaN;
+      // the weighted standard error with the small-sample correction n / (n − 1) (equal weights: s / √n)
+      const n = xs.length;
+      const se = n > 1 ? Math.sqrt((xs.reduce((a, x, i) => a + ws[i] * ws[i] * (x - m) ** 2, 0) * n) / (n - 1)) / sw : NaN;
       const swc = swcOf(e) * c.recovery.swcMult;
-      mornings.push({ marker: def.id, k, mean: m, lo: m - c.recovery.ciZ * se, hi: m + c.recovery.ciZ * se, nEff, n: xs.length, swc, state: morningState(m, se, nEff, swc, c) });
+      const { tc } = tQuantiles(nEff, c);
+      mornings.push({ marker: def.id, k, mean: m, lo: m - tc * se, hi: m + tc * se, nEff, n, swc, state: morningState(m, se, nEff, swc, c) });
     }
   }
   const at = (id: string, k: number) => mornings.find((x) => x.marker === id && x.k === k)!;
-  const lastRaised = new Map<string, number>();
-  for (const x of mornings) if (x.state === 'raised') lastRaised.set(x.marker, Math.max(lastRaised.get(x.marker) ?? 0, x.k));
+  const lastRaised = new Map<string, number>(markers.map(({ def }) => [def.id, 0]));
+  for (const x of mornings) if (x.state === 'raised') lastRaised.set(x.marker, Math.max(lastRaised.get(x.marker)!, x.k));
   const personal = Math.max(0, ...lastRaised.values());
-  // the mornings that decide whether recovery was measured
+  // the mornings that decide: every morning after each marker's own last raised one, up to kMax; a marker raised on
+  // kMax decides with that (raised, so not back) morning
   const deciding: Morning[] = [];
-  if (personal > 0) for (const [id, L] of lastRaised) deciding.push(L >= kMax ? at(id, kMax) : at(id, L + 1));
-  else deciding.push(...markers.map(({ def }) => at(def.id, 1)).filter((x) => x.state !== 'too-few'));
-  const measured = deciding.length > 0 && deciding.every((x) => x.state === 'back' || (x.state === 'raised' && x.k === kMax));
-  const ref = deciding.length ? deciding : markers.map(({ def }) => at(def.id, 1));
-  const nEff = Math.min(...ref.map((x) => x.nEff));
-  const n = Math.max(...ref.map((x) => x.n));
-  return { personal, measured, nEff: Number.isFinite(nEff) ? nEff : 0, n: Number.isFinite(n) ? n : 0, mornings };
+  for (const [id, L] of lastRaised) {
+    if (L >= kMax) deciding.push(at(id, kMax));
+    else for (let k = L + 1; k <= kMax; k++) deciding.push(at(id, k));
+  }
+  const blocking = deciding.filter((x) => x.state !== 'back').sort((a, b) => a.k - b.k || a.marker.localeCompare(b.marker))[0];
+  const measured = deciding.length > 0 && !blocking;
+  const weakest = deciding.reduce((a, b) => (b.nEff < a.nEff ? b : a), deciding[0]);
+  const first = markers.map(({ def }) => at(def.id, 1)).reduce((a, b) => (b.nEff > a.nEff ? b : a));
+  const fin = (x: number) => (Number.isFinite(x) ? x : 0);
+  return { personal, measured, nEff: fin(weakest.nEff), n: weakest.n, firstNEff: fin(first.nEff), firstN: first.n, blocking, mornings };
 }
 
 export function recoveryGaps(
@@ -160,7 +180,8 @@ export function recoveryGaps(
   c: Config,
 ): RecoveryGap[] {
   const q = c.qualify, r = c.recency;
-  const markers = evals.filter((e) => e.tier === 'dependable' && defs(e.id).kind !== 'run').map((e) => ({ def: defs(e.id), e }));
+  // a marker with no bad direction (dir 0) cannot be raised or back on one side: never used here (round 4, I3)
+  const markers = evals.filter((e) => e.tier === 'dependable' && defs(e.id).kind !== 'run' && defs(e.id).dir !== 0).map((e) => ({ def: defs(e.id), e }));
   const H = (m: MarkerEval) => m.halfLifeUsed ?? r.responseHalfLifeDays;
   const out: RecoveryGap[] = [];
   const bandOf = new Map(days.map((d) => [d.day, effectiveBand(d)]));
@@ -175,36 +196,44 @@ export function recoveryGaps(
       let prior = def0, priorKind: RecoveryGap['prior'] = 'research';
       if (pre.length && Number.isFinite(breakDay)) {
         const p = estimate(ev, pre, markers, (d, m) => 0.5 ** ((breakDay - d) / H(m)), (m) => m.swc, c);
-        if (p.personal !== null && p.nEff >= r.responseMinEffN && (p.measured || p.personal > 0)) {
-          prior = p.measured ? recoveryDays(p.nEff, p.personal, def0, def0, c).easyDays : Math.min(c.recovery.maxEasyDays, Math.max(def0, p.personal));
+        if (p.personal !== null && p.firstNEff >= r.responseMinEffN && (p.measured || p.personal > 0)) {
+          const cap = (x: number) => Math.min(c.recovery.maxEasyDays, Math.max(c.recovery.minEasyDays, x));
+          prior = p.measured ? cap(Math.max(p.personal, recoveryDays(p.nEff, p.personal, def0, def0, c).easyDays)) : cap(Math.max(def0, p.personal));
           priorKind = 'pre-break';
         }
       }
       const est = estimate(ev, post, markers, (d, m) => 0.5 ** ((asOf - d) / H(m)), (m) => m.swc, c);
-      const name = band === 'very-high' ? 'very high' : band;
+      const fallback = `${priorKind === 'pre-break' ? 'pre-break estimate' : 'default'} ${prior}`;
+      const cap = (x: number) => Math.min(c.recovery.maxEasyDays, Math.max(c.recovery.minEasyDays, x));
       const mornings = (n: number) => `${n} ${n === 1 ? 'morning' : 'mornings'}`;
       let res: { easyDays: number; source: RecoveryGap['source'] };
       let detail: string;
       if (est.personal === null) {
         res = { easyDays: prior, source: 'research default' };
-        detail = `no dependable marker to measure recovery with: the ${priorKind === 'pre-break' ? 'estimate from before your latest break' : 'research default'} of ${prior}${g === 'strength' ? ' (48 h spacing)' : ''}`;
-      } else if (est.nEff < r.responseMinEffN) {
-        res = { easyDays: Math.min(c.recovery.maxEasyDays, Math.max(prior, est.personal)), source: 'research default' };
-        detail = `only ${est.n} ${name}-load ${g} days with data (effective ${est.nEff.toFixed(1)}): the research default of ${prior}`;
+        detail = `No dependable marker: ${fallback}${g === 'strength' ? ' (48 h spacing)' : ''}`;
+      } else if (est.firstNEff < r.responseMinEffN) {
+        res = { easyDays: prior, source: 'research default' };
+        detail = `${est.firstN} events (effective ${est.firstNEff.toFixed(1)}), too few: ${fallback}`;
       } else if (!est.measured) {
-        // not shown back within the normal range: no recovery time can be read from your data; the default stands,
-        // or the last raised morning when that is longer (a lower bound)
-        res = { easyDays: Math.min(c.recovery.maxEasyDays, Math.max(prior, est.personal)), source: est.personal > 0 ? 'blend' : 'research default' };
-        detail = est.personal > 0
-          ? `your markers stay raised for ${mornings(est.personal)} after ${name}-load ${g} days, and are not yet shown back in range after that: at least ${res.easyDays}`
-          : est.mornings.some((x) => x.state === 'unclear' && x.lo > 0)
-            ? `your markers rise a little after ${name}-load ${g} days (less than their smallest worthwhile change), and are not shown back in range: the ${priorKind === 'pre-break' ? 'estimate from before your latest break' : 'research default'} of ${prior}`
-            : `your markers show no clear rise after ${name}-load ${g} days, but are not shown back in range either (too few or too varied days): the ${priorKind === 'pre-break' ? 'estimate from before your latest break' : 'research default'} of ${prior}`;
+        // not shown back on every later morning: no recovery time can be read from your data; the default stands, or
+        // the last raised morning when that is longer (a lower bound, named as such)
+        const b = est.blocking!;
+        const why = b.state === 'raised' ? `still raised on morning ${b.k}` : `morning ${b.k} ${b.state === 'too-few' ? 'has too few events' : 'unclear'}`;
+        if (est.personal > 0 && est.personal >= prior) {
+          res = { easyDays: cap(est.personal), source: 'blend' };
+          detail = `Raised for ${mornings(est.personal)}, not shown back within ${c.evaluation.kMax} (${why}): at least ${res.easyDays}`;
+        } else {
+          res = { easyDays: prior, source: 'research default' };
+          detail = `${est.personal ? `Raised for ${mornings(est.personal)}; n` : 'N'}ot shown back within ${c.evaluation.kMax} mornings (${why}): ${fallback}`;
+        }
       } else {
-        res = recoveryDays(est.nEff, est.personal, def0, prior, c);
-        detail = `your markers are back in range ${est.personal ? `after ${mornings(est.personal)}` : 'by the first morning'}, from ${est.n} of your ${name}-load ${g} days (weight ${est.nEff.toFixed(1)}), blended with the ${priorKind === 'pre-break' ? 'estimate from before your latest break' : 'research default'} (weight ${r.shrinkPriorN})`;
+        // measured: shrunk towards the prior, but never below the mornings shown raised (round 4, I1). A measured
+        // 0 (every morning back on every marker) shrinks towards the prior and is floored at minEasyDays.
+        const shrunk = recoveryDays(est.nEff, est.personal, def0, prior, c);
+        res = { easyDays: cap(Math.max(est.personal, shrunk.easyDays)), source: shrunk.source };
+        detail = `Back ${est.personal ? `after ${mornings(est.personal)}` : 'from the first morning'} on every marker to morning ${c.evaluation.kMax} (weakest morning: ${est.n} events, effective ${est.nEff.toFixed(1)}), blended with the ${fallback}`;
       }
-      out.push({ key: `${band}·${g}`, band, group: g, easyDays: res.easyDays, personal: est.personal, measured: est.measured, mornings: est.mornings, defaultDays: def0, nEff: est.nEff, nEvents: est.n, prior: priorKind, source: res.source, detail, ...(g === primaryGroup ? { cls: LEGACY_CLS[band] } : {}) });
+      out.push({ key: `${band}·${g}`, band, group: g, easyDays: res.easyDays, personal: est.personal, measured: est.measured, mornings: est.mornings, defaultDays: def0, nEff: est.measured ? est.nEff : est.firstNEff, nEvents: est.measured ? est.n : est.firstN, prior: priorKind, source: res.source, detail, ...(g === primaryGroup ? { cls: LEGACY_CLS[band] } : {}) });
     }
   }
   return out;

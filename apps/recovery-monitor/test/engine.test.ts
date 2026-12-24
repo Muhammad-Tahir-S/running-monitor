@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { parseExport } from '../src/engine/parse/zip';
 import { analyze } from '../src/engine/analyze';
 import { synthExport } from './synth';
+import { defaultConfig as c } from '../src/engine/config';
 import { bootstrapMeanCI, ols, quantile, rng } from '../src/engine/stats';
 
 async function run(xml: string) {
@@ -101,7 +102,11 @@ describe('engine on a lifter (no running at all)', async () => {
   });
   it('finds the planted sleeping-HR response after hard lifting and derives a gap', () => {
     expect(a.evaluation.find((e) => e.id === 'night_hr')!.tier).toBe('dependable');
-    expect(a.recoveryGaps.some((g) => g.group === 'strength' && g.source !== 'research default')).toBe(true);
+    // round 4: the rise is found (raised on morning 1), but with lifting on most days the later mornings are not all
+    // shown back, so the default stands (never fewer days than it)
+    const vh = a.recoveryGaps.find((g) => g.key === 'very-high·strength')!;
+    expect(vh.personal).toBeGreaterThanOrEqual(1);
+    expect(vh.easyDays).toBeGreaterThanOrEqual(c.recovery.strengthEasyDays['very-high']);
   });
   it('tracks a lifting plan with targets against an explicit today', async () => {
     const { trackPlan, validatePlan } = await import('../src/engine/plan');

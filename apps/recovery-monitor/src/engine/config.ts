@@ -2,8 +2,8 @@
 // config hash written into the analysis, so results stay traceable.
 import { hashString } from './stats';
 
-export const ENGINE_VERSION = '0.12.0';
-export const SCHEMA_VERSION = 5; // 5: round 3 (corroborated efforts, records without the cross-distance check, cadence running seconds)
+export const ENGINE_VERSION = '0.13.0';
+export const SCHEMA_VERSION = 6; // 6: round 4 (recovery days need every later morning back, walking HR per minute with per-sample timing, power/cadence evidence); 5: round 3
 
 export const defaultConfig = {
   sessions: {
@@ -193,10 +193,13 @@ export const defaultConfig = {
     maxEasyDays: 4,
     minEasyDays: 1,
     yoursMinNEff: 30, // "your data" from an effective n of 30; "blend" from 8
-    ciZ: 1.96, // a morning is raised when its mean deviation is beyond the SWC and its 95% CI excludes zero, and back
-    // when its whole 95% CI is below the SWC (round 3, R2); recovery is measured only when the morning after the last
-    // raised one is back
-    backZ: 1.645, // "back": the one-sided 95% upper bound (two one-sided tests) below the SWC
+    // a morning is raised when its mean deviation is beyond the SWC and its two-sided ciLevel CI excludes zero; back
+    // when its one-sided backLevel upper bound is below the SWC (an equivalence bound on the bad side only: below the
+    // baseline is not "raised"). Both use Student-t quantiles with df = effective n − 1 and the small-sample variance
+    // (round 4, I3). Recovery is measured only when every dependable marker is back on every morning after its last
+    // raised one, up to kMax (round 4, C1, C2, I2).
+    ciLevel: 0.95,
+    backLevel: 0.95,
     swcMult: 1, // × each marker's SWC (0.5 × the SD of its clean-night deviations)
   },
   status: {
