@@ -47,8 +47,10 @@ export const hasProfile = (inputs: UserInputs | undefined) => !!(inputs?.profile
 
 const minuteOf = (iso: string) => Math.floor(Date.parse(iso) / 60000);
 const atOf = (x?: { at?: string }) => (x?.at ? Date.parse(x.at) || 0 : 0);
-/** > 0 when x is the newer edit: the higher version, then the later time. */
-const newer = (x?: { at?: string; v?: number }, y?: { at?: string; v?: number }) => (x?.v ?? 0) - (y?.v ?? 0) || atOf(x) - atOf(y);
+/** > 0 when x is the newer edit: the higher version, then the later time. An edit without a version (written by an
+ * older build) is compared by time alone, so it is not lost to every versioned edit (round 4, M8). */
+export const newer = (x?: { at?: string; v?: number }, y?: { at?: string; v?: number }) =>
+  (x?.v === undefined || y?.v === undefined ? 0 : x.v - y.v) || atOf(x) - atOf(y);
 
 export function mergeInputs(local: UserInputs, remote: UserInputs | null): UserInputs {
   if (!remote) return local;

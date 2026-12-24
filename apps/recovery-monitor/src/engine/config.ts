@@ -231,7 +231,18 @@ export const defaultConfig = {
     minRunningSec: 120, // run metrics use running seconds (runningMask: cadence where the watch counted steps, else smoothed speed at or above your walk/run split); with fewer, moving seconds
     stepMaxSpanSec: 60, // step-count records up to 60 s long are the watch's workout counts (cadence)
     cadenceSmoothSec: 10, // cadence is averaged over 10 s ...
-    runCadenceSpm: 140, // ... running at or above 140 steps per minute (walking is about 100–130)
+    runCadenceSpm: 140, // ... running at or above 140 steps per minute (walking is about 100–130), unless your own split is found:
+    cadenceSplit: {
+      // your walk/run cadence split (round 4, M5): the low point between your walking and running cadence peaks
+      binSpm: 2,
+      minSec: 1800, // from at least 30 minutes of moving seconds with cadence
+      minPeakShare: 0.03, // a peak holds at least 3% of the seconds (3-bin window)
+      walkPeakMaxSpm: 132, // walking peaks lie below 132 spm; running peaks at or above
+      minPeakGapSpm: 16, // walking and running peaks at least 16 spm apart
+      belowRunPeakSpm: 12, // no walking peak: 12 spm below the running peak
+      minSpm: 120, // bounded to 120–150
+      maxSpm: 150,
+    },
     hrLagSec: 30, // efficiency and decoupling leave out the first 30 s of running after a walk or stop ...
     hrLagMinWalkSec: 10, // ... of at least 10 s (heart rate lags the change of pace)
     durabilityMin: 40, // durability (decoupling trend) uses steady runs of 40 minutes or more

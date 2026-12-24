@@ -78,12 +78,14 @@ export function computeStatus(ev: MarkerEvaluator, evals: MarkerEval[], sessions
    * the expected direction, and each lag clamped to that direction (one negative lag cannot make "expected" add to z). */
   const respCache = new Map<string, { lag: number; est: number }[] | null>();
   const lagsBefore = (def: ReturnType<typeof markerById>, e: MarkerEval | undefined, end: number) => {
-    if (!e?.response || !(e.response.beta12 * def.dir > 0)) return null;
+    // whether a response is subtracted, and with which half-life, is decided from the nights before the window only
+    // (round 4, M2): the causal fit's own sign, and the standard half-life (the all-data "changing" flag looks ahead)
+    if (!e?.response) return null;
     const to = end - s.windowNights; // the last night before the window
     const k = `${def.id}|${to}`;
     if (!respCache.has(k)) {
       const r = c.recency;
-      const H = e.changing ? r.responseFastHalfLifeDays : r.responseHalfLifeDays;
+      const H = r.responseHalfLifeDays;
       const from = ev.ctx.breakDay <= to ? Math.max(ev.ctx.firstDay, ev.ctx.breakDay) : ev.ctx.firstDay;
       const fit = ev.dl(def, from, to, (d) => 0.5 ** ((to - d) / H));
       respCache.set(k, fit && fit.beta12 * def.dir > 0 ? fit.coefs.filter((x) => Number.isInteger(x.lag)).map((x) => ({ lag: x.lag, est: x.est })) : null);

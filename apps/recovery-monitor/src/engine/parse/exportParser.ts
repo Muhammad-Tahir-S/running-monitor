@@ -24,7 +24,8 @@ export const KEPT_TYPES = [
   'RunningVerticalOscillation',
   'RunningStrideLength',
   // the watch's step counts (a record every few seconds during workouts): running cadence, to tell running from
-  // walking and to check a burst of speed (artefacts.ts). Not part of the input fingerprint, which stays as it was.
+  // walking and to check a burst of speed (artefacts.ts). Part of the input fingerprint since round 4 (M3): results
+  // depend on them.
   'StepCount',
   'BodyMass',
   // cycling power and speed: structure and threshold power for cycling
@@ -346,10 +347,8 @@ export class ExportXmlParser {
           s.cat.push(c);
           this.hasher.addString(c);
         }
-        if (r.type !== 'StepCount') {
-          this.hasher.addNumber(r.t);
-          this.hasher.addNumber(r.v);
-        }
+        this.hasher.addNumber(r.t);
+        this.hasher.addNumber(r.v);
       }
       this.curRecord = null;
       this.curBeats = null;

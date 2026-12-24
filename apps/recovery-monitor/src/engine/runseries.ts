@@ -175,13 +175,57 @@ export function runningMask(rs: RunSeries, splitKmh: number, stopKmh: number, c:
 }
 
 /**
+ * Your walk/run cadence split (round 4, M5): slow runners and run–walkers often run at 130–145 steps per minute, so a
+ * fixed 140 would call their running "walking". From the 10-s cadence of every run's moving seconds: the low point
+ * between the walking peak (below cadenceSplit.walkPeakMaxSpm) and the running peak; with no walking peak, below the
+ * running peak by cadenceSplit.belowRunPeakSpm; bounded to [minSpm, maxSpm]; with too few seconds, runCadenceSpm.
+ */
+export function cadenceSplit(series: Map<number, RunSeries>, c: Config): { value: number; source: 'yours' | 'default'; walkPeak: number; runPeak: number } {
+  const k = c.performance.cadenceSplit, fb = { value: c.performance.runCadenceSpm, source: 'default' as const, walkPeak: NaN, runPeak: NaN };
+  const lo = 60, hi = 240, B = Math.ceil((hi - lo) / k.binSpm);
+  const hist = new Float64Array(B);
+  let n = 0;
+  for (const [, rs] of [...series].sort((a, b) => a[0] - b[0])) {
+    if (rs.cadence?.length !== rs.L || rs.speed.length !== rs.L) continue;
+    const cad = rollingMean(rs.cadence, c.performance.cadenceSmoothSec);
+    for (let i = 0; i < rs.L; i++) {
+      if (!(rs.speed[i] >= c.structure.split.stopKmh) || !Number.isFinite(cad[i]) || cad[i] < lo || cad[i] >= hi) continue;
+      hist[Math.floor((cad[i] - lo) / k.binSpm)]++;
+      n++;
+    }
+  }
+  if (n < k.minSec) return fb;
+  const sm = Float64Array.from(hist, (_, i) => (hist[i - 1] ?? 0) + hist[i] + (hist[i + 1] ?? 0));
+  const spm = (i: number) => lo + (i + 0.5) * k.binSpm;
+  const peaks: number[] = [];
+  for (let i = 0; i < B; i++) if (sm[i] > 0 && sm[i] >= (sm[i - 1] ?? 0) && sm[i] > (sm[i + 1] ?? 0) && sm[i] / (3 * n) >= k.minPeakShare) peaks.push(i);
+  if (!peaks.length) return fb;
+  const run = peaks.filter((i) => spm(i) >= k.walkPeakMaxSpm).sort((a, b) => sm[b] - sm[a] || a - b)[0];
+  if (run === undefined) return fb;
+  const walk = peaks.filter((i) => spm(i) < k.walkPeakMaxSpm && spm(run) - spm(i) >= k.minPeakGapSpm).sort((a, b) => sm[b] - sm[a] || a - b)[0];
+  let v: number;
+  if (walk === undefined) v = spm(run) - k.belowRunPeakSpm;
+  else {
+    let m = walk;
+    for (let i = walk; i <= run; i++) if (sm[i] < sm[m]) m = i;
+    v = lo + m * k.binSpm; // the valley's lower edge
+  }
+  v = Math.max(k.minSpm, Math.min(k.maxSpm, v));
+  return { value: v, source: 'yours', walkPeak: walk === undefined ? NaN : spm(walk), runPeak: spm(run) };
+}
+
+/**
  * Running seconds for heart-rate ratios (efficiency, decoupling): heart rate lags a change of pace by tens of seconds,
- * so the first performance.hrLagSec seconds of running after a walk or stop of at least hrLagMinWalkSec are left out
+ * so the first performance.hrLagSec seconds of running, at the start and after a walk or stop of at least
+ * hrLagMinWalkSec, are left out
  * (in a run–walk the low heart rate at the start of each run bout would otherwise flatter efficiency).
  */
 export function hrLagMask(running: Uint8Array, c: Config): Uint8Array {
   const out = Uint8Array.from(running);
   const { hrLagSec, hrLagMinWalkSec } = c.performance;
+  // the start of the run lags just as much (round 4, M6)
+  const first = running.indexOf(1);
+  if (first >= 0) for (let k = first; k < Math.min(running.length, first + hrLagSec); k++) out[k] = 0;
   for (let i = 0; i < running.length; i++) {
     if (running[i]) continue;
     let j = i;

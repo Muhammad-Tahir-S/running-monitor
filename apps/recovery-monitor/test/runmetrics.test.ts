@@ -52,7 +52,8 @@ describe('I3: running seconds by cadence, heart-rate lag, cadence', async () => 
     const lag = hrLagMask(run, c);
     expect(lag[300 + c.performance.hrLagSec - 1]).toBe(0);
     expect(lag[300 + c.performance.hrLagSec]).toBe(1);
-    expect(lag[10]).toBe(1); // the run's start is not after a walk
+    expect(lag[10]).toBe(0); // round 4 M6: the run's start lags too
+    expect(lag[c.performance.hrLagSec]).toBe(1);
   });
   const run = async (o: Record<string, unknown>) => {
     const bytes = new TextEncoder().encode(synthExport({ days: 60, speed: true, seed: 3, ...o }));
@@ -91,8 +92,8 @@ describe('I3: running seconds by cadence, heart-rate lag, cadence', async () => 
   });
 });
 
-describe('I3: step counts are read, and do not change the input fingerprint', () => {
-  it('keeps the watch step counts and the same fingerprint', async () => {
+describe('I3: step counts are read, and (round 4 M3) are part of the input fingerprint', () => {
+  it('keeps the watch step counts, and the fingerprint changes with them', async () => {
     const parse = async (xml: string) => {
       const bytes = new TextEncoder().encode(xml);
       async function* chunks() {
@@ -103,6 +104,32 @@ describe('I3: step counts are read, and do not change the input fingerprint', ()
     const a = await parse(synthExport({ days: 20, speed: true, seed: 2 }));
     const b = await parse(synthExport({ days: 20, speed: true, seed: 2, cadence: true }));
     expect(b.records.StepCount.t.length).toBeGreaterThan(100);
-    expect(b.fingerprint).toBe(a.fingerprint);
+    expect(b.fingerprint).not.toBe(a.fingerprint);
+  });
+});
+
+describe('round 4: cadence split and the heart-rate lag at the start', async () => {
+  const { cadenceSplit, hrLagMask } = await import('../src/engine/runseries');
+  const { defaultConfig } = await import('../src/engine/config');
+  const series = (spms: [number, number][]) => {
+    const cad: number[] = [];
+    for (const [spm, sec] of spms) for (let i = 0; i < sec; i++) cad.push(spm + ((i % 5) - 2));
+    const L = cad.length;
+    return new Map([[1, { L, cadence: Float64Array.from(cad), speed: new Float64Array(L).fill(7) } as never]]);
+  };
+  it('M5: a run-walker who runs at 134 spm and walks at 108 gets a split between them, not 140', () => {
+    const s = cadenceSplit(series([[134, 1800], [108, 900], [134, 1800], [108, 900]]), defaultConfig);
+    expect(s.source).toBe('yours');
+    expect(s.value).toBeGreaterThan(110);
+    expect(s.value).toBeLessThan(134);
+  });
+  it('M5: without enough cadence the default stands', () => {
+    expect(cadenceSplit(series([[170, 100]]), defaultConfig)).toMatchObject({ value: defaultConfig.performance.runCadenceSpm, source: 'default' });
+  });
+  it('M6: the first hrLagSec of the run are left out too', () => {
+    const run = new Uint8Array(200).fill(1);
+    const m = hrLagMask(run, defaultConfig);
+    expect([...m.slice(0, defaultConfig.performance.hrLagSec)].every((x) => x === 0)).toBe(true);
+    expect(m[defaultConfig.performance.hrLagSec]).toBe(1);
   });
 });

@@ -319,6 +319,8 @@ export interface Analysis {
   available?: Record<import('./available').AvailableKey, import('./available').Available>;
   markers: MarkerDef[];
   /** where walking heart rate came from (round 3, R1): the watch's walking minutes, or Apple's daily value */
+  /** your walk/run cadence split (steps per minute; round 4, M5) */
+  cadenceSplit?: { value: number; source: 'yours' | 'default'; walkPeak: number; runPeak: number };
   walkingHr?: { source: 'samples' | 'apple-daily'; sampleDays: number; excludedMinutes: number; insideMinutes?: number; backgroundMinutes?: number; workoutMinutes?: number; postSessionDays?: number; excludeH: number };
   daily: { day: string; [k: string]: number | string | null }[];
   evaluation: MarkerEval[];

@@ -251,3 +251,12 @@ describe('round 3, minor sync fixes', () => {
     expect(mergeInputs(remote, local).efforts![0].effort).toBe(8);
   });
 });
+
+describe('round 4 M8: edits from an older build (no version counter)', () => {
+  it('an unversioned edit that is later in time wins over an older versioned one', async () => {
+    const { newer } = await import('../src/app/inputs');
+    expect(newer({ at: '2026-12-24T10:00:00Z' }, { at: '2026-12-20T10:00:00Z', v: 5 })).toBeGreaterThan(0);
+    expect(newer({ at: '2026-12-20T10:00:00Z', v: 2 }, { at: '2026-12-24T10:00:00Z', v: 5 })).toBeLessThan(0);
+    expect(newer({ at: '2026-12-24T10:00:00Z', v: 2 }, { at: '2026-12-20T10:00:00Z', v: 5 })).toBeLessThan(0);
+  });
+});

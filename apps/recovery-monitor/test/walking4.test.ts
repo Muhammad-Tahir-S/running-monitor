@@ -77,3 +77,21 @@ describe('round 4: walking heart rate', () => {
     expect(performance.now() - t0).toBeLessThan(1500);
   });
 });
+
+describe('round 4 M3: step counts are part of the input fingerprint', () => {
+  it('two exports that differ only in step data have different fingerprints', async () => {
+    const { parseExport } = await import('../src/engine/parse/zip');
+    const { synthExport } = await import('./synth');
+    const xml = synthExport({ days: 30, seed: 3, walks: { postRunRise: 0 } });
+    expect(xml).toContain('StepCount');
+    const fewer = xml.split('\n').filter((l, i) => !(l.includes('StepCount') && i % 2)).join('\n');
+    const fp = async (x: string) => {
+      const bytes = new TextEncoder().encode(x);
+      async function* ch() {
+        yield bytes;
+      }
+      return (await parseExport(ch(), { totalBytes: bytes.length, isZip: false })).fingerprint;
+    };
+    expect(await fp(xml)).not.toBe(await fp(fewer));
+  });
+});

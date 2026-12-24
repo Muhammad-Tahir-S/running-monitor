@@ -56,4 +56,12 @@ describe('M6: the 14-day readings use only responses fitted before each night', 
     expect(f1.recent).toEqual(f0.recent);
     expect(f0.recent!.some((r) => Number.isFinite(r.z))).toBe(true);
   });
+  it('round 4 M2: nor on the all-data sign of the response or its "changing" flag', () => {
+    const base = statusWith(a.evaluation);
+    const tampered = a.evaluation.map((e) => (e.response ? { ...e, changing: !e.changing, response: { ...e.response, beta12: -e.response.beta12 } } : e));
+    const other = statusWith(tampered as never);
+    const f0 = base.flags.find((f) => f.marker === 'night_hr' && f.recent?.length)!;
+    const f1 = other.flags.find((f) => f.marker === 'night_hr')!;
+    expect(f1.recent).toEqual(f0.recent);
+  });
 });

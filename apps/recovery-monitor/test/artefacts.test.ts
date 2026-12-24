@@ -222,12 +222,32 @@ describe('C2: no cross-distance deletion', () => {
     const recs = pickRecords(
       [
         { bestSec: { 100: 18, 200: 36, 400: 72, 800: 230 }, bestUnverified: { 100: true }, date: '2026-01-02', workoutId: 2, distKm: 5, durationMin: 30 },
-        { bestSec: { 100: 33, 200: 65, 400: 131, 800: 262 }, date: '2026-01-01', workoutId: 1, distKm: 5, durationMin: 30 },
+        { bestSec: { 200: 65, 400: 131, 800: 262 }, date: '2026-01-01', workoutId: 1, distKm: 5, durationMin: 30 },
       ],
       c,
     );
     expect(recs.find((r) => r.meters === 400)!.sec).toBe(72);
     expect(recs.find((r) => r.meters === 100)!.unverified).toBe(true);
     expect(recs.find((r) => r.meters === 200)!.unverified).toBeUndefined();
+  });
+});
+
+describe('round 4 M7: unverified seconds', () => {
+  it('a verified record beats a faster unverified one', () => {
+    const recs = pickRecords(
+      [
+        { bestSec: { 100: 18 }, bestUnverified: { 100: true }, date: '2026-01-02', workoutId: 2, distKm: 5, durationMin: 30 },
+        { bestSec: { 100: 33 }, date: '2026-01-01', workoutId: 1, distKm: 5, durationMin: 30 },
+      ],
+      c,
+    );
+    expect(recs.find((r) => r.meters === 100)).toMatchObject({ sec: 33, workoutId: 1 });
+  });
+  it('an unverified burst does not raise the next runs\' prior', () => {
+    // no sensor at all: a sustained 28 km/h stretch (above the prior) is kept as unverified, in each of the first runs
+    const runs = Array.from({ length: 8 }, (_, i) => mkRun(i + 1, i * 86400, i < 4 ? [...easy().slice(0, 600), ...Array(60).fill(28), ...easy().slice(0, 600)] : easy()));
+    clean(runs, runs.map((_, i) => 100 + i));
+    expect(runs[0].artefacts!.unverifiedSec).toBeGreaterThan(0);
+    for (const r of runs.slice(4)) expect(r.artefacts!.priorKmh).toBeLessThan(28);
   });
 });

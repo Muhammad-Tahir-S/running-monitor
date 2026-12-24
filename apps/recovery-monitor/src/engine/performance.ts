@@ -268,8 +268,11 @@ export function pickRecords(runs: Pick<RunPerf, 'bestSec' | 'bestUnverified' | '
   for (const m of p.recordMeters) {
     const label = m === 1609.344 ? '1 mile' : m >= 1000 ? `${m / 1000} km` : `${m} m`;
     let best: RecordRow | null = null;
+    // a flagged (unverified) window only when no run has a verified one
+    const anyVerified = runs.some((r) => Number.isFinite(r.bestSec[m]) && !r.bestUnverified?.[m]);
     for (const r of runs) {
       const t = r.bestSec[m];
+      if (anyVerified && r.bestUnverified?.[m]) continue;
       if (Number.isFinite(t) && (!best || t < best.sec)) best = { key: String(m), label, meters: m, sec: t, paceSecKm: (t / m) * 1000, date: r.date, workoutId: r.workoutId, source: 'segment', ...(r.bestUnverified?.[m] ? { unverified: true } : {}) };
       if (m >= 1000 && r.distKm >= (0.97 * m) / 1000 && r.distKm <= (2 * m) / 1000) {
         const pace = (r.durationMin * 60) / r.distKm;
@@ -423,13 +426,18 @@ export function analyzePerformance(
     if (has) {
       // efforts use the cleaned series: artefact seconds are NaN, so no window spans them (artefacts.ts)
       const eSpeed = rs.effortSpeed ?? speed, ePower = rs.effortPower ?? pwG;
+      const chk = rs.effortCheck;
+      const vSpeed = chk ? Float64Array.from(eSpeed, (x, i) => (chk[i] === CHECK_UNVERIFIED ? NaN : x)) : eSpeed;
       for (const m of p.recordMeters) {
         if (m < p.gpsMinEffortM && speedSource !== 'samples') continue; // GPS is too noisy for short efforts
-        const fw = fastestWindow(eSpeed, m, m >= p.sustainedFromM ? Math.max(st.splitKmh, p.recordMinKmh) : stop);
+        // round 4, M7: the best window of verified seconds; a window holding a second no sensor could confirm only
+        // when there is no other, flagged
+        const minK = m >= p.sustainedFromM ? Math.max(st.splitKmh, p.recordMinKmh) : stop;
+        const fv = fastestWindow(vSpeed, m, minK);
+        const fw = Number.isFinite(fv.sec) ? fv : fastestWindow(eSpeed, m, minK);
         if (Number.isFinite(fw.sec)) {
           bestSec[m] = fw.sec;
-          const chk = rs.effortCheck;
-          if (chk) for (let i = fw.a; i <= fw.b; i++) if (chk[i] === CHECK_UNVERIFIED) bestUnverified[m] = true;
+          if (fw !== fv) bestUnverified[m] = true;
         }
       }
       for (const min of p.windowMin) {
@@ -438,7 +446,7 @@ export function analyzePerformance(
         const q = bestWindow(ePower, min * 60, false);
         if (Number.isFinite(q)) bestPowerW[min] = q;
       }
-      if (speedSource === 'samples') for (let i = 0; i < eSpeed.length; i++) if (!(eSpeed[i] <= peakKmh) && Number.isFinite(eSpeed[i])) peakKmh = eSpeed[i];
+      if (speedSource === 'samples') for (let i = 0; i < vSpeed.length; i++) if (!(vSpeed[i] <= peakKmh) && Number.isFinite(vSpeed[i])) peakKmh = vSpeed[i]; // verified seconds only (M7)
     }
     const part = s.parts.find((x, i) => s.workoutIds[i] === w.id);
     const distKm = Number.isFinite(part?.km ?? NaN) && (part!.km as number) > 0 ? (part!.km as number) : w.distKm;

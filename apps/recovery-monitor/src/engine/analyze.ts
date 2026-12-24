@@ -19,7 +19,7 @@ import { dayToIso, isoToDay, monthKey, weekStart } from './time';
 import { hashString, mean, median, quantile } from './stats';
 import { dataAvailable } from './available';
 import { analyzePerformance, loadSeries } from './performance';
-import { buildRunSeries, sorted } from './runseries';
+import { buildRunSeries, cadenceSplit, sorted } from './runseries';
 import { cleanEffortSeries } from './artefacts';
 import { bestCyclingPower, bestEfforts, buildAnchors, prevMonthEnd, slimCheckpoints, walkRunSplit } from './anchors';
 import { speedDomain } from './zones';
@@ -97,7 +97,7 @@ export function raceSessionIds(sessions: Pick<Session, 'id' | 'day' | 'group' | 
 }
 
 export function analyze(raw: RawData, config: Config = defaultConfig, planInput?: unknown, onStep?: StepReport, inputsIn?: UserInputs): Analysis {
-  const c = config;
+  let c = config;
   const inputs = engineInputs(inputsIn);
   validateConfig(c);
   // corrections from the app win over the export's profile
@@ -116,6 +116,9 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const nights = buildNights(raw, hr, c);
   const sessions = assembleSessions(raw, kept, hr, gps, c, inputs?.efforts);
   const series = buildRunSeries(raw, kept, hr, gps, c);
+  // your walk/run cadence split replaces the fixed 140 spm from here on (running seconds, walking minutes, evidence)
+  const cadSplit = cadenceSplit(series, c);
+  c = { ...c, performance: { ...c.performance, runCadenceSpm: cadSplit.value } };
   const runDays = new Map(kept.filter((w) => w.type === 'Running').map((w) => [w.id, localDay(w.t, w.off)]));
   // speed and power for efforts, with artefacts (sensor spikes) removed (review B1, round 3 C1)
   const speedSamples = sorted(raw.records.RunningSpeed);
@@ -583,7 +586,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const out: Analysis = {
     schemaVersion: SCHEMA_VERSION,
     engineVersion: ENGINE_VERSION,
-    configHash: configHash(c),
+    configHash: configHash(config),
     inputFingerprint: raw.fingerprint,
     inputsHash: inputsHash(inputs),
     generatedFor: { firstDay: dayToIso(firstDay), lastDay: dayToIso(lastDay), asOf: dayToIso(asOfDay) },
@@ -601,6 +604,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     performance,
     comparisons,
     markers: markerList,
+    cadenceSplit: { value: cadSplit.value, source: cadSplit.source, walkPeak: cadSplit.walkPeak, runPeak: cadSplit.runPeak },
     walkingHr: { source: walk.source, sampleDays: walk.sampleDays, excludedMinutes: walk.excludedMinutes, insideMinutes: walk.insideMinutes, backgroundMinutes: walk.backgroundMinutes, workoutMinutes: walk.workoutMinutes, postSessionDays: walk.postSessionDays, excludeH: c.walkingHr.postWorkoutExcludeH },
     extSources: ext.source ? { [ext.source]: markerList.filter((m) => m.id.endsWith('_ext')).map((m) => m.id) } : {},
     daily,

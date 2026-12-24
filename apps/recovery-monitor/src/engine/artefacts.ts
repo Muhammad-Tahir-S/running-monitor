@@ -384,7 +384,8 @@ export function cleanEffortSeries(
     sum.unverifiedSec += unverifiedSec;
     for (const r of ARTEFACT_REASONS) sum.reasons[r] += reasons[r];
     // what this run kept feeds later runs' prior
-    const best = bestWindowAt(effortSpeed, k.priorWindowSec, false).value;
+    // (verified seconds only: an unconfirmed burst must not raise the next runs' prior; round 4, M7)
+    const best = bestWindowAt(Float64Array.from(effortSpeed, (x, i) => (check[i] === CHECK_UNVERIFIED ? NaN : x)), k.priorWindowSec, false).value;
     if (Number.isFinite(best)) bests.push({ day, kmh: best });
   }
   return sum;
