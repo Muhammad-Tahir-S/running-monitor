@@ -65,6 +65,10 @@ describe('round 5: walking heart rate like for like', () => {
     expect(r.values.has(20000)).toBe(true); // 3 h after yoga: counted
     expect(r.values.has(20001)).toBe(false); // 2.5 h after the run: left out (the owner's 7-hour rule)
     expect(r.excludedMinutes).toBeGreaterThan(0);
+    // a walking workout stays a measurement even when its session's load passes (a walk is the measurement, round 3)
+    const brisk = walkingHrFromSamples(raw([{ start: day0 + 9 * H, min: 40, spm: () => 120, hr: () => 105 }, walk(0)]), [wo(5, 'Walking', day0 + 9 * H, day0 + 9 * H + 2400)], c, () => true);
+    expect(brisk.excludedMinutes).toBe(0);
+    expect(brisk.workoutMinutes).toBeGreaterThan(30);
   });
   it('I6: walking minutes use their own fixed band, whatever the run split', () => {
     const w = [{ start: day0 + 9 * H, min: 20, spm: () => 132, hr: () => 100 }];

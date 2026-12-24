@@ -4,9 +4,9 @@
 //  - walking minutes: the watch's step cadence in [minSpm, maxSpm) over at least minCoverSec of the minute, in bouts
 //    of at least minBoutMin consecutive minutes, the first skipFirstMin of each bout left out (heart rate is still
 //    settling). The band is fixed: it does not follow the walk/run split learned from runs (round 5, I6);
-//  - load: a workout whose session reaches the mid load band by itself (its load at or above that day's P33 cut of
-//    your training days; fallbackMinLoad while there is no cut) starts the exclusion, whatever its type, so a stretch
-//    or yoga session does not (round 5, I5). Its own minutes are left out, and so is every minute within
+//  - load: a workout (other than a measurement walk) whose session's own load is at least minLoadFracP33 × that day's
+//    P33 cut of your training days (fallbackMinLoad while there is no cut) starts the exclusion, whatever its type, so
+//    an easy run does and a stretch or yoga session does not (round 5, I5). Its own minutes are left out, and so is every minute within
 //    postWorkoutExcludeH hours after its end, so a value 7+ hours after a session shows whether its effect has worn
 //    off. Minutes inside any other workout that is not a measurement walk are left out too, with no window after;
 //  - like for like (round 5, I4): each minute's heart rate is moved to a reference cadence (refSpm) with your own
@@ -104,7 +104,9 @@ export function walkingMinutes(raw: RawData, workouts: RawWorkout[], c: Config, 
   walking.sort((a, b) => a - b);
   // load workouts (sorted by start) as disjoint merged spans [start, end) and [end, end + window), and the walking
   // workouts that are measurements
-  const load = workouts.filter((w) => isLoad(w)).sort((a, b) => a.t - b.t);
+  // a measurement walk is never load, whatever its session (a walk is the measurement; round 3); other workouts are
+  // load when their session's load says so (round 5, I5)
+  const load = workouts.filter((w) => !isMeasurementWalk(w, c) && isLoad(w)).sort((a, b) => a.t - b.t);
   const merge = (xs: [number, number][]) => {
     xs.sort((a, b) => a[0] - b[0]);
     const out: [number, number][] = [];
@@ -115,8 +117,8 @@ export function walkingMinutes(raw: RawData, workouts: RawWorkout[], c: Config, 
     }
     return out;
   };
-  // inside: every workout that is not a measurement walk (a load session's walking warm-up too); after: load only
-  const measure = (w: RawWorkout) => isMeasurementWalk(w, c) && !isLoad(w);
+  // inside: every workout that is not a measurement walk; after: load only
+  const measure = (w: RawWorkout) => isMeasurementWalk(w, c);
   const inside = merge(workouts.filter((w) => !measure(w)).map((w) => [w.t, w.t2]));
   const after = merge(load.map((w) => [w.t, w.t2 + k.postWorkoutExcludeH * 3600]));
   const walks = merge(workouts.filter(measure).map((w) => [w.t, w.t2]));
