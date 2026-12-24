@@ -730,8 +730,12 @@ export function Records({ a, go }: { a: Analysis; go: Go }) {
     <div className="stack">
       <section className="card flush">
         <div className="card-head pad">
-          <h3>Best times</h3>
-          <p className="sub">Short efforts come from Apple's running-speed samples, with no walking inside them. A burst of speed counts when the watch's power, step count or heart rate backs it; sensor glitches they contradict are left out. From 1 km up, a whole run that covers the distance also counts.</p>
+          <div className="row-between">
+            <h3>Best times</h3>
+            <InfoTip title="Best times">
+              Short efforts come from Apple's running-speed samples, with no walking inside them. A burst of speed counts when the watch's power, step count or heart rate backs it; glitches they contradict are left out. From 1 km up, a whole run that covers the distance also counts.
+            </InfoTip>
+          </div>
         </div>
         <div className="table-wrap">
           <table className="data">
@@ -757,7 +761,7 @@ export function Records({ a, go }: { a: Analysis; go: Go }) {
                       {fmtDate(r.date, asOf, { weekday: false })}
                     </button>
                     {r.source === 'whole run' && <div className="muted foot">whole run</div>}
-                    {r.unverified && <div className="muted foot">no other sensor to confirm it</div>}
+                    {r.unverified && <div className="muted foot">unconfirmed</div>}
                   </td>
                 </tr>
               ))}
@@ -766,8 +770,8 @@ export function Records({ a, go }: { a: Analysis; go: Go }) {
         </div>
         {p.peakSpeed && (
           <p className="foot pad-x">
-            Peak speed: {fixed(p.peakSpeed.kmh, 1)} km/h on {fmtDate(p.peakSpeed.date, asOf)} (one sample).
-            {p.artefacts && p.artefacts.seconds > 0 ? ` ${plural(p.artefacts.seconds, 'second')} of sensor glitches left out.` : ''}
+            Peak {fixed(p.peakSpeed.kmh, 1)} km/h, {fmtDate(p.peakSpeed.date, asOf)}
+            {p.artefacts && p.artefacts.seconds > 0 ? ` · ${p.artefacts.seconds} s of glitches left out` : ''}
           </p>
         )}
       </section>
@@ -777,12 +781,12 @@ export function Records({ a, go }: { a: Analysis; go: Go }) {
             <div className="rowline">
               <h3>Best for each duration</h3>
               <InfoTip title="Fatigue curve" href={COUZENS_CURVE} source="Couzens, Fatigue Curves">
-                Your best average speed for each length of effort, fitted as a straight line on log scales. The fall when the duration doubles describes how well you hold pace; smaller is flatter.
+                Your best average speed for each length of effort, fitted as a straight line on log scales. The fall when the duration doubles describes how well you hold pace; smaller is flatter. Stops count as zero speed, so a window never joins two efforts across a walk.
               </InfoTip>
             </div>
             {f && (
               <p className="sub">
-                When the effort doubles in length, your best speed falls about {f.fadePct.toFixed(0)}%. The fitted 1-hour pace is {pace(3600 / f.hourValue)} /km.
+                −{f.fadePct.toFixed(0)}% per doubling · 1-hour pace {pace(3600 / f.hourValue)} /km
               </p>
             )}
           </div>
@@ -808,7 +812,7 @@ export function Records({ a, go }: { a: Analysis; go: Go }) {
               </tbody>
             </table>
           </div>
-          <p className="foot pad-x">Stops count as zero speed, so a window never joins two efforts across a walk.</p>
+
         </section>
       )}
     </div>

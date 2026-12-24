@@ -34,7 +34,7 @@ export function PlanView(props: { a: Analysis; plan: PlanResult | null; raw: Pla
       <section className="card empty">
         <Icon name="cal" size={28} className="muted" />
         <h3>Add a training plan (optional)</h3>
-        <p className="foot">Everything else works without one. A plan can hold any kind of training (runs, rides, lifting, classes), each day with optional targets such as time, distance, heart rate, pace, effort or load. Each day is checked against what your watch recorded, and upcoming key sessions against your recovery days.</p>
+        <p className="foot">Any training, with optional targets per day; each day is checked against what your watch recorded.</p>
         <div className="btnrow">
           <button className="btn primary" onClick={props.onChoose}>
             Choose plan.json

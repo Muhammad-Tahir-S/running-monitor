@@ -278,11 +278,11 @@ function Halves({ e, unit, decimals }: { e: MarkerEval; unit: string; decimals: 
       {row('Later data', h.late)}
       {e.fullHistory && (
         <p className="foot">
-          All your data: {e.fullHistory.beta12 >= 0 ? '+' : '−'}
-          {Math.abs(e.fullHistory.beta12).toFixed(decimals)} {unit} per high-load day (95% range {e.fullHistory.lo.toFixed(decimals)} to {e.fullHistory.hi.toFixed(decimals)}). Dependable needs the range to exclude zero and both halves to reach {bar} SD.
+          All data: {e.fullHistory.beta12 >= 0 ? '+' : '−'}
+          {Math.abs(e.fullHistory.beta12).toFixed(decimals)} {unit} per high-load day [{e.fullHistory.lo.toFixed(decimals)}, {e.fullHistory.hi.toFixed(decimals)}] · dependable needs both halves ≥ {bar} SD
         </p>
       )}
-      {Number.isFinite(e.oosR2 ?? NaN) && <p className="foot">Explains {Math.max(0, Math.round((e.oosR2 ?? 0) * 100))}% of night-to-night variation in your later data, from a fit on the earlier data.</p>}
+      {Number.isFinite(e.oosR2 ?? NaN) && <p className="foot">Explains {Math.max(0, Math.round((e.oosR2 ?? 0) * 100))}% of variation in later data (fit on earlier)</p>}
     </div>
   );
 }
@@ -346,7 +346,7 @@ export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onB
             {(flag.recent?.length ?? 0) >= 2 && Number.isFinite(sc.sd) && (
               <div className="rn-chart">
                 <MiniBand pts={flag.recent!} band={sc.amber * sc.sd} lvl={(z) => (z >= sc.red ? 'red' : z >= sc.amber ? 'amber' : 'green')} runs={def.kind === 'run'} />
-                <span className="foot">{def.kind === 'run' ? 'Recent easy runs' : 'Last 14 days'}; the shaded band is your normal range.</span>
+                <span className="foot">{def.kind === 'run' ? 'Recent easy runs' : 'Last 14 days'} · band = normal</span>
               </div>
             )}
           </div>
@@ -356,7 +356,7 @@ export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onB
       <section className="card">
         <div className="card-head">
           <h3>What happens after a session</h3>
-          {def.kind !== 'run' && <p className="sub">{byBand ? 'Change from your usual after days of each load band (your own last 90 days). Low-load days are the grey dashed comparison.' : 'Change from your usual, averaged over every session of that kind. Easy sessions are the grey dashed comparison.'}</p>}
+          {def.kind !== 'run' && <p className="sub">{byBand ? 'vs your usual · grey dashed = low-load days' : 'vs your usual · grey dashed = easy sessions'}</p>}
         </div>
         {def.kind !== 'run' ? (
           <>
@@ -392,7 +392,7 @@ export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onB
       <section className="card">
         <div className="card-head">
           <h3>Last 150 {unitWord === 'night' && def.kind !== 'run' ? 'nights' : 'days'}</h3>
-          <p className="sub">{def.kind === 'run' ? 'Each easy run: heart rate above (+) or below (−) what the model expects for that speed, time into the run and weather.' : 'Ticks along the bottom mark hard and hard + long sessions.'}</p>
+          <p className="sub">{def.kind === 'run' ? 'Each easy run vs expected' : 'Ticks: hard sessions'}</p>
         </div>
         <TimeChart
           series={
@@ -827,14 +827,15 @@ export function Trends({ a }: { a: Analysis }) {
       )}
       <section className="card">
         <div className="card-head">
-          <h3>Weekly training load</h3>
-          {a.sessions.some((x) => x.load) && <p className="sub">Endurance: TRIMP from heart rate. Strength: effort × minutes converted to the same scale with your own factor; unrated strength counts as effort 5.</p>}
-          <p className="sub">
-            Every workout except yoga and stretching: minutes weighted by how high heart rate sits between resting and max. Today's "Load, 7 days" uses the same measure.{' '}
-            {a.anchors
-              ? `Each session uses the anchors of its own month; now resting ${Math.round(a.anchors.latest.hrRest.value)} bpm (${a.anchors.latest.hrRest.detail}) and max ${Math.round(a.anchors.latest.hrMax.value)} bpm (${a.anchors.latest.hrMax.detail}).`
-              : `Resting ${String(a.refs.hrRest)}, max ${String(a.refs.hrMax)} bpm.`}
-          </p>
+          <div className="row-between">
+            <h3>Weekly training load</h3>
+            <InfoTip title="Training load">
+              Every workout except yoga and stretching: minutes weighted by how high heart rate sits between resting and max (TRIMP). {a.sessions.some((x) => x.load) ? 'Strength: effort × minutes on the same scale with your own factor; unrated strength counts as effort 5. ' : ''}
+              {a.anchors
+                ? `Each session uses the anchors of its own month; now resting ${Math.round(a.anchors.latest.hrRest.value)} bpm (${a.anchors.latest.hrRest.detail}) and max ${Math.round(a.anchors.latest.hrMax.value)} bpm (${a.anchors.latest.hrMax.detail}).`
+                : `Resting ${String(a.refs.hrRest)}, max ${String(a.refs.hrMax)} bpm.`}
+            </InfoTip>
+          </div>
         </div>
         <Bars
           data={wk.map((w) => ({ x: String(w.week), value: Number(w.trimp), sub: w.minAboveEasy !== undefined ? `${fixed(w.minAboveEasy, 0)} min above your easy ceiling` : `${fixed(w.minAbove80, 0)} min above 80% of max HR` }))}
@@ -848,8 +849,13 @@ export function Trends({ a }: { a: Analysis }) {
       {er.fixedSpeedIndex?.length > 1 && (
         <section className="card">
           <div className="card-head">
-            <h3>Aerobic fitness</h3>
-            <p className="sub">Heart rate on steady easy runs at {fixed(er.refSpeedKmh, 1)} km/h, monthly. Lower = fitter.</p>
+            <div className="row-between">
+              <h3>Aerobic fitness</h3>
+              <InfoTip title="Aerobic fitness">
+                {er.readings ? 'Each steady easy run’s heart rate moved to the reference speed with its own speed slope, then the median by month.' : 'Model heart rate at the same speed, 30 minutes into the run, at your average temperature and humidity, plus each run’s own deviation, averaged by month.'}
+              </InfoTip>
+            </div>
+            <p className="sub">HR at {fixed(er.refSpeedKmh, 1)} km/h on steady easy runs · lower = fitter</p>
           </div>
           <TimeChart
             series={[{ name: 'HR at reference speed', points: er.fixedSpeedIndex.map((m) => ({ x: monthX(m.month), y: m.hr })), style: 'line-dots', color: 'var(--s1)', maxGap: 70 }]}
@@ -860,18 +866,19 @@ export function Trends({ a }: { a: Analysis }) {
             xTipFmt={(x) => fmtMonth(isoFromDay(x), true)}
             ariaLabel={`Easy-run heart rate at ${fixed(er.refSpeedKmh, 1)} km/h by month`}
           />
-          <p className="foot">{er.readings ? 'Each steady easy run’s heart rate moved to the reference speed with its own speed slope, then the median by month.' : 'Model heart rate at the same speed, 30 minutes into the run, at your average temperature and humidity, plus each run’s own deviation, averaged by month.'}</p>
         </section>
       )}
       {a.load && a.load.length > 28 && (
         <section className="card">
           <div className="card-head">
-            <h3>Training load</h3>
-            {a.load[a.load.length - 1].fitness !== undefined ? (
-              <p className="sub">Fitness and fatigue: your daily load averaged with exponential weights over about 42 and 7 days. When fatigue runs well above fitness you have taken on more than usual. Shown for context only: no ratio of the two is used for any advice.</p>
-            ) : (
-              <p className="sub">Load (TRIMP) over the last 7 days against your weekly average over the last 28. When the 7-day line runs well above the other, you have taken on more than usual.</p>
-            )}
+            <div className="row-between">
+              <h3>Fitness and fatigue</h3>
+              <InfoTip title="Fitness and fatigue">
+                {a.load[a.load.length - 1].fitness !== undefined
+                  ? 'Your daily load averaged with exponential weights over about 42 and 7 days. When fatigue runs well above fitness you have taken on more than usual. Context only: no ratio of the two is used for any advice.'
+                  : 'Load over the last 7 days against your weekly average over the last 28. When the 7-day line runs well above the other, you have taken on more than usual.'}
+              </InfoTip>
+            </div>
           </div>
           {a.load[a.load.length - 1].fitness !== undefined ? (
             <>
@@ -886,15 +893,11 @@ export function Trends({ a }: { a: Analysis }) {
                 xTickFmt={(x, first) => fmtMonth(isoFromDay(x), first)}
                 xTipFmt={(x) => fmtDate(isoFromDay(x), asOf)}
                 ariaLabel="Training load: fitness and fatigue"
+                legend={[
+                  { name: 'Fatigue, 7 d', kind: 'line', color: 'var(--cls-hard)' },
+                  { name: 'Fitness, 42 d', kind: 'line', color: 'var(--s1)' },
+                ]}
               />
-              <div className="legend">
-                <span>
-                  <i style={{ background: 'var(--cls-hard)' }} /> Fatigue, 7 days
-                </span>
-                <span>
-                  <i style={{ background: 'var(--s1)' }} /> Fitness, 42 days
-                </span>
-              </div>
             </>
           ) : (
             <>
@@ -909,22 +912,18 @@ export function Trends({ a }: { a: Analysis }) {
                 xTickFmt={(x, first) => fmtMonth(isoFromDay(x), first)}
                 xTipFmt={(x) => fmtDate(isoFromDay(x), asOf)}
                 ariaLabel="Training load: last 7 days against the 28-day weekly average"
+                legend={[
+                  { name: 'Last 7 d', kind: 'line', color: 'var(--cls-hard)' },
+                  { name: 'Weekly avg, 28 d', kind: 'line', color: 'var(--s1)' },
+                ]}
               />
-              <div className="legend">
-                <span>
-                  <i style={{ background: 'var(--cls-hard)' }} /> Last 7 days
-                </span>
-                <span>
-                  <i style={{ background: 'var(--s1)' }} /> Weekly average, 28 days
-                </span>
-              </div>
             </>
           )}
         </section>
       )}
-      {monthly('nightHr', 'night_hr', 'Sleeping heart rate', 'bpm', 1, undefined, 'Monthly average. Lower is usually better recovered.')}
-      {monthly('nightResp', 'night_resp', 'Breathing rate during sleep', 'breaths per minute', 2, undefined, 'Monthly average.')}
-      {monthly('lnRmssd', 'night_lnrmssd', 'HRV', 'ms (RMSSD)', 0, Math.exp, 'Monthly average of nightly RMSSD (averaged on a log scale). Higher = more recovered.')}
+      {monthly('nightHr', 'night_hr', 'Sleeping heart rate', 'bpm', 1, undefined, 'Monthly · lower is usually better recovered')}
+      {monthly('nightResp', 'night_resp', 'Breathing rate during sleep', 'breaths per minute', 2, undefined, 'Monthly')}
+      {monthly('lnRmssd', 'night_lnrmssd', 'HRV', 'ms (RMSSD)', 0, Math.exp, 'Monthly, nightly RMSSD (log-averaged) · higher = more recovered')}
     </div>
   );
 }

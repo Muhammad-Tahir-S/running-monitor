@@ -54,7 +54,7 @@ export function Journal({ store, today }: { store: JournalStore; today: string }
       <section className="card">
         <div className="card-head">
           <h3>Journal</h3>
-          <p className="sub">Note how you feel, when you're sick or taking time off, and races. Entries sit beside your markers; nothing here changes the analysis.</p>
+          <p className="sub">Feelings, sickness, time off, races. Shown beside your markers; never changes the analysis.</p>
         </div>
         <button className="btn primary" onClick={() => setEdit(todays ?? blank(today))}>
           <Icon name="journal" size={18} /> {todays ? "Edit today's entry" : 'Add an entry for today'}

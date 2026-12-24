@@ -180,11 +180,24 @@ export function YourData(props: {
           <li>
             {plural(au.workouts.total, 'workout')}; {au.workouts.duplicatesRemoved} duplicates from other apps removed ({Object.entries(au.workouts.removedBySource as Record<string, number>).map(([k, v]) => `${k} ${v}`).join(', ')}); {au.routes.parsed} GPS routes read.
           </li>
-          <li>Second-by-second workout heart rate from {fmtMonth(au.denseHrSince + '-01', true)}; minutes-in-zone and sample-based load exist only from then.</li>
+          <li>Per-second workout HR from {fmtMonth(au.denseHrSince + '-01', true)} (zones and sample-based load from then)</li>
           <li>{plural(au.sessions.beforeSpan, 'session')} before the first night of watch sleep data were left out.</li>
           <li>
-            Left out of baselines: {plural(au.excludedDays, 'day')} (travel: {au.travelDays.length} days; possible illness: {au.illnessNights.length} nights).
+            Left out of baselines: {plural(au.excludedDays, 'day')} (travel {au.travelDays.length}, illness {au.illnessNights.length})
           </li>
+          {a.walkingHr && (
+            <li>
+              Walking HR: {a.walkingHr.source === 'samples' ? 'your walking minutes' : "Apple's daily average (too few walking minutes)"} · {plural(a.walkingHr.sampleDays, 'day')}
+              {a.walkingHr.backgroundMinutes !== undefined && ` · ${a.walkingHr.backgroundMinutes} min outside workouts, ${a.walkingHr.workoutMinutes} in walks`}
+              {` · ${a.walkingHr.excludedMinutes} min within ${a.walkingHr.excludeH} h after a session left out`}
+              {a.walkingHr.postSessionDays ? ` · ${plural(a.walkingHr.postSessionDays, 'post-session reading')}` : ''}
+            </li>
+          )}
+          {a.cadenceSplit && (
+            <li>
+              Walk/run cadence split: {Math.round(a.cadenceSplit.value)} spm{a.cadenceSplit.source === 'yours' ? ` (yours: walking ${Number.isFinite(a.cadenceSplit.walkPeak) ? Math.round(a.cadenceSplit.walkPeak) : '—'}, running ${Math.round(a.cadenceSplit.runPeak)})` : ' (default)'}
+            </li>
+          )}
           {notes.map((c) => (
             <li key={c.id}>{tidy(c.text, asOf)}</li>
           ))}
@@ -224,7 +237,7 @@ export function YourData(props: {
       <h3 className="section-h">Reproducibility</h3>
       <section className="card">
         <p className="foot">
-          Engine {a.engineVersion} · settings {a.configHash} · export {a.inputFingerprint}. The same export and the same engine always give the same result. Your device's date is used only to show how old the data is; it never changes the analysis.
+          Engine {a.engineVersion} · settings {a.configHash} · export {a.inputFingerprint}. Same export + same engine = same result; your device's date never changes it.
         </p>
       </section>
     </div>
