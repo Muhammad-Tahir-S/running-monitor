@@ -268,6 +268,7 @@ type ClassFilter = string;
 const CLASS_FILTER_LABEL: Record<string, string> = { all: 'All training', hard: 'Hard', 'hard+long': 'Hard + long', long: 'Long', easy: 'Easy', nodata: 'No HR data', other: 'Not training' };
 const SESSION_KIND_LABEL = (k: string) => (k.startsWith('run-walk ') ? `Run–walk ${k.slice(9)}` : ({ steady: 'Steady', progressive: 'Progressive', variable: 'Variable', intervals: 'Intervals', long: 'Long', race: 'Race', unknown: 'Unknown structure', strength: 'Strength', sport: 'Sport', other: 'Other', walk: 'Walk' } as Record<string, string>)[k] ?? k);
 
+const BASIS_HINT: Record<string, string> = { trimp: 'TRIMP', srpe: 'effort × min', 'max(trimp,srpe)': 'max of TRIMP and effort × min', 'duration-default': 'assumed effort 5', none: '' };
 type AnyCrit = Session['crit'] & { sustained?: boolean; intensity?: boolean; repeated?: boolean };
 const why = (s: Session) =>
   [
@@ -374,7 +375,11 @@ export function Log({ a }: { a: Analysis }) {
                     <td className="num">{s.groupKm ? `${fixed(s.groupKm, 2)} km` : ''}</td>
                     <td className="num">{Number.isFinite(s.mainHrAvg) && s.mainHrAvg ? `${fixed(s.mainHrAvg, 0)} / ${fixed(s.groupHrMax, 0)}` : '—'}</td>
                     <td className="num">{effort(s)}</td>
-                    <td className="num">{fixed(s.trimp, 0)}</td>
+                    <td className="num" title={s.load ? BASIS_HINT[s.load.basis] : 'TRIMP'}>
+                      {fixed(s.load?.load ?? s.trimp, 0)}
+                      {s.load && <span className="foot"> {BASIS_HINT[s.load.basis]}</span>}
+                      {s.load?.effortAssumed && <Chip tone="pending">Unrated: assumed effort 5</Chip>}
+                    </td>
                     <td className="foot">
                       {why(s).join(' · ')}
                       {s.cls !== 'other' && s.counts === false && <Chip tone="neutral">Not recovery load</Chip>}
@@ -401,7 +406,8 @@ export function Log({ a }: { a: Analysis }) {
                   </span>
                 </div>
                 <div className="foot">
-                  {[Number.isFinite(s.mainHrAvg) && s.mainHrAvg ? `HR ${fixed(s.mainHrAvg, 0)} avg / ${fixed(s.groupHrMax, 0)} max` : '', s.group === 'run' && s.fastMin ? `${fixed(s.fastMin, 0)} fast min` : '', effort(s) ? `effort ${effort(s)}` : '', `load ${fixed(s.trimp, 0)}`].filter(Boolean).join(' · ')}
+                  {[Number.isFinite(s.mainHrAvg) && s.mainHrAvg ? `HR ${fixed(s.mainHrAvg, 0)} avg / ${fixed(s.groupHrMax, 0)} max` : '', s.group === 'run' && s.fastMin ? `${fixed(s.fastMin, 0)} fast min` : '', effort(s) ? `effort ${effort(s)}` : '', `load ${fixed(s.load?.load ?? s.trimp, 0)}${s.load ? ` (${BASIS_HINT[s.load.basis]})` : ''}`].filter(Boolean).join(' · ')}
+                  {s.load?.effortAssumed && <> <Chip tone="pending">Unrated: assumed effort 5</Chip></>}
                 </div>
                 {why(s).length > 0 || s.excluded || (s.cls !== 'other' && s.counts === false) ? (
                   <div className="whychips">

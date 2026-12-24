@@ -9,6 +9,7 @@ import { meanWhere, sorted, type RunSeries } from './runseries';
 import { familyKey, roundTo, type Structure } from './structure';
 import type { Anchors } from './anchors';
 import { hrZoneEdges } from './zones';
+import { ewma } from './load';
 import { dayToIso, localDay, monthKey, weekStart } from './time';
 import { mean, median, sd } from './stats';
 
@@ -545,10 +546,11 @@ export function analyzePerformance(
   return { runs, records, peakSpeed, mmp, fatigue, weeks, months, trends, latest, zoneEdgesLatest: hrZoneEdges(latestAnchors, 'run', c), zoneBasis: lr.confidence === 'low' || lr.confidence === 'default' ? 'lthr-estimated' : 'lthr' };
 }
 
-/** Training load by day: the last 7 days' TRIMP (acute) and the weekly average of the last 28 days (chronic).
- * Load is `trainingLoad` (every workout except yoga and stretching), and the series runs to `lastDay` so rest days
- * after the last workout lower it. */
-export function loadSeries(sessions: Session[], lastDay: number): { day: string; acute: number; chronic: number; trimp: number }[] {
+/** Training load by day: the last 7 days' load (acute, a plain total), fitness and fatigue (exponentially weighted
+ * load with time constants load.fitnessTau and load.fatigueTau, starting at 0), and the day's load and band. No ratio
+ * is computed (Impellizzeri 2020). Load is `trainingLoad` (every workout except yoga and stretching), and the series
+ * runs to `lastDay` so rest days lower it. */
+export function loadSeries(sessions: Session[], lastDay: number, c?: Config, bands?: Map<number, string>): { day: string; acute: number; trimp: number; load: number; fitness: number; fatigue: number; band?: string }[] {
   const byDay = new Map<number, number>();
   for (const s of sessions) {
     const t = trainingLoad(s);
@@ -557,15 +559,17 @@ export function loadSeries(sessions: Session[], lastDay: number): { day: string;
   if (!byDay.size) return [];
   const days = [...byDay.keys()];
   const d0 = Math.min(...days), d1 = Math.max(lastDay, ...days);
-  const out: { day: string; acute: number; chronic: number; trimp: number }[] = [];
+  const daily: number[] = [];
+  for (let d = d0; d <= d1; d++) daily.push(byDay.get(d) ?? 0);
+  const fit = ewma(daily, c?.load.fitnessTau ?? 42), fat = ewma(daily, c?.load.fatigueTau ?? 7);
+  const out: { day: string; acute: number; trimp: number; load: number; fitness: number; fatigue: number; band?: string }[] = [];
   for (let d = d0; d <= d1; d++) {
-    let a = 0, c = 0;
-    for (let k = 0; k < 28; k++) {
-      const v = byDay.get(d - k) ?? 0;
-      c += v;
-      if (k < 7) a += v;
-    }
-    out.push({ day: dayToIso(d), acute: Math.round(a * 10) / 10, chronic: d - d0 >= 27 ? Math.round((c / 4) * 10) / 10 : NaN, trimp: Math.round((byDay.get(d) ?? 0) * 10) / 10 });
+    let a = 0;
+    for (let k = 0; k < 7; k++) a += byDay.get(d - k) ?? 0;
+    const i = d - d0;
+    const r1 = (x: number) => Math.round(x * 10) / 10;
+    const band = bands?.get(d);
+    out.push({ day: dayToIso(d), acute: r1(a), trimp: r1(daily[i]), load: r1(daily[i]), fitness: r1(fit[i]), fatigue: r1(fat[i]), ...(band ? { band } : {}) });
   }
   return out;
 }

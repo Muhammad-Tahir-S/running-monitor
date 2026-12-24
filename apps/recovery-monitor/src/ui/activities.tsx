@@ -321,6 +321,16 @@ function Detail({ a, g, ps, now, span, recent, before }: { a: Analysis; g: Activ
         {g === 'recovery'
           ? 'Yoga, Pilates, stretching and cooldowns are kept apart from training load and never call for easy days.'
           : 'Its sessions always add to your training load. Its hard or long sessions call for easy days only once they are shown to move your dependable markers, or while no marker is dependable (Recovery › Easy days).'}
+        {(() => {
+          const last = sessions.find((x) => x.group === g && x.load);
+          if (!last?.load) return null;
+          const f = last.load.factor;
+          return last.load.basis === 'srpe' ? (
+            <> Load from effort × minutes, × your factor {f.value.toFixed(2)} ({f.detail}).</>
+          ) : last.load.basis === 'max(trimp,srpe)' ? (
+            <> Load: the larger of heart-rate TRIMP and effort × minutes × {f.value.toFixed(2)}.</>
+          ) : null;
+        })()}
       </p>
       <div className="act-chart">
         <Bars
@@ -359,6 +369,7 @@ function Detail({ a, g, ps, now, span, recent, before }: { a: Analysis; g: Activ
                 {Math.round(min)} min{dist && km ? ` · ${fixed(km, 1)} km` : ''}
                 {Number.isFinite(hr) ? ` · ${Math.round(hr)} bpm` : ''}
                 {s.label?.intensityBasis === 'srpe-relative' ? (Number.isFinite(s.label.srpe ?? NaN) ? ` · sRPE ${Math.round(s.label.srpe!)}` : ' · unrated') : ''}
+                {s.load ? ` · load ${Math.round(s.load.load)}${s.load.effortAssumed ? ' (assumed effort 5)' : ''}` : ''}
               </span>
             </li>
           );

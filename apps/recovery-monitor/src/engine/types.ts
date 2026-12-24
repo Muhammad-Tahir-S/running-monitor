@@ -151,6 +151,9 @@ export interface Session {
   medMovingKmh: number;
   trimp: number;
   trimpSource: 'samples' | 'mixed' | 'workout-average' | 'none';
+  trimpCoef?: 'male' | 'female' | 'unknown'; // which Banister coefficients were used
+  /** the session load used everywhere (TRIMP, or sRPE × your factor; METHOD §5) */
+  load?: import('./load').SessionLoad;
   /** minutes at or above the easy ceiling, 0.95 × LTHR and LTHR (dense HR), and at or above 0.97 × critical speed */
   minAbove: Record<string, number>;
   hrMode: 'dense' | 'averaged' | 'none';
@@ -276,8 +279,11 @@ export interface Analysis {
   anchors?: { latest: import('./anchors').Anchors; changes: import('./anchors').AnchorTimeline['changes']; checkpoints: { asOf: string; hrMax: number; hrRest: number; lthrRun: number; lthrCycle: number; cs: number }[] };
   /** body mass and VO2max (latest; display only) */
   profile?: { bodyMassKg: number; vo2max: number };
-  /** training load by day: 7-day TRIMP (acute) and the weekly average over 28 days (chronic) */
-  load?: { day: string; acute: number; chronic: number; trimp: number }[];
+  /** training load by day: the 7-day sum (acute), fitness and fatigue (exponentially weighted, 42 and 7 days), the day's
+   * load and personal band. `chronic` only in older analyses. */
+  load?: { day: string; acute: number; chronic?: number; trimp: number; load?: number; fitness?: number; fatigue?: number; band?: string }[];
+  /** each day's load and personal band (percentile of your own training days) */
+  dayLoads?: import('./load').DayLoad[];
   /** how each run went and how running is changing (descriptive only) */
   performance?: import('./performance').Performance;
   /** sessions before the analysis span (before the first night of marker data): volume and performance history only */

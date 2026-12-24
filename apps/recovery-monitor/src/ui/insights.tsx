@@ -674,6 +674,7 @@ export function Trends({ a }: { a: Analysis }) {
       <section className="card">
         <div className="card-head">
           <h3>Weekly training load</h3>
+          {a.sessions.some((x) => x.load) && <p className="sub">Endurance: TRIMP from heart rate. Strength: effort × minutes converted to the same scale with your own factor; unrated strength counts as effort 5.</p>}
           <p className="sub">
             Every workout except yoga and stretching: minutes weighted by how high heart rate sits between resting and max. Today's "Load, 7 days" uses the same measure.{' '}
             {a.anchors
@@ -712,28 +713,59 @@ export function Trends({ a }: { a: Analysis }) {
         <section className="card">
           <div className="card-head">
             <h3>Training load</h3>
-            <p className="sub">Load (TRIMP) over the last 7 days against your weekly average over the last 28. When the 7-day line runs well above the other, you have taken on more than usual.</p>
+            {a.load[a.load.length - 1].fitness !== undefined ? (
+              <p className="sub">Fitness and fatigue: your daily load averaged with exponential weights over about 42 and 7 days. When fatigue runs well above fitness you have taken on more than usual. Shown for context only: no ratio of the two is used for any advice.</p>
+            ) : (
+              <p className="sub">Load (TRIMP) over the last 7 days against your weekly average over the last 28. When the 7-day line runs well above the other, you have taken on more than usual.</p>
+            )}
           </div>
-          <TimeChart
-            series={[
-              { name: 'Last 7 days', points: a.load.slice(-365).map((d) => ({ x: dayFromIso(d.day), y: d.acute })), color: 'var(--cls-hard)', maxGap: 2 },
-              { name: 'Weekly average, 28 days', points: a.load.slice(-365).map((d) => ({ x: dayFromIso(d.day), y: Number.isFinite(d.chronic) ? d.chronic : null })), color: 'var(--s1)', maxGap: 2 },
-            ]}
-            unit="load per week"
-            decimals={0}
-            xTicks={monthTicks(dayFromIso(a.load.slice(-365)[0].day), dayFromIso(a.load[a.load.length - 1].day))}
-            xTickFmt={(x, first) => fmtMonth(isoFromDay(x), first)}
-            xTipFmt={(x) => fmtDate(isoFromDay(x), asOf)}
-            ariaLabel="Training load: last 7 days against the 28-day weekly average"
-          />
-          <div className="legend">
-            <span>
-              <i style={{ background: 'var(--cls-hard)' }} /> Last 7 days
-            </span>
-            <span>
-              <i style={{ background: 'var(--s1)' }} /> Weekly average, 28 days
-            </span>
-          </div>
+          {a.load[a.load.length - 1].fitness !== undefined ? (
+            <>
+              <TimeChart
+                series={[
+                  { name: 'Fatigue (7 days)', points: a.load.slice(-365).map((d) => ({ x: dayFromIso(d.day), y: d.fatigue ?? null })), color: 'var(--cls-hard)', maxGap: 2 },
+                  { name: 'Fitness (42 days)', points: a.load.slice(-365).map((d) => ({ x: dayFromIso(d.day), y: d.fitness ?? null })), color: 'var(--s1)', maxGap: 2 },
+                ]}
+                unit="load per day"
+                decimals={0}
+                xTicks={monthTicks(dayFromIso(a.load.slice(-365)[0].day), dayFromIso(a.load[a.load.length - 1].day))}
+                xTickFmt={(x, first) => fmtMonth(isoFromDay(x), first)}
+                xTipFmt={(x) => fmtDate(isoFromDay(x), asOf)}
+                ariaLabel="Training load: fitness and fatigue"
+              />
+              <div className="legend">
+                <span>
+                  <i style={{ background: 'var(--cls-hard)' }} /> Fatigue, 7 days
+                </span>
+                <span>
+                  <i style={{ background: 'var(--s1)' }} /> Fitness, 42 days
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              <TimeChart
+                series={[
+                  { name: 'Last 7 days', points: a.load.slice(-365).map((d) => ({ x: dayFromIso(d.day), y: d.acute })), color: 'var(--cls-hard)', maxGap: 2 },
+                  { name: 'Weekly average, 28 days', points: a.load.slice(-365).map((d) => ({ x: dayFromIso(d.day), y: Number.isFinite(d.chronic ?? NaN) ? d.chronic! : null })), color: 'var(--s1)', maxGap: 2 },
+                ]}
+                unit="load per week"
+                decimals={0}
+                xTicks={monthTicks(dayFromIso(a.load.slice(-365)[0].day), dayFromIso(a.load[a.load.length - 1].day))}
+                xTickFmt={(x, first) => fmtMonth(isoFromDay(x), first)}
+                xTipFmt={(x) => fmtDate(isoFromDay(x), asOf)}
+                ariaLabel="Training load: last 7 days against the 28-day weekly average"
+              />
+              <div className="legend">
+                <span>
+                  <i style={{ background: 'var(--cls-hard)' }} /> Last 7 days
+                </span>
+                <span>
+                  <i style={{ background: 'var(--s1)' }} /> Weekly average, 28 days
+                </span>
+              </div>
+            </>
+          )}
         </section>
       )}
       {monthly('nightHr', 'night_hr', 'Sleeping heart rate', 'bpm', 1, undefined, 'Monthly average. Lower is usually better recovered.')}

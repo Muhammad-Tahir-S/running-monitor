@@ -68,9 +68,15 @@ export function runGps(raw: RawData, workouts: RawWorkout[]): Map<number, RunGps
   return out;
 }
 
-export function trimpRate(hr: number, rest: number, max: number, c: Config): number {
+/** Banister TRIMP per minute with given coefficients. */
+export function trimpRateWith(hr: number, rest: number, max: number, coef: { a: number; b: number }): number {
   const x = Math.min(1, Math.max(0, (hr - rest) / (max - rest)));
-  return x * c.trimp.a * Math.exp(c.trimp.b * x);
+  return x * coef.a * Math.exp(coef.b * x);
+}
+
+/** TRIMP per minute with the anchors (resting and max HR, sex coefficients) of the session's month. */
+export function trimpRate(hr: number, A: Pick<Anchors, 'hrRest' | 'hrMax' | 'sex'>, c: Config): number {
+  return trimpRateWith(hr, A.hrRest.value, A.hrMax.value, c.trimp[A.sex.value] ?? c.trimp.unknown);
 }
 
 export interface Refs {
@@ -374,9 +380,9 @@ export function classifySessions(
   for (const s of sessions) {
     const A = anchorsAt(s.day);
     const sport = sportKey(s.group);
-    const rest = A.hrRest.value, max = A.hrMax.value;
-    const lthr = A.lthr[sport].value, easyCeil = A.easyCeiling[sport].value;
     const cs = A.cs.value;
+    s.trimpCoef = A.sex.value;
+    void sport;
     // TRIMP and minutes above thresholds, part by part
     let trimp = 0;
     const minAbove = { easyCeil: 0, lt95: 0, lt100: 0, csHard: 0 };
@@ -391,7 +397,7 @@ export function classifySessions(
         let tr = 0;
         for (let i = a; i < b; i++) {
           const dt = Math.min(i + 1 < b ? hr.t[i + 1] - hr.t[i] : 5, 30) / 60;
-          tr += dt * trimpRate(hr.v[i], rest, max, c);
+          tr += dt * trimpRate(hr.v[i], A, c);
           if (groupOf(w.type) !== 'recovery') {
             if (hr.v[i] >= pe) minAbove.easyCeil += dt;
             if (hr.v[i] >= k.hardNearLtFrac * pl) minAbove.lt95 += dt;
@@ -401,7 +407,7 @@ export function classifySessions(
         part.trimp = tr;
         trimp += tr;
       } else if (Number.isFinite(w.hrAvg)) {
-        part.trimp = w.durationMin * trimpRate(w.hrAvg, rest, max, c);
+        part.trimp = w.durationMin * trimpRate(w.hrAvg, A, c);
         trimp += part.trimp;
       } else part.trimp = NaN;
       if (w.type === 'Running' && Number.isFinite(cs)) {
@@ -459,9 +465,11 @@ export function classifySessions(
 
 export const DEMANDING: SessionClass[] = ['hard', 'hard+long', 'long'];
 
-/** Training load of a session: TRIMP of every part except yoga, stretching and cooldowns, which are never load.
- * The one definition used by the weekly, monthly and 7-day/28-day load figures. */
+/** Training load of a session: its session load (METHOD §5; recovery-group parts excluded), or, for sessions from
+ * older analyses, the TRIMP of every part except yoga, stretching and cooldowns. The one definition used by the
+ * weekly, monthly and 7-day load figures. */
 export function trainingLoad(s: Session): number {
+  if (s.load) return s.load.load;
   if (!s.parts?.length) return Number.isFinite(s.trimp) && s.group !== 'recovery' ? s.trimp : 0;
   let t = 0;
   for (const p of s.parts) if (groupOf(p.type) !== 'recovery' && Number.isFinite(p.trimp)) t += p.trimp;

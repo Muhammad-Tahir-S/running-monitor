@@ -10,6 +10,7 @@ export function upgradeAnalysis(a: Analysis): UpgradedAnalysis {
   if (!a || typeof a !== 'object') return a;
   const schema = Number(a.schemaVersion) || 1;
   if (schema >= SCHEMA_VERSION && a.engineVersion === ENGINE_VERSION) return a;
+  if (schema >= SCHEMA_VERSION && (a.sessions ?? []).every((x) => x.load)) return a;
   const out = { ...a } as UpgradedAnalysis;
   if (schema < SCHEMA_VERSION) {
     out.legacy = { schema, engine: String(a.engineVersion ?? '?') };
@@ -25,6 +26,8 @@ export function upgradeAnalysis(a: Analysis): UpgradedAnalysis {
       out.easyRun = { ...(out.easyRun as Record<string, unknown>), readings: undefined };
     }
   }
+  // engine < 0.8: no session load; the screens fall back to TRIMP
+  if (out.sessions?.some((x) => !x.load)) out.sessions = out.sessions.map((x) => (x.load ? x : ({ ...x, load: { trimp: x.trimp, srpe: NaN, effortUsed: NaN, effortAssumed: false, factor: { value: NaN, source: 'none', detail: '', window: '', n: 0, confidence: 'default' }, load: x.trimp, basis: 'trimp' } } as typeof x)));
   return out;
 }
 

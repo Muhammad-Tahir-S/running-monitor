@@ -2,7 +2,7 @@
 // config hash written into the analysis, so results stay traceable.
 import { hashString } from './stats';
 
-export const ENGINE_VERSION = '0.7.0';
+export const ENGINE_VERSION = '0.8.0';
 export const SCHEMA_VERSION = 2;
 
 export const defaultConfig = {
@@ -216,8 +216,23 @@ export const defaultConfig = {
       highSec: 18000,
     },
   },
-  // Banister TRIMP: a × x × e^(b·x). b is 1.92 in Banister's male data and 1.67 in the female data; set it per person.
-  trimp: { b: 1.92, a: 0.64 },
+  // Banister TRIMP: a × x × e^(b·x), with the coefficients for your sex (Banister: male 0.64/1.92, female 0.86/1.67;
+  // unknown: b = 1.80 from the review, a = 0.75 between the two)
+  trimp: { male: { a: 0.64, b: 1.92 }, female: { a: 0.86, b: 1.67 }, unknown: { a: 0.75, b: 1.8 } } as Record<'male' | 'female' | 'unknown', { a: number; b: number }>,
+  load: {
+    // session load (METHOD §5): TRIMP for endurance with heart rate; sRPE (effort × minutes) × your TRIMP-per-sRPE
+    // factor for strength, and the larger of the two for rated intervals, sports and other sessions
+    bandDays: 90, // personal load band: today's load as a percentile of your training days in the last 90 days ...
+    bandMinDays: 10, // ... needing 10 training days (else all earlier training days; else from the session label)
+    bandPct: { low: 0.33, high: 0.67, veryHigh: 0.9 },
+    factorDays: 180, // TRIMP per sRPE unit: median over rated endurance sessions with heart rate in the last 180 days ...
+    factorMinSessions: 10, // ... from at least 10 (else every rated endurance session in the export; else the default)
+    factorDefault: 0.2,
+    assumedEffort: 5, // unrated strength (and sessions with no heart rate): effort 5, flagged
+    walkTrainingModerateMin: 20, // a walk is training when at least 20 minutes are moderate or hard
+    fitnessTau: 42, // fitness and fatigue display: exponentially weighted load, time constants 42 and 7 days (no ratio)
+    fatigueTau: 7,
+  },
 };
 
 export type Config = typeof defaultConfig;

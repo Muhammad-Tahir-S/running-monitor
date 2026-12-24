@@ -1,5 +1,6 @@
 // Today: the day at a glance (headline and three numbers), the markers as small charts, the week, the latest run.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { load as loadKv, save as saveKv } from '../app/storage';
 import { shownEvals } from './avail';
 import type { Analysis, Session } from '../engine/types';
 import type { Status } from '../engine/status';
@@ -79,6 +80,7 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
       </section>
 
       <Figures a={a} st={st} shown={shown} today={today} go={go} />
+      <RatePrompt a={a} />
 
       <section className="card flush today-markers" aria-labelledby="mk-h">
         <div className="card-head row-between pad">
@@ -211,7 +213,9 @@ function Figures({ a, st, shown, today, go }: { a: Analysis; st: Status; shown: 
   // only dependable markers decide the status; without one, a count of supporting markers would read as an all-clear
   const noCall = !shown.some((f) => f.tier === 'dependable');
   const load = (a.load ?? []).at(-1);
-  const pct = load && load.chronic > 0 ? Math.round((load.acute / load.chronic - 1) * 100) : null;
+  const chronic = load ? (load.fitness !== undefined ? load.fitness * 7 : load.chronic ?? NaN) : NaN;
+  const pct = load && chronic > 0 && load.fitness === undefined ? Math.round((load.acute / chronic - 1) * 100) : null;
+  const todayLoad = (a.dayLoads ?? []).at(-1);
   const figs: Fig[] = [
     {
       label: active ? 'Easy day today' : 'Easy days',
@@ -229,14 +233,26 @@ function Figures({ a, st, shown, today, go }: { a: Analysis; st: Status; shown: 
       onOpen: () => go({ section: 'recovery', sub: 'markers' }),
     },
   ];
-  if (pct !== null && load)
+  if (load && load.fitness !== undefined) {
+    // the plain 7-day total, and today's load against your own training days (no ratio is used for decisions)
+    const band = todayLoad ? (todayLoad.band === 'unknown' ? todayLoad.labelBand : todayLoad.band) : undefined;
+    const bandWord: Record<string, string> = { rest: 'rest day', low: 'low for you', mid: 'mid for you', high: 'high for you', 'very-high': 'very high for you' };
+    figs.push({
+      label: 'Load, 7 days',
+      value: String(Math.round(load.acute)),
+      fill: chronic > 0 ? Math.min(1, load.acute / (chronic * 2)) : 0,
+      tone: 'var(--text)',
+      note: band && todayLoad ? `today: ${bandWord[band] ?? band}${todayLoad.band !== 'unknown' && todayLoad.countedLoad > 0 && Number.isFinite(todayLoad.pct) ? ` (P${Math.round(todayLoad.pct * 100)} of your last 90 days)` : ''}` : `${Math.round(chronic)} a usual week`,
+      onOpen: () => go({ section: 'recovery', sub: 'trends' }),
+    });
+  } else if (pct !== null && load)
     figs.push({
       label: 'Load, 7 days',
       value: `${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct)}`,
       unit: '%',
-      fill: Math.min(1, load.acute / (load.chronic * 2)),
+      fill: Math.min(1, load.acute / (chronic * 2)),
       tone: 'var(--text)',
-      note: `${Math.round(load.acute)} vs ${Math.round(load.chronic)} usual`,
+      note: `${Math.round(load.acute)} vs ${Math.round(chronic)} usual`,
       onOpen: () => go({ section: 'recovery', sub: 'trends' }),
     });
   return (
@@ -455,5 +471,39 @@ function Week({ a, rows, plan, today, go, openUpdate }: { a: Analysis; rows: Pla
         </button>
       )}
     </section>
+  );
+}
+
+/** Asks for effort ratings when recent sessions lack them (unrated strength counts as effort 5). Dismissed per export. */
+function RatePrompt({ a }: { a: Analysis }) {
+  const key = `rate-prompt:${a.inputFingerprint}`;
+  const [hidden, setHidden] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    loadKv<boolean>(key).then((v) => alive && setHidden(!!v));
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  if (!a.dayLoads) return null;
+  const last = isoAdd(a.generatedFor.asOf, -13);
+  const recent = a.sessions.filter((s) => s.date >= last && s.cls !== 'other' && s.group !== 'recovery');
+  const unrated = recent.filter((s) => !Number.isFinite(s.effort));
+  const strength = unrated.some((s) => s.group === 'strength');
+  if (hidden || (unrated.length < 3 && !strength)) return null;
+  return (
+    <div className="callout neutral rate-prompt">
+      <Icon name="info" size={18} />
+      <span>Rate your workouts (1–10) in the Workout app after you finish, or in Fitness › Workouts. Unrated strength sessions are counted as effort 5.</span>
+      <button
+        className="textbtn"
+        onClick={() => {
+          setHidden(true);
+          saveKv(key, true);
+        }}
+      >
+        Dismiss
+      </button>
+    </div>
   );
 }

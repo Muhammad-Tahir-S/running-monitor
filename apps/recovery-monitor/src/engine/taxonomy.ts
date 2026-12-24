@@ -44,6 +44,9 @@ export function labelText(l: Pick<SessionLabel, 'sport' | 'family' | 'pattern' |
   return `${SPORT_WORD[l.sport] ?? l.sport} / ${fam} / ${inten} / ${dur}`;
 }
 
+/** A walk is training when at least load.walkTrainingModerateMin of its minutes are moderate or hard. */
+export const walkIsTraining = (dm: { moderate: number; hard: number }, c: Config) => dm.moderate + dm.hard >= c.load.walkTrainingModerateMin;
+
 /** Rises of heart rate above `thr`, each followed by a fall of more than `drop` bpm before the next counts. */
 export function hrOscillations(vs: ArrayLike<number>, thr: number, drop: number): number {
   let n = 0, armed = true, peak = -Infinity;
@@ -217,7 +220,9 @@ export function labelSessions(sessions: Session[], x: LabelContext): void {
     if (!(s.cls === 'nodata' && (intensity === 'unknown' || intensity === 'unrated'))) {
       const hard = intensity === 'hard';
       const long = duration === 'long';
-      s.cls = hard && long ? 'hard+long' : hard ? 'hard' : long ? 'long' : s.group === 'walk' ? 'other' : 'easy';
+      // walks are training only when at least walkTrainingModerateMin minutes are moderate or hard (METHOD §5)
+      const walkTraining = s.group === 'walk' && walkIsTraining(dm, c);
+      s.cls = hard && long ? 'hard+long' : hard ? 'hard' : long ? 'long' : s.group === 'walk' && !walkTraining ? 'other' : 'easy';
       s.hardByRating = intensity === 'hard-rated';
     }
     done.push(s);

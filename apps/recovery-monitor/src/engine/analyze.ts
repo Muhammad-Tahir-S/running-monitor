@@ -20,6 +20,7 @@ import { speedDomain } from './zones';
 import { labelSessions } from './taxonomy';
 import { compareSession, type Comparison } from './compare';
 import { buildPowerSeries } from './runseries';
+import { dayLoads as buildDayLoads, effectiveBand, ewma, isHighBand, sessionLoads, type DayLoad } from './load';
 import { detectStructure, type Structure } from './structure';
 import { localDay } from './time';
 
@@ -128,6 +129,8 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   }
   // 3b. the session label: sport / structure / intensity / duration; the legacy class is derived from it
   labelSessions(sessions, { workoutsById, structures, cycleStructures, series: new Map([...series, ...powerSeries]), hr, anchorsAt: anchors.at, c });
+  // 3c. session loads (TRIMP, or sRPE × your factor) on one scale
+  sessionLoads(sessions, c);
   const latestA = anchors.latest;
   const refs: Refs = {
     hrMax: latestA.hrMax.value,
@@ -207,9 +210,19 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   for (const s of training) minutesBy.set(s.group, (minutesBy.get(s.group) || 0) + s.groupMin);
   const primaryGroup = [...minutesBy].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0]?.[0] ?? 'run';
   const counted = new Set<string>([primaryGroup]);
+  // daily loads and personal bands (Phase 5 recomputes them with only the groups that count)
+  let dayLoadList: DayLoad[] = buildDayLoads([...earlierSessions, ...sessions], firstDay, lastDay, (s) => s.group !== 'recovery', c);
+  const bandOn = () => new Map(dayLoadList.map((x) => [x.day, effectiveBand(x)]));
+  let bandMap = bandOn();
+  /** days since the last high or very-high load day, strictly before `day` */
+  const daysSinceHigh = (day: number) => {
+    for (let k = 1; k <= day - firstDay; k++) if (isHighBand(bandMap.get(day - k))) return k;
+    return Infinity;
+  };
+  void bandOn;
   const runPass = () => {
     for (const s of sessions) s.counts = counted.has(s.group);
-    const er = easyRunAnalysis(sessions, workoutsById, series, structures, excluded, c, (s) => (s.label ? s.label.intensity === 'easy' : s.cls === 'easy'));
+    const er = easyRunAnalysis(sessions, workoutsById, series, structures, excluded, c, (s) => (s.label ? s.label.intensity === 'easy' : s.cls === 'easy'), daysSinceHigh);
     for (const r of er.residualByRun) put(r.day, 'easy_hr', r.resid);
     // 6. evaluate every marker
     const ev = new MarkerEvaluator({ panel, sessions, excluded, firstDay, lastDay, c });
@@ -505,7 +518,8 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     sessions,
     earlierSessions,
     available: dataAvailable(raw, kept),
-    load: loadSeries([...earlierSessions, ...sessions], lastDay),
+    load: loadSeries([...earlierSessions, ...sessions], lastDay, c, bandMap),
+    dayLoads: dayLoadList,
     performance,
     comparisons,
     markers: MARKERS,
