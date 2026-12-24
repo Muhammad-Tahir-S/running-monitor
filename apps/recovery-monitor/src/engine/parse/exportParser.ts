@@ -2,7 +2,7 @@
 // analysis needs, plus counts for the data audit.
 import { SaxesParser } from 'saxes';
 import { parseAppleDate } from '../time';
-import { Hasher } from '../stats';
+import { TeeHasher } from '../stats';
 import type { HrvSeries, Profile, RawData, RawWorkout, Series, SleepSeries, SourceInfo } from '../types';
 
 export const KEPT_TYPES = [
@@ -126,7 +126,7 @@ export class ExportXmlParser {
   devices: Record<string, Record<string, number>> = {};
   exportDate: string | null = null;
   bytes = 0;
-  hasher = new Hasher();
+  hasher = new TeeHasher();
   // per-element state
   private curRecord: { type: string; t: number; t2: number; off: number; v: number; src: number; value: string } | null = null;
   private curBeats: number[] | null = null;
@@ -347,8 +347,10 @@ export class ExportXmlParser {
           s.cat.push(c);
           this.hasher.addString(c);
         }
+        this.hasher.stepRecord = r.type === 'StepCount';
         this.hasher.addNumber(r.t);
         this.hasher.addNumber(r.v);
+        this.hasher.stepRecord = false;
       }
       this.curRecord = null;
       this.curBeats = null;

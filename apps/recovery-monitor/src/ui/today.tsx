@@ -472,16 +472,23 @@ function Week({ a, rows, plan, today, go, openUpdate }: { a: Analysis; rows: Pla
 }
 
 /** Asks for effort ratings when recent sessions lack them (unrated strength counts as effort 5). Dismissed per export. */
-function RatePrompt({ a }: { a: Analysis }) {
+export function RatePrompt({ a }: { a: Analysis }) {
   const key = `rate-prompt:${a.inputFingerprint}`;
+  // round 5: step counts joined the fingerprint in round 4; a dismissal saved under the older fingerprint (without
+  // them) still counts, and is carried over to the new key
+  const legacy = a.inputFingerprintNoSteps && a.inputFingerprintNoSteps !== a.inputFingerprint ? `rate-prompt:${a.inputFingerprintNoSteps}` : null;
   const [hidden, setHidden] = useState(true);
   useEffect(() => {
     let alive = true;
-    loadKv<boolean>(key).then((v) => alive && setHidden(!!v));
+    Promise.all([loadKv<boolean>(key), legacy ? loadKv<boolean>(legacy) : Promise.resolve(undefined)]).then(([v, old]) => {
+      if (!alive) return;
+      if (!v && old) saveKv(key, true);
+      setHidden(!!v || !!old);
+    });
     return () => {
       alive = false;
     };
-  }, [key]);
+  }, [key, legacy]);
   if (!a.dayLoads) return null;
   const last = isoAdd(a.generatedFor.asOf, -13);
   const recent = a.sessions.filter((s) => s.date >= last && s.cls !== 'other' && s.group !== 'recovery');

@@ -593,6 +593,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     engineVersion: ENGINE_VERSION,
     configHash: configHash(config),
     inputFingerprint: raw.fingerprint,
+    ...(raw.fingerprintNoSteps ? { inputFingerprintNoSteps: raw.fingerprintNoSteps } : {}),
     inputsHash: inputsHash(inputs),
     generatedFor: { firstDay: dayToIso(firstDay), lastDay: dayToIso(lastDay), asOf: dayToIso(asOfDay) },
     config: c,

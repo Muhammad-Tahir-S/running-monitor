@@ -32,6 +32,27 @@ export class Hasher {
   }
 }
 
+/** Two fingerprints at once: the full one, and one without the step counts (the pre-round-4 fingerprint, which keys
+ * dismissals saved by older builds; round 5). Set `stepRecord` while hashing a step-count record. */
+export class TeeHasher {
+  private a = new Hasher();
+  private b = new Hasher();
+  stepRecord = false;
+  addNumber(x: number) {
+    this.a.addNumber(x);
+    if (!this.stepRecord) this.b.addNumber(x);
+  }
+  addString(s: string) {
+    this.addNumber(hashString(s));
+  }
+  digest(): string {
+    return this.a.digest();
+  }
+  digestNoSteps(): string {
+    return this.b.digest();
+  }
+}
+
 /** mulberry32 seeded PRNG in [0,1). */
 export function rng(seed: number): () => number {
   let a = seed >>> 0;

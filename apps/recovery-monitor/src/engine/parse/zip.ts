@@ -126,5 +126,6 @@ export async function parseExport(
       parseSeconds: (ended - started) / 1000,
     },
     fingerprint: xml.hasher.digest(),
+    fingerprintNoSteps: xml.hasher.digestNoSteps(),
   };
 }

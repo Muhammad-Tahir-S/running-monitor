@@ -114,6 +114,8 @@ export interface RawData {
     parseSeconds: number;
   };
   fingerprint: string;
+  /** the fingerprint without step counts (as before round 4): keys dismissals saved by older builds */
+  fingerprintNoSteps?: string;
 }
 
 export type SessionClass = 'hard' | 'hard+long' | 'long' | 'easy' | 'nodata' | 'other';
@@ -289,6 +291,8 @@ export interface Analysis {
   engineVersion: string;
   configHash: string;
   inputFingerprint: string;
+  /** see RawData.fingerprintNoSteps (round 5) */
+  inputFingerprintNoSteps?: string;
   /** hash of the in-app inputs (profile corrections, ratings, race tags): same export + config + inputs ⇒ same result */
   inputsHash?: string;
   /** other devices supplying `_ext` markers: source name → marker ids */
