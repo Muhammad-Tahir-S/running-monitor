@@ -2,7 +2,7 @@
 // config hash written into the analysis, so results stay traceable.
 import { hashString } from './stats';
 
-export const ENGINE_VERSION = '0.10.1';
+export const ENGINE_VERSION = '0.11.0';
 export const SCHEMA_VERSION = 3;
 
 export const defaultConfig = {
@@ -108,6 +108,7 @@ export const defaultConfig = {
     refCycles: 3, // temperature reference: the same phase in the previous 3 cycles
     minLen: 21,
     maxLen: 45,
+    lateGraceDays: 0, // after the projected next period start with no flow logged, the phase is unknown (review I7)
   },
   nights: {
     sessionGapMin: 90,
@@ -118,7 +119,7 @@ export const defaultConfig = {
     travelPadDays: 2,
     illnessPadDays: 2,
     illnessTempC: 0.5, // wrist temperature at least this far above its 28-day median ...
-    illnessOtherSd: 1.0, // ... and sleeping HR, breathing rate or resting HR at least this many SDs above theirs
+    illnessOtherSd: 1.0, // ... and sleeping HR or breathing rate (watch or ring) at least this many SDs above theirs (same markers as the live screen)
   },
   evaluation: {
     kMin: -2, // response curves from 2 nights before to 4 nights after a load-band day
@@ -182,6 +183,7 @@ export const defaultConfig = {
     maxEasyDays: 4,
     minEasyDays: 1,
     yoursMinNEff: 30, // "your data" from an effective n of 30; "blend" from 8
+    ciZ: 1.96, // a morning counts as not recovered when its mean deviation is beyond the SWC and its 95% CI excludes zero (review C2)
   },
   status: {
     windowNights: 3,
@@ -266,7 +268,7 @@ export const defaultConfig = {
     bandMinDays: 10, // ... needing 10 training days (else all earlier training days; else from the session label)
     bandPct: { low: 0.33, high: 0.67, veryHigh: 0.9 },
     factorDays: 180, // TRIMP per sRPE unit: median over rated endurance sessions with heart rate in the last 180 days ...
-    factorMinSessions: 10, // ... from at least 10 (else every rated endurance session in the export; else the default)
+    factorMinSessions: 10, // ... from at least 10 (else every earlier rated endurance session; else the default)
     factorDefault: 0.2,
     assumedEffort: 5, // unrated strength (and sessions with no heart rate): effort 5, flagged
     walkTrainingModerateMin: 20, // a walk is training when at least 20 minutes are moderate or hard

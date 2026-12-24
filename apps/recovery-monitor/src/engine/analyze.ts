@@ -8,18 +8,18 @@ import { buildNights, dailyValues, extNightValues } from './nights';
 import { buildCycles, flowDays, phaseTempRef } from './cycle';
 import { capabilities } from './degrade';
 import { easyRunAnalysis } from './easyrun';
-import { EXT_BASES, MARKERS, extDef, markerById } from './markers';
+import { EXT_BASES, MARKERS, OVERNIGHT_SOURCE_IDS, extDef, markerById } from './markers';
 import { MarkerEvaluator, eventsByDay, excludesZeroDir, qualifyEasyRun, qualifyMarker, type Panel } from './evaluate';
 import { detectBreaks } from './breaks';
 import { dayGroups, recoveryGaps as recoveryGaps_ } from './recovery';
-import { computeStatus, type RecoveryGap } from './status';
+import { computeStatus, ILLNESS_MARKERS, type RecoveryGap } from './status';
 import { trackPlan, validatePlan, type Plan } from './plan';
 import { dayToIso, isoToDay, monthKey, weekStart } from './time';
 import { hashString, mean, median, quantile } from './stats';
 import { dataAvailable } from './available';
 import { analyzePerformance, loadSeries } from './performance';
 import { buildRunSeries } from './runseries';
-import { bestCyclingPower, bestEfforts, buildAnchors, monthEnds, slimCheckpoints, walkRunSplit } from './anchors';
+import { bestCyclingPower, bestEfforts, buildAnchors, prevMonthEnd, slimCheckpoints, walkRunSplit } from './anchors';
 import { speedDomain } from './zones';
 import { labelSessions } from './taxonomy';
 import { compareSession, type Comparison } from './compare';
@@ -97,10 +97,11 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const allDays = [...sessions.map((s) => s.day), ...nights.map((n) => n.day)];
   const dataFirst = allDays.length ? Math.min(...allDays) : 0;
   const dataLast = allDays.length ? Math.max(...allDays) : 0;
-  const splitAt = new Map<number, number>(); // month end -> split (prelim structures use the split of their month)
+  // prelim structures use the split as of the end of the previous month (point-in-time, review I1)
+  const splitAt = new Map<number, number>();
   const monthSplit = (day: number) => {
-    const end = monthEnds(day, day)[0];
-    if (!splitAt.has(end)) splitAt.set(end, walkRunSplit(series, runDays, Math.min(end, dataLast), c).value);
+    const end = Math.max(prevMonthEnd(day), dataFirst - 1);
+    if (!splitAt.has(end)) splitAt.set(end, walkRunSplit(series, runDays, end, c).value);
     return splitAt.get(end)!;
   };
   const prelim = new Map<number, Structure>();
@@ -215,7 +216,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     const med = median(devs);
     return 1.4826 * median(devs.map((x) => Math.abs(x - med)));
   };
-  const others = ['night_hr', 'night_resp', 'apple_rhr'].map((m) => ({ m, s: robustSd(m) }));
+  const others = ILLNESS_MARKERS.map((m) => ({ m, s: robustSd(m) })).filter((o) => o.s > 0);
   const illnessNights: string[] = [];
   // with menstrual-cycle data, wrist temperature is compared with the same cycle phase (METHOD §4a)
   const cycles = buildCycles(flowDays(raw), lastDay, c);
@@ -534,7 +535,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     daily.push(row);
   }
   let nightsWithData = 0;
-  for (let d = firstDay; d <= lastDay; d++) if (Number.isFinite(panel.get(d)?.night_hr ?? NaN) || Number.isFinite(panel.get(d)?.night_resp ?? NaN)) nightsWithData++;
+  for (let d = firstDay; d <= lastDay; d++) if (OVERNIGHT_SOURCE_IDS.some((id) => Number.isFinite(panel.get(d)?.[id] ?? NaN))) nightsWithData++;
   const available = dataAvailable(raw, kept);
   const caps = capabilities({ raw, sessions, evals: evaluation, nights: nightsWithData, primaryGroup, ext: ext.source && markerList.some((m) => m.id.endsWith('_ext')) ? [ext.source] : [], menstrual: !!cycles?.valid, available, c });
   onStep?.(0.85, 'Analysing runs');

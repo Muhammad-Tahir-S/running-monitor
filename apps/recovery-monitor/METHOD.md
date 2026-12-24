@@ -23,7 +23,7 @@ This is the specification an independent reviewer should check the code against.
 
 - **Duplicate workouts.** Two workouts that overlap by at least half of the shorter one are duplicates. The watch workout wins over other apps; otherwise the one with heart rate and route data wins. Two watch workouts are both kept.
 - **Home time zone** is the most common sleep time zone. Days in another zone, plus `exclusions.travelPadDays` either side, are excluded from baselines.
-- **Possible illness.** A night is flagged when wrist temperature is ≥ `illnessTempC` above its prior 28-night median and another marker (sleeping HR, breathing rate, resting HR) is ≥ `illnessOtherSd` robust SDs (MAD-based) above its own. The flagged night plus `illnessPadDays` after it are excluded from baselines.
+- **Possible illness.** A night is flagged when wrist temperature is ≥ `illnessTempC` above its prior 28-night median and sleeping HR or breathing rate (from the watch or another overnight device; the same markers as the live screen) is ≥ `illnessOtherSd` robust SDs (MAD-based) above its own. The flagged night plus `illnessPadDays` after it are excluded from baselines.
 - **Analysis span** starts at the first night with watch sleep data. Sessions before it are counted, then left out.
 
 ## 3. Sessions and classification (`sessions.ts`, `activity.ts`)

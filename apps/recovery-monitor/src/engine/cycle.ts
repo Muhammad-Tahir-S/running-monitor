@@ -51,8 +51,11 @@ export function buildCycles(flow: Set<number>, lastDay: number, c: Config): Cycl
     const from = cycleStart(day);
     if (!Number.isFinite(from)) return 'unknown';
     // the next start: recorded, or for the open last cycle projected from the median length
-    const next = i >= 0 ? starts[i] : Number.isFinite(medianLen) ? from + Math.round(medianLen) : NaN;
+    const projected = i < 0;
+    const next = !projected ? starts[i] : Number.isFinite(medianLen) ? from + Math.round(medianLen) : NaN;
     if (!Number.isFinite(next)) return 'unknown';
+    // past the projected start with no period logged (late, or logging stopped): the phase is not known (review I7)
+    if (projected && day >= next + k.lateGraceDays) return 'unknown';
     const len = next - from;
     if (len < k.minLen || len > k.maxLen) return 'unknown';
     return day >= next - k.lutealDays ? 'luteal' : 'follicular';

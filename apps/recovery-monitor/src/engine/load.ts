@@ -57,7 +57,9 @@ export function sessionFactor(rated: { day: number; ratio: number }[], D: number
   const k = c.load;
   const inWin = rated.filter((x) => x.day >= D - k.factorDays && x.day < D).map((x) => x.ratio);
   if (inWin.length >= k.factorMinSessions) return { value: median(inWin), source: 'trimp-per-srpe-180d', detail: `median TRIMP per effort-minute of ${inWin.length} rated endurance sessions`, window: `last ${k.factorDays} days to ${dayToIso(D)}`, n: inWin.length, confidence: inWin.length >= 3 * k.factorMinSessions ? 'high' : 'medium' };
-  if (rated.length) return { value: median(rated.map((x) => x.ratio)), source: 'trimp-per-srpe-export', detail: `median over all ${rated.length} rated endurance sessions in the export (fewer than ${k.factorMinSessions} recently)`, window: 'all history', n: rated.length, confidence: 'low' };
+  // fallback: all earlier history only, never sessions after D (review I2)
+  const earlier = rated.filter((x) => x.day < D).map((x) => x.ratio);
+  if (earlier.length) return { value: median(earlier), source: 'trimp-per-srpe-export', detail: `median over all ${earlier.length} earlier rated endurance sessions (fewer than ${k.factorMinSessions} recently)`, window: `all history to ${dayToIso(D)}`, n: earlier.length, confidence: 'low' };
   return { value: k.factorDefault, source: 'config-fallback', detail: `no rated endurance sessions with heart rate: the default ${k.factorDefault}`, window: 'all history', n: 0, confidence: 'default' };
 }
 
@@ -70,7 +72,7 @@ export function sessionLoads(sessions: Session[], c: Config): void {
     const sr = srpeOf(s);
     if (ENDURANCE.has(s.group) && s.hrMode !== 'none' && t > 0 && sr.srpe > 0) rated.push({ day: s.day, ratio: t / sr.srpe });
   }
-  // the export-wide fallback uses every rated endurance session (as the review recommends); recent ones are preferred
+  // the fallback uses every earlier rated endurance session; recent ones are preferred
   const factorCache = new Map<number, PersonalValue>();
   for (const s of sessions) {
     const t = hrTrimp(s);
@@ -90,7 +92,7 @@ export function sessionLoads(sessions: Session[], c: Config): void {
         basis = 'srpe';
       } else {
         load = k.assumedEffort * sr.min * f;
-        basis = hasHr ? 'srpe' : 'duration-default';
+        basis = 'duration-default'; // the effort was assumed, whether or not there was heart rate (review M5)
         effortAssumed = true;
         effortUsed = k.assumedEffort;
       }

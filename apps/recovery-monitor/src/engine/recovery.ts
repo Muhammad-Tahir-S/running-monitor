@@ -58,27 +58,57 @@ interface Est {
   n: number;
 }
 
-/** Weighted personal estimate from a set of event days. */
-function estimate(ev: MarkerEvaluator, events: number[], markers: { def: MarkerDef; e: MarkerEval }[], weightOf: (e: number, m: MarkerEval) => number, swcOf: (m: MarkerEval) => number, kMax: number): Est {
+/**
+ * Weighted personal estimate from a set of event days (review C2). For each dependable marker and each morning k
+ * (1..kMax) after the event, only events with no other mid, high or very-high day between the event and that morning
+ * are used, so the next session's response is not read as slow recovery. Morning k is night k for nightly markers and
+ * day k for daily ones (the same meaning for both, review M2). A morning counts as "not recovered" when its weighted
+ * mean deviation is beyond the marker's SWC and its confidence interval excludes zero, with an effective n of at least
+ * responseMinEffN. (Requiring the whole CI beyond the SWC made underpowered estimates systematically short: a real
+ * night-2 rise of twice the SWC over 11 events read as "recovered"; the shrinkage already weighs small samples.) personal = the last such morning over all markers (0 if none); nEff is the effective n of the
+ * marker that sets it, each marker with its own half-life.
+ */
+function estimate(ev: MarkerEvaluator, events: number[], markers: { def: MarkerDef; e: MarkerEval }[], weightOf: (e: number, m: MarkerEval) => number, swcOf: (m: MarkerEval) => number, c: Config): Est {
   if (!markers.length) return { personal: null, nEff: 0, n: 0 };
-  let personal = 0;
-  const used = new Set<number>();
+  const kMax = c.evaluation.kMax;
+  const busy = (d: number) => {
+    const b = ev.band(d);
+    return b === 'mid' || b === 'high' || b === 'very-high';
+  };
+  let personal = 0, nEffOf = 0, nOf = 0, bestN = 0, bestEff = 0;
   for (const { def, e } of markers) {
+    const daily = def.kind === 'daily';
     for (let k = 1; k <= kMax; k++) {
       const xs: number[] = [], ws: number[] = [];
       for (const d of events) {
-        const v = ev.devAt(d, k, def);
+        // training on days (d, d + k − 1] reaches night k; for a daily marker, day k's own training counts too
+        const last = daily ? d + k : d + k - 1;
+        let clash = false;
+        for (let x = d + 1; x <= last && !clash; x++) clash = busy(x);
+        if (clash) continue;
+        const v = ev.devAt(d, daily ? k + 1 : k, def);
         if (!Number.isFinite(v)) continue;
         xs.push(v);
         ws.push(weightOf(d, e));
-        used.add(d);
       }
       const m = weightedMean(xs, ws);
-      if (Number.isFinite(m) && m * def.dir > swcOf(e) && k > personal) personal = k;
+      const nEff = kishN(ws);
+      if (k === 1 && (nEff > bestEff || (nEff === bestEff && xs.length > bestN))) {
+        bestEff = nEff;
+        bestN = xs.length;
+      }
+      if (!Number.isFinite(m) || nEff < c.recency.responseMinEffN) continue;
+      const sw = ws.reduce((a, b) => a + b, 0);
+      const se = Math.sqrt(xs.reduce((a, x, i) => a + ws[i] * ws[i] * (x - m) ** 2, 0)) / sw;
+      const lower = m * def.dir - c.recovery.ciZ * se;
+      if (m * def.dir > swcOf(e) && lower > 0 && (k > personal || (k === personal && nEff > nEffOf))) {
+        personal = k;
+        nEffOf = nEff;
+        nOf = xs.length;
+      }
     }
   }
-  const w = [...used].map((d) => weightOf(d, markers[0].e));
-  return { personal, nEff: kishN(w), n: used.size };
+  return personal > 0 ? { personal, nEff: nEffOf, n: nOf } : { personal: 0, nEff: bestEff, n: bestN };
 }
 
 export function recoveryGaps(
@@ -108,13 +138,13 @@ export function recoveryGaps(
       // before the latest break: its own estimate, used only as the prior
       let prior = def0, priorKind: RecoveryGap['prior'] = 'research';
       if (pre.length && Number.isFinite(breakDay)) {
-        const p = estimate(ev, pre, markers, (d, m) => 0.5 ** ((breakDay - d) / H(m)), (m) => m.swc, 4);
+        const p = estimate(ev, pre, markers, (d, m) => 0.5 ** ((breakDay - d) / H(m)), (m) => m.swc, c);
         if (p.personal !== null && p.nEff >= r.responseMinEffN) {
           prior = recoveryDays(p.nEff, p.personal, def0, def0, c).easyDays;
           priorKind = 'pre-break';
         }
       }
-      const est = estimate(ev, post, markers, (d, m) => 0.5 ** ((asOf - d) / H(m)), (m) => m.swc, 4);
+      const est = estimate(ev, post, markers, (d, m) => 0.5 ** ((asOf - d) / H(m)), (m) => m.swc, c);
       const res = recoveryDays(est.nEff, est.personal, def0, prior, c);
       const name = band === 'very-high' ? 'very high' : band;
       const detail =

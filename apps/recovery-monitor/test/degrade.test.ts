@@ -31,7 +31,8 @@ describe('degradation paths', async () => {
     const a = await run({ noWatch: true, sport: 'lift', ratings: 'none', me, days: 120 });
     expect(a.capabilities!.mode).toBe('no-watch');
     expect(rec(a).level).toBe('none');
-    expect(rec(a).reasons[0]).toMatch(/overnight data from a watch/);
+    expect(rec(a).reasons[0]).toMatch(/overnight data \(a watch, ring or strap/);
+    expect(rec(a).reasons[0]).toMatch(/zones are estimated from your age/);
     expect(a.anchors!.latest.hrMax.source).toBe('tanaka-prior');
     expect(a.anchors!.latest.lthr.run.source).toBe('fallback-hrmax');
     const st = allS(a).filter((s) => s.group === 'strength');

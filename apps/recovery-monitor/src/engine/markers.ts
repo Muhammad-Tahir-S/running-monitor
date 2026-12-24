@@ -50,6 +50,10 @@ export const MARKERS: MarkerDef[] = [
 
 /** Markers from other devices: the same definitions with the suffix `_ext`, never mixed with the watch's values. */
 export const EXT_BASES = ['night_hr', 'night_hr_low', 'night_resp'];
+
+/** A night "has overnight data" when any overnight source (the watch, or a ring or strap) gave sleeping heart rate or
+ * breathing rate. Readiness needs such nights, not a watch as such (review C1). */
+export const OVERNIGHT_SOURCE_IDS = ['night_hr', 'night_resp', 'night_hr_ext', 'night_resp_ext'];
 export function extDef(base: MarkerDef, source?: string | null): MarkerDef {
   return { ...base, id: `${base.id}_ext`, label: `${base.label} (from ${source ?? 'another device'})`, what: `${base.what} From ${source ?? 'another device'}, on nights without the watch's own value.` };
 }

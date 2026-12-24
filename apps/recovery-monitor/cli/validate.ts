@@ -20,6 +20,7 @@ import { effectiveBand, type Band } from '../src/engine/load';
 import { markerById } from '../src/engine/markers';
 import { blockBootstrapDiff, hashString, mean, ols, quantile, rng, sd, wls } from '../src/engine/stats';
 import { isoToDay } from '../src/engine/time';
+import { checkpointIndexBefore } from '../src/engine/anchors';
 import type { Analysis, MarkerDef, RawData, Session } from '../src/engine/types';
 
 export type Result = 'pass' | 'warn' | 'n/a';
@@ -100,14 +101,12 @@ export function validateAnalysis(raw: RawData, a: Analysis, c: Config = defaultC
   const ev = new MarkerEvaluator({ panel, excluded, firstDay, lastDay, bands, loadUnits, breakDay, asOf: lastDay, c });
   const defOf = (id: string) => a.markers.find((m) => m.id === id) ?? markerById(id);
 
-  // ---- 1. the hard rule against ratings, with the previous month's anchors (causal) ----
+  // ---- 1. the hard rule against ratings, with the anchors the engine used (the latest checkpoint strictly before
+  // the session: point-in-time, the same function as the engine) ----
   {
     const cps = a.anchors?.checkpoints ?? [];
-    const prev = (date: string) => {
-      let best: (typeof cps)[number] | null = null;
-      for (const cp of cps) if (cp.asOf < date.slice(0, 7) + '-01') best = cp;
-      return best;
-    };
+    const cpDays = cps.map((cp) => isoToDay(cp.asOf));
+    const prev = (date: string) => (cps.length ? cps[checkpointIndexBefore(cpDays, isoToDay(date))] : null);
     let tp = 0, fn = 0, tn = 0, fp = 0;
     for (const s of all) {
       if ((s.group !== 'run' && s.group !== 'cycle') || !Number.isFinite(s.effort) || s.effortSource !== 'you') continue;
@@ -137,7 +136,7 @@ export function validateAnalysis(raw: RawData, a: Analysis, c: Config = defaultC
     const nh = tp + fn, ne = tn + fp;
     const ba = nh && ne ? (tp / nh + tn / ne) / 2 : NaN;
     checks.push({
-      id: 'hard-rule', name: 'Hard rule against your ratings (previous month\'s anchors)',
+      id: 'hard-rule', name: 'Hard rule against your ratings (the anchors the engine used: point-in-time)',
       value: `${f(ba)} (sensitivity ${f(tp / nh)}, specificity ${f(tn / ne)}; ${nh} rated hard, ${ne} rated easy)`,
       expected: '≥ 0.85 (review: 0.92–0.94 for heart-rate rules)',
       result: nh < 5 || ne < 5 ? 'n/a' : ba >= 0.85 ? 'pass' : 'warn',

@@ -104,8 +104,8 @@ export interface Anchors {
 }
 
 export interface AnchorTimeline {
-  checkpoints: Anchors[]; // one per calendar month end (capped at the last day), oldest first
-  at(day: number): Anchors; // the checkpoint of the day's month; before the first: the first
+  checkpoints: Anchors[]; // the priors (the day before the data), then one per calendar month end (capped at the last day), oldest first
+  at(day: number): Anchors; // point-in-time: the latest checkpoint strictly before the day (review I1)
   latest: Anchors;
   changes: { anchor: string; from: number; to: number; date: string }[];
 }
@@ -340,6 +340,20 @@ export interface AnchorInputs {
   lastDay: number;
 }
 
+/** The index of the latest checkpoint dated strictly before `day` (point-in-time; review I1), else 0. Used by the
+ * engine and by the validator, so both apply the same rule. */
+export function checkpointIndexBefore(asOfDays: number[], day: number): number {
+  let i = 0;
+  for (let j = 0; j < asOfDays.length; j++) if (asOfDays[j] < day) i = j;
+  return i;
+}
+
+/** The last day of the month before `day`'s month: the newest month end a session on `day` may use. */
+export function prevMonthEnd(day: number): number {
+  const d = new Date(day * 864e5);
+  return Math.round(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 0) / 864e5);
+}
+
 /** Month ends from firstDay's month to lastDay (capped at lastDay). */
 export function monthEnds(firstDay: number, lastDay: number): number[] {
   const out: number[] = [];
@@ -364,7 +378,8 @@ export function monthEnds(firstDay: number, lastDay: number): number[] {
  */
 export function buildAnchors(inp: AnchorInputs, finalStructures: (at: (day: number) => Anchors) => Map<number, Structure>, c: Config): { timeline: AnchorTimeline; structures: Map<number, Structure> } {
   const k = c.anchors;
-  const ends = monthEnds(inp.firstDay, inp.lastDay);
+  // the first checkpoint is the day before the data: priors only, used until the first month end has passed
+  const ends = [inp.firstDay - 1, ...monthEnds(inp.firstDay, inp.lastDay)];
   // per-session inputs, computed once
   const peaks: { day: number; v: number }[] = [];
   const lthrC: Record<'run' | 'cycle', LthrCandidate[]> = { run: [], cycle: [] };
@@ -412,10 +427,7 @@ export function buildAnchors(inp: AnchorInputs, finalStructures: (at: (day: numb
     const ftp = csFrom(inp.bestPower, [], lc.value, E, c, 'power');
     return { asOf: dayToIso(E), age, sex, hrMax, hrRest, lthr, easyCeiling: { run: ceil(lr), cycle: ceil(lc), other: ceil(other) }, cs, ftp, easySpeed: {}, walkRunSplit: walkRunSplit(inp.series, inp.runDays, E, c) };
   });
-  const at = (day: number) => {
-    for (let i = 0; i < ends.length; i++) if (day <= ends[i]) return core[i];
-    return core[core.length - 1];
-  };
+  const at = (day: number) => core[checkpointIndexBefore(ends, day)];
   const structures = finalStructures(at);
   // easy speed per structure: runs below the easy ceiling for easyTimeFrac of their heart-rate seconds
   const units: { day: number; key: string; kmh: number; hr: Float64Array }[] = [];
@@ -469,7 +481,8 @@ export function buildAnchors(inp: AnchorInputs, finalStructures: (at: (day: numb
     }
   });
   const slim = core.map((A) => ({ asOf: A.asOf, hrMax: A.hrMax.value, hrRest: A.hrRest.value, lthrRun: A.lthr.run.value, lthrCycle: A.lthr.cycle.value, cs: A.cs.value }));
-  return { timeline: { checkpoints: core, at, latest: core[core.length - 1], changes: anchorChanges(slim, c) }, structures };
+  // changes are between estimates from your data: the priors checkpoint is not one
+  return { timeline: { checkpoints: core, at, latest: core[core.length - 1], changes: anchorChanges(slim.slice(1), c) }, structures };
 }
 
 /** Slim checkpoints for the output. */
