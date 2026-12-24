@@ -8,6 +8,8 @@ import { ClassTag, Icon, InfoTip, LabelTag, Segmented } from './kit';
 import { Bars, TimeChart } from './charts';
 import type { Go } from './route';
 import { RateSession } from './profile';
+import { COMPARE_METRICS, compareRun, defaultLevel, type CompareLevel } from '../engine/runcompare';
+import { defaultConfig } from '../engine/config';
 
 const COUZENS_DEC = 'http://alancouzens.blogspot.com/2009/10/science-of-decoupling.html';
 const COUZENS_EF = 'https://alancouzens.com/blog/kona_conditions.html';
@@ -360,6 +362,141 @@ function Zones({ r, p, hrMax, lthr }: { r: RunPerf; p: Performance; hrMax: numbe
   );
 }
 
+/* ───────────────────────── Compare ───────────────────────── */
+const LEVEL_NAME: Record<CompareLevel, string> = { L1: 'Similar length', L2: 'Any length', L3: 'Any pattern' };
+const LEVEL_HELP: Record<CompareLevel, string> = {
+  L1: 'same structure and pattern, same intensity, within ±{tol}% of its minutes',
+  L2: 'same structure and pattern, same intensity, any length',
+  L3: 'same structure, any pattern or intensity',
+};
+const windowName = (d: number) => (d % 365 === 0 ? `${d / 365} yr` : `${Math.round(d / 30)} mo`);
+
+/** One run against earlier runs of the same type: each metric over time, its percentile and the peers' median. */
+export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
+  const p = perf(a);
+  // the analysis's own compare rules (older analyses: today's defaults for what they lack)
+  const saved = (a.config as Partial<typeof defaultConfig> | undefined)?.compare;
+  const c: typeof defaultConfig = { ...defaultConfig, compare: { ...defaultConfig.compare, ...(saved ?? {}) } };
+  const runs = p?.runs ?? [];
+  const idx = id ? runs.findIndex((r) => String(r.workoutId) === id) : -1;
+  const r = runs[idx >= 0 ? idx : runs.length - 1];
+  const [level, setLevel] = useState<CompareLevel | null>(null);
+  const [win, setWin] = useState<number>(c.compare.l1Days);
+  const [metric, setMetric] = useState('pace');
+  const lv: CompareLevel = level ?? (r ? defaultLevel(r, runs, c) : 'L1');
+  const res = useMemo(() => (r ? compareRun(r, runs, lv, win, c) : null), [r, runs, lv, win, c]);
+  if (!p || !r || !res) return <Empty text="Compare appears once the export has running workouts." />;
+  const asOf = a.generatedFor.asOf;
+  const m = res.metrics.find((x) => x.key === metric) ?? res.metrics[0];
+  const def = COMPARE_METRICS.find((x) => x.key === m?.key);
+  const isPace = def?.key === 'pace';
+  const dec = def?.key === 'efSpeed' || def?.key === 'efPower' || def?.key === 'stride' ? 2 : def?.key === 'speed' || def?.key === 'decSpeed' || def?.key === 'vo' ? 1 : 0;
+  const fmt = (v: number) => (isPace ? pace(v) : fixed(v, dec));
+  const byX = new Map((m?.series ?? []).map((x) => [x.start / 86400, x]));
+  const recent = runs.slice(-60).reverse();
+  const pickRun = (wid: string) => go({ section: 'performance', sub: 'compare', id: wid });
+  const pct = (x: number) => `${Math.round(x)}%`;
+  return (
+    <div className="stack">
+      <div className="runpick">
+        <select aria-label="Choose a run to compare" value={r.workoutId} onChange={(e) => pickRun(e.target.value)}>
+          {(recent.includes(r) ? recent : [r, ...recent]).map((x) => (
+            <option key={x.workoutId} value={x.workoutId}>
+              {fmtDate(x.date, asOf)} · {fixed(x.distKm, 2)} km{x.structure ? ` · ${structureName(x.structure)}` : ''}
+            </option>
+          ))}
+        </select>
+      </div>
+      <section className="card">
+        <div className="card-head">
+          <h3>Against runs like it</h3>
+          <div className="rowline wrap">{r.label ? <LabelTag label={r.label} /> : <ClassTag cls={r.cls} />}</div>
+          <p className="sub">
+            {res.peers.length ? `${plural(res.peers.length, 'earlier run')}: ${LEVEL_HELP[lv].replace('{tol}', String(Math.round(c.compare.durationTol * 100)))}, in the ${windowName(win)} before it.` : `No earlier runs of this type in the ${windowName(win)} before it. Widen the comparison below.`}
+          </p>
+        </div>
+        <div className="cmp-controls">
+          <Segmented label="Which runs count as alike" value={lv} onChange={(v) => setLevel(v)} items={(['L1', 'L2', 'L3'] as const).map((k) => ({ id: k, label: LEVEL_NAME[k] }))} />
+          <Segmented label="How far back" value={String(win)} onChange={(v) => setWin(Number(v))} items={c.compare.windowDays.map((d) => ({ id: String(d), label: windowName(d) }))} />
+          <label className="cmp-metric">
+            <span className="muted foot">Metric</span>
+            <select aria-label="Metric" value={m?.key ?? ''} onChange={(e) => setMetric(e.target.value)}>
+              {res.metrics.map((x) => (
+                <option key={x.key} value={x.key}>
+                  {COMPARE_METRICS.find((d) => d.key === x.key)?.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {m && def ? (
+          <>
+            <div className="statgrid">
+              <Stat label={`This run · ${def.label.toLowerCase()}`} value={`${fmt(m.value)}${isPace ? ' /km' : ''}`} sub={def.unit} />
+              <Stat label="Median of the others" value={m.n ? `${fmt(m.peerMedian)}${isPace ? ' /km' : ''}` : '—'} sub={plural(m.n, 'run')} />
+              <Stat label="Percentile" value={m.n ? pct(m.percentile) : '—'} sub={m.n ? (m.betterThanPct === null ? 'of the others are lower' : `better than ${pct(m.betterThanPct)} of them`) : 'no others with this metric'} />
+            </div>
+            <TimeChart
+              series={[
+                { name: 'Runs like it', points: m.series.filter((x) => !x.target).map((x) => ({ x: x.start / 86400, y: x.value })), style: 'dots', color: 'var(--s1)' },
+                { name: 'This run', points: m.series.filter((x) => x.target).map((x) => ({ x: x.start / 86400, y: x.value })), style: 'dots', color: 'var(--accent)', r: 6 },
+              ]}
+              refs={m.n ? [{ y: m.peerMedian, label: 'median' }] : []}
+              unit={`${def.label}, ${def.unit}`}
+              decimals={dec}
+              yFmt={isPace ? pace : undefined}
+              invert={isPace}
+              xTickFmt={(x, first) => fmtMonth(isoFromDay(Math.floor(x)), first)}
+              xTipFmt={(x) => {
+                const row = byX.get(x);
+                const run = row ? runs.find((q) => q.workoutId === row.workoutId) : undefined;
+                return run ? `${fmtDate(run.date, asOf)}, ${run.time}${row?.target ? ' (this run)' : ''}` : fmtDate(isoFromDay(Math.floor(x)), asOf);
+              }}
+              ariaLabel={`${def.label} of this run and of ${plural(m.n, 'earlier run')} like it`}
+            />
+          </>
+        ) : (
+          <p className="foot">This run has none of the metrics to compare.</p>
+        )}
+      </section>
+      {res.metrics.length > 0 && (
+        <section className="card">
+          <div className="card-head">
+            <h3>Every metric</h3>
+            <p className="sub">This run, the median of the {plural(res.peers.length, 'run')} like it, and where it sits among them (0% lowest, 100% highest).</p>
+          </div>
+          <div className="table-wrap">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  <th className="num">This run</th>
+                  <th className="num">Median</th>
+                  <th className="num">Percentile</th>
+                </tr>
+              </thead>
+              <tbody>
+                {res.metrics.map((x) => {
+                  const d = COMPARE_METRICS.find((q) => q.key === x.key)!;
+                  const f = (v: number) => (d.key === 'pace' ? pace(v) : fixed(v, d.key === 'efSpeed' || d.key === 'efPower' || d.key === 'stride' ? 2 : d.key === 'speed' || d.key === 'decSpeed' || d.key === 'vo' ? 1 : 0));
+                  return (
+                    <tr key={x.key} className={x.key === m?.key ? 'on' : ''} onClick={() => setMetric(x.key)}>
+                      <td>{d.label}</td>
+                      <td className="num">{f(x.value)}</td>
+                      <td className="num">{x.n ? f(x.peerMedian) : '—'}</td>
+                      <td className="num">{x.n ? pct(x.percentile) : '—'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
 /* ───────────────────────── Progress ───────────────────────── */
 export function Progress({ a }: { a: Analysis }) {
   const p = perf(a);
@@ -371,7 +508,20 @@ export function Progress({ a }: { a: Analysis }) {
     const mo = p.months;
     const t = p.trends;
     const x = (m: string) => dayFromIso(m + '-15');
-    const line = (get: (r: (typeof t)[number]) => number) => t.map((r) => ({ x: x(r.month), y: Number.isFinite(get(r)) ? get(r) : null }));
+    // every month from the first to the last, so a month without runs is a visible gap the cursor can land on
+    const months: string[] = [];
+    if (t.length)
+      for (let m = t[0].month; m <= t[t.length - 1].month; ) {
+        months.push(m);
+        const [y, mo] = m.split('-').map(Number);
+        m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
+      }
+    const byM = new Map(t.map((r) => [r.month, r]));
+    const line = (get: (r: (typeof t)[number]) => number) => months.map((m) => {
+      const r = byM.get(m);
+      const v = r ? get(r) : NaN;
+      return { x: x(m), y: Number.isFinite(v) ? v : null };
+    });
     return { wk, mo, t, x, line };
   }, [p]);
   if (!p || !data) return <Empty text="Progress appears once the export has running workouts." />;
@@ -609,7 +759,7 @@ export function LatestRunCard({ a, go }: { a: Analysis; go: Go }) {
         </button>
       </div>
       {r.label && (
-        <div className="pad">
+        <div className="lr-label">
           <LabelTag label={r.label} />
           {p.latest && 'level' in p.latest && (
             <p className="foot">{p.latest.level === 'none' ? 'No comparable earlier runs of this kind yet.' : `Against ${plural(p.latest.peers, 'earlier run')}: ${p.latest.levelText}.`}</p>

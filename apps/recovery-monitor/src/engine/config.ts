@@ -94,6 +94,7 @@ export const defaultConfig = {
     l3Days: 365, // L3: same sport and structure family, last 365 days
     durationTol: 0.3,
     minPeers: 3,
+    windowDays: [90, 180, 365, 730], // Performance › Compare: the peer windows you can choose (l1Days is the default)
   },
   degrade: {
     newUserNights: 14, // fewer nights with overnight data than this: "building baseline", no readiness call

@@ -18,7 +18,7 @@ import { Markers, Recovery, Trends } from './ui/insights';
 import { Log, PlanView } from './ui/training';
 import { HowItWorks, YourData, useTheme } from './ui/data';
 import { SignIn, UpdatePanel, fileFromTransfer } from './ui/start';
-import { Progress as ProgressView, Records, RunView } from './ui/performance';
+import { CompareRuns, Progress as ProgressView, Records, RunView } from './ui/performance';
 import { Journal, type JournalStore } from './ui/journal';
 import { deleteJournalEntry, loadJournal, saveJournalEntry, type JournalEntry } from './app/cloud';
 
@@ -487,6 +487,7 @@ export default function App() {
           {route.section === 'recovery' && sub === 'trends' && <Trends a={a} />}
           {route.section === 'recovery' && sub === 'journal' && <Journal store={journalStore} today={today} />}
           {route.section === 'performance' && sub === 'run' && <RunView a={a} id={route.id} go={go} />}
+          {route.section === 'performance' && sub === 'compare' && <CompareRuns a={a} id={route.id} go={go} />}
           {route.section === 'performance' && sub === 'progress' && <ProgressView a={a} />}
           {route.section === 'performance' && sub === 'records' && <Records a={a} go={go} />}
           {route.section === 'plan' && (

@@ -10,7 +10,7 @@ import { Markers, Recovery, Trends, MarkerDetail } from '../src/ui/insights';
 import { Log } from '../src/ui/training';
 import { Activities } from '../src/ui/activities';
 import { HowItWorks, YourData } from '../src/ui/data';
-import { Progress, Records, RunView } from '../src/ui/performance';
+import { CompareRuns, Progress, Records, RunView } from '../src/ui/performance';
 import { synthExport, type SynthOptions } from './synth';
 
 // the small part of the browser the screens touch while rendering
@@ -38,6 +38,7 @@ function screens(a: Analysis) {
     ['YourData', <YourData a={a} source="test" today={today} openUpdate={go} account={{ kind: 'local' }} />],
     ['HowItWorks', <HowItWorks a={a} />],
     ['RunView', <RunView a={a} go={go} />],
+    ['Compare', <CompareRuns a={a} go={go} />],
     ['Progress', <Progress a={a} />],
     ['Records', <Records a={a} go={go} />],
   ];
@@ -58,6 +59,20 @@ describe('every screen renders', async () => {
       const a = upgradeAnalysis(await run(o));
       for (const [screen, el] of screens(a)) expect(() => renderToString(el), screen).not.toThrow();
     });
+  it('an analysis saved by engine 0.10.1 (schema 3: no running time, artefacts or per-workout labels)', async () => {
+    const cur = await run({ speed: true, structures: ['steady', 'rw4:1'], days: 90 });
+    const old = JSON.parse(JSON.stringify(cur)) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    old.schemaVersion = 3;
+    old.engineVersion = '0.10.1';
+    delete old.performance.artefacts;
+    for (const r of old.performance.runs) for (const k of ['runningMin', 'movingPaceSecKm', 'artefactSec']) delete r[k];
+    for (const s of old.sessions) delete s.partLabels;
+    for (const f of old.status.flags) for (const k of ['expected', 'cluster']) delete f[k];
+    delete old.config.compare.windowDays;
+    const a = upgradeAnalysis(old as Analysis);
+    expect(a.legacy).toEqual({ schema: 3, engine: '0.10.1' });
+    for (const [screen, el] of screens(a)) expect(() => renderToString(el), screen).not.toThrow();
+  });
   it('an analysis saved by engine 0.4.0 (schema 1 shape)', async () => {
     const cur = await run({ days: 120 });
     // strip what schema 1 did not have, and restore its shapes

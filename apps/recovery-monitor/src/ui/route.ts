@@ -1,5 +1,5 @@
 // Hash routes: #today, #recovery/markers[/<id>], #recovery/days, #recovery/trends, #recovery/journal,
-// #performance/run[/<workout id>], #performance/progress, #performance/records, #performance/activities, #performance/log, #plan, #data,
+// #performance/run[/<workout id>], #performance/compare[/<workout id>], #performance/progress, #performance/records, #performance/activities, #performance/log, #plan, #data,
 // #data/method. Older hashes redirect to their new homes.
 export type Section = 'today' | 'recovery' | 'performance' | 'plan' | 'data';
 export interface Route {
@@ -11,7 +11,7 @@ export interface Route {
 export const SECTIONS: { id: Section; label: string; subs: { id: string; label: string }[] }[] = [
   { id: 'today', label: 'Today', subs: [] },
   { id: 'recovery', label: 'Recovery', subs: [{ id: 'markers', label: 'Markers' }, { id: 'days', label: 'Easy days' }, { id: 'trends', label: 'Trends' }, { id: 'journal', label: 'Journal' }] },
-  { id: 'performance', label: 'Performance', subs: [{ id: 'run', label: 'Run' }, { id: 'progress', label: 'Progress' }, { id: 'records', label: 'Records' }, { id: 'activities', label: 'Activities' }, { id: 'log', label: 'Log' }] },
+  { id: 'performance', label: 'Performance', subs: [{ id: 'run', label: 'Run' }, { id: 'compare', label: 'Compare' }, { id: 'progress', label: 'Progress' }, { id: 'records', label: 'Records' }, { id: 'activities', label: 'Activities' }, { id: 'log', label: 'Log' }] },
   { id: 'plan', label: 'Plan', subs: [] },
   { id: 'data', label: 'Data', subs: [{ id: 'yours', label: 'Your data' }, { id: 'method', label: 'How it works' }] },
 ];
@@ -60,7 +60,7 @@ export function toHash(r: Route): string {
 export type Go = (r: Partial<Route> & { section: Section }) => void;
 
 /** Views that need runs. Without a run in the export they are hidden, and their routes fall through to the next view. */
-const RUN_ONLY = new Set(['performance/run', 'performance/progress', 'performance/records']);
+const RUN_ONLY = new Set(['performance/run', 'performance/compare', 'performance/progress', 'performance/records']);
 
 /** The views of a section this export has data for. */
 export function visibleSubs(section: Section, hasRuns: boolean) {
