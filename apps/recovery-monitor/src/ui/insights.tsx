@@ -149,28 +149,45 @@ function TodayNumbers({ a }: { a: Analysis }) {
   const st = a.status as unknown as Status;
   const rec = st.recommendation;
   const used = rec.used ?? [];
+  const amberZ = (a.config as { status?: { amberZ?: number } }).status?.amberZ ?? 1.2;
   if (!rec.reasons.length && !used.length) return null;
+  // plain levels (round 5): normal / raised / lowered, with the z-score only in the tooltip
+  const level = (z: number, dir: number) => (!Number.isFinite(z) ? 'no data' : Math.abs(z) < amberZ ? 'normal' : (z > 0) === (dir >= 0) ? (z > 0 ? 'raised' : 'lowered') : z > 0 ? 'higher' : 'lower');
+  const conf = rec.confidence?.replace(/ \(.*\)\.?$/, '.').replace(/^Your markers follow your training load/, 'Follows your training load');
   return (
     <section className="card">
-      <div className="card-head">
+      <div className="card-head row-between">
         <h3>Today's reading</h3>
-        {rec.confidence && <p className="sub">{rec.confidence}</p>}
+        {rec.confidence && (
+          <InfoTip title="How far to trust it">
+            {rec.confidence}
+          </InfoTip>
+        )}
       </div>
       {used.length > 0 && (
         <div className="kv-grid">
-          {used.map((u) => (
-            <div key={u.marker}>
-              <span>{compactLabel(markerById(u.marker)?.label ?? u.marker)}</span>
-              <b className="num">z {signed(u.z, 1)}</b>
-            </div>
-          ))}
+          {used.map((u) => {
+            const d = markerById(u.marker);
+            const l = level(u.z, d?.dir ?? 1);
+            return (
+              <div key={u.marker} title={`z ${signed(u.z, 1)} against your normal range`}>
+                <span>{compactLabel(d?.label ?? u.marker)}</span>
+                <Chip tone={l === 'normal' ? 'good' : l === 'raised' || l === 'lowered' ? 'warn' : 'neutral'}>{l}</Chip>
+              </div>
+            );
+          })}
         </div>
       )}
-      <ul className="foot list tight">
-        {rec.reasons.map((t) => (
-          <li key={t}>{tidy(t, a.generatedFor.asOf)}</li>
-        ))}
-      </ul>
+      <p className="foot">{tidy(rec.reasons[0] ?? conf ?? '', a.generatedFor.asOf)}</p>
+      {rec.reasons.length > 1 && (
+        <Disclosure summary="More">
+          <ul className="foot list tight">
+            {rec.reasons.slice(1).map((t) => (
+              <li key={t}>{tidy(t, a.generatedFor.asOf)}</li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
     </section>
   );
 }

@@ -32,6 +32,13 @@ describe('round 5: Markers and Easy days', async () => {
     expect(backCell('never outside normal range')).toBe('in range');
     expect(backCell('day 3')).toBe('day 3');
   });
+  it("nit: Today's reading shows plain levels, the z-score only in a tooltip", () => {
+    const html = renderToString(<Markers a={a} go={() => undefined} />);
+    const card = html.slice(html.indexOf("Today&#x27;s reading"), html.indexOf('kf-table'));
+    expect(card.length).toBeGreaterThan(0);
+    expect(text(card)).not.toMatch(/\bz [−+-]?\d/);
+    if (/kv-grid/.test(card)) expect(text(card)).toMatch(/normal|raised|lowered|higher|lower/);
+  });
   it('Easy days: honest chips and a key for the dots', () => {
     const html = renderToString(<Recovery a={a} />);
     for (const r of a.recoveryGaps) if (!r.measured) expect(r.source).not.toMatch(/your data|blend/);

@@ -3568,3 +3568,26 @@ table.data tr.unconf-row td {
   color: var(--warn-text);
   box-shadow: inset 0 0 0 1px currentColor;
 }
+/* Data › Your export: key–value rows (round 5) */
+dl.kvl {
+  display: grid;
+  grid-template-columns: minmax(84px, max-content) 1fr;
+  gap: 0 12px;
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+dl.kvl dt {
+  color: var(--text-2);
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+dl.kvl dd {
+  margin: 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+dl.kvl dd .infotip {
+  vertical-align: middle;
+}

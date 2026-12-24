@@ -4,7 +4,7 @@ import { appRating, hasProfile, useInputs } from '../app/inputs';
 import type { Analysis, PersonalValue } from '../engine/types';
 import type { Anchors } from '../engine/anchors';
 import { familyName, fixed, fmtDate } from './format';
-import { Chip, Icon, Segmented, type Tone } from './kit';
+import { Chip, Icon, InfoTip, Segmented, type Tone } from './kit';
 
 const CONF: Record<string, { tone: Tone; label: string }> = {
   high: { tone: 'good', label: 'high' },
@@ -29,12 +29,17 @@ function Row({ label, v, show, extra }: { label: string; v: PersonalValue<unknow
   return (
     <div className="srow">
       <span className="srow-main">
-        <span>
-          {label}: <b>{show}</b>
-        </span>
-        <span className="foot">
-          {v.detail}
-          {v.window && v.window !== 'profile' ? ` (${v.window})` : ''}
+        <span className="rowline">
+          <span>
+            {label}: <b>{show}</b>
+          </span>
+          {/* where it came from, behind a tip (round 5: value · confidence on the row) */}
+          {v.detail && (
+            <InfoTip title={label}>
+              {v.detail}
+              {v.window && v.window !== 'profile' ? ` (${v.window})` : ''}
+            </InfoTip>
+          )}
         </span>
         {(v.flags ?? []).map((f) => (
           <span key={f} className="foot warn-text">

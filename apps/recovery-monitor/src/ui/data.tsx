@@ -5,7 +5,7 @@ import type { Analysis } from '../engine/types';
 import { MARKERS } from '../engine/markers';
 import { renderReport } from '../engine/report';
 import { fixed, fmtDate, fmtMonth, fmtSpan, plural, tidy } from './format';
-import { CopyBtn, Disclosure, Icon, Segmented, download, framed } from './kit';
+import { CopyBtn, Disclosure, Icon, InfoTip, Segmented, download, framed } from './kit';
 
 export type Theme = 'system' | 'light' | 'dark';
 export function useTheme(): [Theme, (t: Theme) => void] {
@@ -173,35 +173,53 @@ export function YourData(props: {
             <em>{au.nights.withSleepingHr} with sleeping HR</em>
           </div>
         </div>
-        <ul className="foot list">
-          <li>
-            Export created {fmtDate(String(au.exportDate).slice(0, 10), asOf)}; export.xml {fixed(au.xmlMB, 0)} MB; home time zone {au.homeTimezone}.
-          </li>
-          <li>
-            {plural(au.workouts.total, 'workout')}; {au.workouts.duplicatesRemoved} duplicates from other apps removed ({Object.entries(au.workouts.removedBySource as Record<string, number>).map(([k, v]) => `${k} ${v}`).join(', ')}); {au.routes.parsed} GPS routes read.
-          </li>
-          <li>Per-second workout HR from {fmtMonth(au.denseHrSince + '-01', true)} (zones and sample-based load from then)</li>
-          <li>{plural(au.sessions.beforeSpan, 'session')} before the first night of watch sleep data were left out.</li>
-          <li>
-            Left out of baselines: {plural(au.excludedDays, 'day')} (travel {au.travelDays.length}, illness {au.illnessNights.length})
-          </li>
+        {/* key–value rows instead of sentences (round 5) */}
+        <dl className="kvl">
+          <dt>Exported</dt>
+          <dd>{fmtDate(String(au.exportDate).slice(0, 10), asOf)} · {fixed(au.xmlMB, 0)} MB</dd>
+          <dt>Time zone</dt>
+          <dd>{au.homeTimezone}</dd>
+          <dt>Workouts</dt>
+          <dd>
+            {au.workouts.total} · {au.workouts.duplicatesRemoved} duplicates removed · {au.routes.parsed} routes
+          </dd>
+          <dt>Workout HR</dt>
+          <dd>per second from {fmtMonth(au.denseHrSince + '-01', true)}</dd>
+          <dt>Left out</dt>
+          <dd>
+            {plural(au.sessions.beforeSpan, 'session')} before the first night · {plural(au.excludedDays, 'day')} (travel {au.travelDays.length}, illness {au.illnessNights.length})
+          </dd>
           {a.walkingHr && (
-            <li>
-              Walking HR: {a.walkingHr.source === 'samples' ? 'your walking minutes' : "Apple's daily average (too few walking minutes)"} · {plural(a.walkingHr.sampleDays, 'day')}
-              {a.walkingHr.backgroundMinutes !== undefined && ` · ${a.walkingHr.backgroundMinutes} min outside workouts, ${a.walkingHr.workoutMinutes} in walks`}
-              {` · ${a.walkingHr.excludedMinutes} min within ${a.walkingHr.excludeH} h after a session left out`}
-              {a.walkingHr.postSessionDays ? ` · ${plural(a.walkingHr.postSessionDays, 'post-session reading')}` : ''}
-            </li>
+            <>
+              <dt>Walking HR</dt>
+              <dd>
+                {a.walkingHr.source === 'samples' ? 'your walking minutes' : "Apple's daily average"} · {plural(a.walkingHr.sampleDays, 'day')}
+                {a.walkingHr.cadenceSlope !== undefined && ` · at ${a.walkingHr.refSpm} spm`}
+                <InfoTip title="Walking HR">
+                  {a.walkingHr.backgroundMinutes !== undefined && `${a.walkingHr.backgroundMinutes} min outside workouts and ${a.walkingHr.workoutMinutes} in walks used; `}
+                  {`${a.walkingHr.excludedMinutes} min within ${a.walkingHr.excludeH} h after a session left out`}
+                  {a.walkingHr.postSessionDays ? `; ${plural(a.walkingHr.postSessionDays, 'day')} read 7+ h after a session` : ''}
+                  {a.walkingHr.cadenceSlope !== undefined && `. Each minute is moved to ${a.walkingHr.refSpm} steps per minute (your slope ${fixed(a.walkingHr.cadenceSlope, 2)} bpm per step/min) and to your whole-day level for its time of day.`}
+                </InfoTip>
+              </dd>
+            </>
           )}
           {a.cadenceSplit && (
-            <li>
-              Walk/run cadence split: {Math.round(a.cadenceSplit.value)} spm{a.cadenceSplit.source === 'yours' ? ` (yours: walking ${Number.isFinite(a.cadenceSplit.walkPeak) ? Math.round(a.cadenceSplit.walkPeak) : '—'}, running ${Math.round(a.cadenceSplit.runPeak)})` : ' (default)'}
-            </li>
+            <>
+              <dt>Walk/run split</dt>
+              <dd>
+                {Math.round(a.cadenceSplit.value)} spm {a.cadenceSplit.source === 'yours' ? '(yours)' : '(default)'}
+              </dd>
+            </>
           )}
-          {notes.map((c) => (
-            <li key={c.id}>{tidy(c.text, asOf)}</li>
-          ))}
-        </ul>
+        </dl>
+        {notes.length > 0 && (
+          <ul className="foot list">
+            {notes.map((c) => (
+              <li key={c.id}>{tidy(c.text, asOf)}</li>
+            ))}
+          </ul>
+        )}
       </section>
       <section className="card flush">
         <Disclosure summary={`Possible illness nights (${au.illnessNights.length})`}>
