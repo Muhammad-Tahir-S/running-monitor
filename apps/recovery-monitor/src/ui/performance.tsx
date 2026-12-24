@@ -528,7 +528,7 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
           <div className="card-head pad rowline">
             <h3>Every metric</h3>
             <InfoTip title="Better than">
-              The share of runs like it that this run beats: faster, more efficient, steadier. Heart rate has no better or worse here (the others ran at other paces), so it shows the share it is higher than and sorts last.
+              The share of runs like it that this run beats: faster, more efficient, steadier. Heart rate, cadence and stride have no better or worse here (the others ran at other paces), so they show the share they are higher than (↑) and sort last.
             </InfoTip>
           </div>
           <div className="table-wrap">
@@ -555,7 +555,7 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
                       <td className="num">{x.n ? f(x.peerMedian) : '—'}</td>
                       <td className="num">
                         {!x.n ? '—' : x.betterThanPct !== null ? pct(x.betterThanPct) : (
-                          <span className="plainpct" title={`Higher than ${pct(x.higherThanPct)} (no better or worse)`} aria-label={`higher than ${pct(x.higherThanPct)}`}>
+                          <span className="plainpct" title={`Higher than ${pct(x.higherThanPct)}: no better or worse`} aria-label={`higher than ${pct(x.higherThanPct)}`}>
                             ↑{pct(x.higherThanPct)}
                           </span>
                         )}
@@ -566,7 +566,7 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
               </tbody>
             </table>
           </div>
-          {rows.some((x) => x.n && x.betterThanPct === null) && <p className="foot pad">↑ higher than (heart rate has no better or worse)</p>}
+          {rows.some((x) => x.n && x.betterThanPct === null) && <p className="foot pad">↑ higher than (no better or worse for that metric)</p>}
         </section>
       )}
     </div>

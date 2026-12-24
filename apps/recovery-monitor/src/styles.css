@@ -3290,6 +3290,12 @@ table.data.cmp-table th .sortbtn {
 table.data.cmp-table th.num .sortbtn {
   justify-content: flex-end;
 }
+table.data.cmp-table th:first-child .sortbtn {
+  padding-left: var(--pad);
+}
+table.data.cmp-table th:last-child .sortbtn {
+  padding-right: var(--pad);
+}
 .sortbtn {
   all: unset;
   display: inline-flex;
@@ -3458,14 +3464,12 @@ table.data.compact th {
 }
 table.data.compact td:first-child,
 table.data.compact th:first-child,
-table.data.cmp-table td:first-child,
-table.data.cmp-table th:first-child {
+table.data.cmp-table td:first-child {
   padding-left: var(--pad);
 }
 table.data.compact td:last-child,
 table.data.compact th:last-child,
-table.data.cmp-table td:last-child,
-table.data.cmp-table th:last-child {
+table.data.cmp-table td:last-child {
   padding-right: var(--pad);
 }
 table.data.compact td {
@@ -3535,10 +3539,14 @@ table.data.kf-table th:last-child {
 }
 table.kf-table th:nth-child(2),
 table.kf-table th:nth-child(3) {
-  width: 44px;
+  width: 46px;
 }
 table.kf-table th:nth-child(4) {
-  width: 66px;
+  width: 76px;
+}
+table.kf-table td:nth-child(4) {
+  font-family: var(--font);
+  white-space: nowrap;
 }
 table.kf-table td:first-child {
   overflow-wrap: anywhere;
@@ -3590,4 +3598,9 @@ dl.kvl dd {
 }
 dl.kvl dd .infotip {
   vertical-align: middle;
+}
+/* the check or dash is the marker (round 5: no bullet beside it) */
+ul.list.supports {
+  list-style: none;
+  padding-left: 0;
 }

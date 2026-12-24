@@ -194,7 +194,7 @@ export function YourData(props: {
               <dt>Walking HR</dt>
               <dd>
                 {a.walkingHr.source === 'samples' ? 'your walking minutes' : "Apple's daily average"} · {plural(a.walkingHr.sampleDays, 'day')}
-                {a.walkingHr.cadenceSlope !== undefined && ` · at ${a.walkingHr.refSpm} spm`}
+                {a.walkingHr.source === 'samples' && a.walkingHr.cadenceSlope !== undefined && ` · at ${a.walkingHr.refSpm} spm`}
                 <InfoTip title="Walking HR">
                   {a.walkingHr.backgroundMinutes !== undefined && `${a.walkingHr.backgroundMinutes} min outside workouts and ${a.walkingHr.workoutMinutes} in walks used; `}
                   {`${a.walkingHr.excludedMinutes} min within ${a.walkingHr.excludeH} h after a session left out`}
