@@ -251,7 +251,7 @@ export interface MarkerEval {
   reasons: string[];
   timeToBaseline: Record<string, string>;
   /** the reported response to load: recency-weighted, from the last break; β12 = nights 1–2 per "high day for you" */
-  response?: { beta12: number; lo: number; hi: number; std: number } | null;
+  response?: { beta12: number; lo: number; hi: number; std: number; lags?: { lag: number; est: number }[] } | null;
   /** the qualification's unweighted all-history response */
   fullHistory?: { beta12: number; lo: number; hi: number } | null;
   /** time split: nights 1–2 contrast (high vs low/rest load days) in SD units, high days with data, and the half's DL CI */
@@ -273,6 +273,11 @@ export interface Flag {
   detail: string;
   /** easy_hr only: whether an overnight marker was up too. An uncorroborated easy-run reading is noted, not acted on. */
   corroborated?: boolean;
+  /** the part of `value` your recent load explains (your learned response × the load of the nights' days); z is scored
+   * on value − expected (review I3) */
+  expected?: number;
+  /** markers whose deviations move together (r ≥ status.clusterR) share a cluster and count as one vote */
+  cluster?: string;
   /** The same reading for each recent day (nightly markers) or easy run (easy_hr), oldest first, for charts. */
   recent?: { day: string; value: number; z: number }[];
 }

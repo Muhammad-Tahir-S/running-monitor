@@ -6,7 +6,7 @@ import type { Config } from './config';
 import type { RawWorkout, Session } from './types';
 import type { RunSeries } from './runseries';
 import { familyKey, type Structure } from './structure';
-import { bootstrapMeanCI, hashString, mean, median, ols, quantile, sd } from './stats';
+import { bootstrapMeanCI, hashString, mean, median, ols, quantile, sd, tToZ, xtxInverse } from './stats';
 import { DEMANDING } from './sessions';
 
 /** One run's unit for the easy-run marker: its family, heart rate, speed and temperature. */
@@ -147,7 +147,19 @@ export function scoreUnits(units: EasyUnit[], c: Config): { readings: EasyRunRea
     if (!fit.ok) continue;
     const pred = (x: EasyUnit) => design(x, temp).reduce((s, v, i) => s + v * fit.beta[i], 0);
     const expected = pred(u);
-    const noise = Math.max(k.minNoise, sd(ref.map((x) => x.hr - pred(x))));
+    // prediction error, not the in-sample residual SD (review I4): s² = RSS / (n − p) over the fitted parameters, times
+    // 1 + x₀ᵀ(XᵀX)⁻¹x₀ for the uncertainty of the fit at this run's speed and temperature; a clamped slope is held fixed
+    // (its parameters are the intercept and temperature). The t statistic is then mapped to the normal z with the same
+    // tail probability, so P(z ≥ the amber line) on runs with no real change is the nominal rate whatever the n.
+    const Xf = ref.map((x) => (clamped ? (temp ? [1, x.tempC] : [1]) : design(x, temp)));
+    const x0 = clamped ? (temp ? [1, u.tempC] : [1]) : design(u, temp);
+    const pN = Xf[0].length, df = ref.length - pN;
+    const inv = xtxInverse(Xf);
+    if (!inv || df < 1) continue;
+    const rss = ref.reduce((a, x) => a + (x.hr - pred(x)) ** 2, 0);
+    let lev = 0;
+    for (let i = 0; i < pN; i++) for (let j = 0; j < pN; j++) lev += x0[i] * inv[i][j] * x0[j];
+    const noise = Math.max(k.minNoise, Math.sqrt(rss / df) * Math.sqrt(1 + Math.max(0, lev)));
     const resid = u.hr - expected;
     readings.push({
       sessionId: u.sessionId,
@@ -160,7 +172,7 @@ export function scoreUnits(units: EasyUnit[], c: Config): { readings: EasyRunRea
       expected,
       resid,
       noise,
-      z: resid / noise,
+      z: tToZ(resid / noise, df),
       nRef: ref.length,
       refWindowDays,
       alpha: fit.beta[0],

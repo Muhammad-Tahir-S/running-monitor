@@ -64,19 +64,33 @@ export function computeStatus(ev: MarkerEvaluator, evals: MarkerEval[], sessions
   const overnight: DecisionInput['overnight'] = [];
   const usable = evals.filter((e) => e.tier === 'dependable' || e.tier === 'supporting');
   const levelOf = (z: number, amber: number, red: number): Flag['level'] => (!Number.isFinite(z) ? 'na' : z >= red ? 'red' : z >= amber ? 'amber' : 'green');
-  /** The reading as it would have been on `end`: the window's mean against the baseline before it, in units of the
-   * 3-night SD of the normal range as of `end` (causal). */
-  const readingOn = (end: number, def: ReturnType<typeof markerById>) => {
-    const vals: number[] = [];
+  /** The part of a night's deviation your load explains: Σ β_lag × load units of the day `lag` days before (your
+   * recency-weighted learned response; only a response in the expected direction is used). Review I3. */
+  const expectedOn = (d: number, def: ReturnType<typeof markerById>, e?: MarkerEval) => {
+    const r = e?.response;
+    if (!r?.lags?.length || !(r.beta12 * def.dir > 0)) return 0;
+    let x = 0;
+    for (const { lag, est } of r.lags) x += est * (ev.ctx.loadUnits.get(d - lag) ?? 0);
+    return x;
+  };
+  /** The reading as it would have been on `end`: the window's mean against the baseline before it, minus what your
+   * recent load explains, in units of the 3-night SD of the normal range as of `end` (causal). */
+  const readingOn = (end: number, def: ReturnType<typeof markerById>, e?: MarkerEval) => {
+    const vals: number[] = [], exp: number[] = [];
     for (let d = end - s.windowNights + 1; d <= end; d++) {
       const v = ev.value(d, def.id);
-      if (Number.isFinite(v)) vals.push(v);
+      if (Number.isFinite(v)) {
+        vals.push(v);
+        exp.push(expectedOn(d, def, e));
+      }
     }
     const base = ev.baseline(end - s.windowNights + 1, def);
     const sd3 = ev.noise(def, end).sd3;
     if (vals.length < s.minNightsInWindow || !Number.isFinite(base) || !(sd3 > 0)) return null;
     const dev = mean(vals) - base;
-    return { dev, z: (def.dir === 0 ? Math.abs(dev) : dev * def.dir) / sd3, n: vals.length };
+    const expected = mean(exp);
+    const resid = dev - expected;
+    return { dev, expected, z: (def.dir === 0 ? Math.abs(resid) : resid * def.dir) / sd3, n: vals.length };
   };
   const nightsOf = (id: string) => {
     let n = 0;
@@ -85,33 +99,39 @@ export function computeStatus(ev: MarkerEvaluator, evals: MarkerEval[], sessions
   };
   // unvalidated overnight markers with enough nights can raise amber (never red)
   const unvalidated = evals.filter((e) => e.tier === 'insufficient' && markerById(e.id).kind !== 'run' && markerById(e.id).dir !== 0 && nightsOf(e.id) >= q.unvalidatedMinNights);
+  const clusterOf = markerClusters(ev, [...usable, ...unvalidated].map((e) => markerById(e.id)).filter((d) => d && d.kind !== 'run'), asOfDay, c);
   for (const e of [...usable, ...unvalidated]) {
     const def = markerById(e.id);
     if (def.kind === 'run') continue;
     const recent: NonNullable<Flag['recent']> = [];
     for (let d = asOfDay - RECENT.days + 1; d <= asOfDay; d++) {
-      const r = readingOn(d, def);
+      const r = readingOn(d, def, e);
       if (r) recent.push({ day: dayToIso(d), value: r.dev, z: r.z });
     }
-    const now = readingOn(asOfDay, def);
-    const prev = readingOn(asOfDay - 1, def);
-    overnight.push({ marker: e.id, label: e.label, tier: e.tier, z: now ? now.z : NaN, zPrev: prev ? prev.z : NaN, detail: '' });
+    const now = readingOn(asOfDay, def, e);
+    // "repeated": the previous window that shares no night with this one (review I3)
+    const prev = readingOn(asOfDay - s.windowNights, def, e);
+    overnight.push({ marker: e.id, label: e.label, tier: e.tier, z: now ? now.z : NaN, zPrev: prev ? prev.z : NaN, detail: '', cluster: clusterOf.get(e.id) ?? e.id });
     if (!now) {
       flags.push({ marker: e.id, label: e.label, tier: e.tier, value: NaN, unit: e.unit, z: NaN, level: 'na', detail: `fewer than ${s.minNightsInWindow} recent values` });
       continue;
     }
-    const { dev, z, n } = now;
+    const { dev, z, n, expected } = now;
     const sd3 = ev.noise(def, asOfDay).sd3;
+    const fx = (x: number) => `${x >= 0 ? '+' : ''}${x.toFixed(def.decimals)}`;
+    const expNote = Math.abs(expected) >= 0.05 * sd3 ? `, of which ${fx(expected)} is your usual response to your recent load` : '';
     flags.push({
       marker: e.id,
       label: e.label,
       tier: e.tier,
       value: dev,
+      expected,
+      cluster: clusterOf.get(e.id) ?? e.id,
       unit: e.unit,
       z,
       level: e.tier === 'insufficient' ? (z >= q.unvalidatedZ ? 'amber' : 'green') : levelOf(z, s.amberZ, s.redZ),
       recent,
-      detail: `last ${n} ${def.kind === 'daily' ? 'days' : 'nights'} average ${dev >= 0 ? '+' : ''}${dev.toFixed(def.decimals)} ${e.unit} vs your recent baseline; ${s.amberZ} × its 3-night noise (${(s.amberZ * sd3).toFixed(def.decimals)}) is the alert line${e.tier === 'insufficient' ? ' (unvalidated marker)' : ''}`,
+      detail: `last ${n} ${def.kind === 'daily' ? 'days' : 'nights'} average ${fx(dev)} ${e.unit} vs your recent baseline${expNote}; ${s.amberZ} × its 3-night noise (${(s.amberZ * sd3).toFixed(def.decimals)}) beyond that is the alert line${e.tier === 'insufficient' ? ' (unvalidated marker)' : ''}`,
     });
   }
   const easy = usable.find((e) => e.id === 'easy_hr');
@@ -208,10 +228,57 @@ export function computeStatus(ev: MarkerEvaluator, evals: MarkerEval[], sessions
   return { asOf: dayToIso(asOfDay), asOfDay, flags, illness, recovery, recommendation: rec, volumeGate: { ok, detail } };
 }
 
+/** Markers whose deviations on clean nights (the noise window as of asOf, else all history) correlate at
+ * status.clusterR or more share a cluster (single linkage), so near-duplicates such as sleeping HR and lowest sleeping
+ * HR count as one vote. Deterministic: cluster ids are the first marker id of each cluster in the given order. */
+export function markerClusters(ev: MarkerEvaluator, defs: ReturnType<typeof markerOf>[], asOfDay: number, c: Config): Map<string, string> {
+  const r = c.recency;
+  const devOf = (def: ReturnType<typeof markerOf>, from: number) => {
+    const m = new Map<number, number>();
+    for (let d = from; d <= asOfDay; d++) {
+      const v = ev.value(d, def.id);
+      if (!Number.isFinite(v) || !ev.clean(d, def)) continue;
+      const b = ev.baseline(d, def);
+      if (Number.isFinite(b)) m.set(d, v - b);
+    }
+    return m;
+  };
+  const devs = defs.map((d) => {
+    const w = devOf(d, asOfDay - r.noiseWindowDays + 1);
+    return w.size >= r.noiseMinCleanNights ? w : devOf(d, ev.ctx.firstDay);
+  });
+  const parent = defs.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < defs.length; i++)
+    for (let j = i + 1; j < defs.length; j++) {
+      const xs: number[] = [], ys: number[] = [];
+      for (const [d, x] of devs[i]) {
+        const y = devs[j].get(d);
+        if (y !== undefined) {
+          xs.push(x);
+          ys.push(y);
+        }
+      }
+      if (xs.length < r.noiseMinCleanNights) continue;
+      const mx = mean(xs), my = mean(ys);
+      let sxy = 0, sxx = 0, syy = 0;
+      for (let k = 0; k < xs.length; k++) {
+        sxy += (xs[k] - mx) * (ys[k] - my);
+        sxx += (xs[k] - mx) ** 2;
+        syy += (ys[k] - my) ** 2;
+      }
+      const corr = sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0;
+      if (corr * Math.sign(defs[i].dir * defs[j].dir || 1) >= c.status.clusterR) parent[find(j)] = find(i);
+    }
+  const out = new Map<string, string>();
+  defs.forEach((d, i) => out.set(d.id, defs[find(i)].id));
+  return out;
+}
+
 export interface DecisionInput {
   illness: { flag: boolean; detail: string };
   /** dependable and supporting overnight (nightly and daily) markers: today's z and yesterday's */
-  overnight: { marker: string; label: string; tier: Tier; z: number; zPrev: number; detail: string }[];
+  overnight: { marker: string; label: string; tier: Tier; z: number; zPrev: number; detail: string; cluster?: string }[];
   /** the latest easy-run reading within runLookbackDays */
   run: { z: number; detail: string; tier: Tier } | null;
   recovery: Status['recovery'];
@@ -244,9 +311,11 @@ export function decideStatus(x: DecisionInput): Status['recommendation'] & { con
   if (x.nights !== undefined && x.nights === 0) return done({ level: 'none', text: 'No readiness call: readiness needs overnight data (a watch, ring or strap worn to sleep).', reasons: [DEGRADE_NOTES['no-watch']({ c: x.c, ext: [] })] });
   if (x.nights !== undefined && x.nights < x.c.degrade.newUserNights) return done({ level: 'none', text: 'Building baseline: no readiness call yet.', reasons: [`${x.nights} nights of overnight data so far. ${DEGRADE_NOTES['new-user']({ c: x.c, ext: [] })}`] });
   if (x.illness.flag) return done({ level: 'red', text: 'Possible illness: no hard training until you have two normal nights.', reasons: [x.illness.detail] });
+  // markers that move together (night_hr and night_hr_low) are one vote (review I3)
+  const votes = (xs: DecisionInput['overnight']) => new Set(xs.map((o) => o.cluster ?? o.marker)).size;
   const reds = dep.filter((o) => o.z >= s.redZ);
   const repeated = reds.filter((o) => o.zPrev >= s.redZ);
-  if (reds.length >= 2 || repeated.length) return done({ level: 'red', text: 'Make today easy and move the next hard session back a day.', reasons: (reds.length >= 2 ? reds : repeated).map(line) });
+  if (votes(reds) >= 2 || repeated.length) return done({ level: 'red', text: 'Make today easy and move the next hard session back a day.', reasons: (votes(reds) >= 2 ? reds : repeated).map(line) });
   const ambers = dep.filter((o) => o.z >= s.amberZ);
   const r = x.recovery;
   if (r.daysUntil > 0)
@@ -255,11 +324,11 @@ export function decideStatus(x: DecisionInput): Status['recommendation'] & { con
       text: `Easy training only; the next hard session can be on ${fmtDayW(isoToDay(r.earliestHard!))}.`,
       reasons: [`${r.lastDemanding!.band ? `${r.lastDemanding!.band === 'very-high' ? 'very high' : r.lastDemanding!.band}-load ${r.lastDemanding!.group ?? ''} day` : `${r.lastDemanding!.cls} session`} on ${r.lastDemanding!.date}: ${r.easyDaysNeeded} easy day(s) before the next hard one`, ...ambers.map(line)],
     });
-  if (ambers.length >= 2) return done({ level: 'amber', text: 'Keep today easy; if a hard session is planned, shorten it or move it a day.', reasons: ambers.map(line) });
-  if (ambers.length === 1) return done({ level: 'amber', text: 'One marker is up: train as planned but keep hard work controlled, and recheck tomorrow.', reasons: ambers.map(line) });
+  if (votes(ambers) >= 2) return done({ level: 'amber', text: 'Keep today easy; if a hard session is planned, shorten it or move it a day.', reasons: ambers.map(line) });
+  if (ambers.length >= 1) return done({ level: 'amber', text: 'One marker is up: train as planned but keep hard work controlled, and recheck tomorrow.', reasons: ambers.map(line) });
   const unval = x.overnight.filter((o) => o.tier === 'insufficient' && o.z >= x.c.qualify.unvalidatedZ && o.zPrev >= x.c.qualify.unvalidatedZ);
   if (unval.length)
-    return done({ level: 'amber', text: 'An unvalidated marker is well up two nights running: train as planned but keep hard work controlled, and recheck tomorrow.', reasons: unval.map((o) => `${line(o)} (unvalidated marker: it has not yet been shown to track your training, so it can raise caution but never more)`) });
+    return done({ level: 'amber', text: 'An unvalidated marker is well up in two separate readings: train as planned but keep hard work controlled, and recheck tomorrow.', reasons: unval.map((o) => `${line(o)} (unvalidated marker: it has not yet been shown to track your training, so it can raise caution but never more)`) });
   if (runCorroborated && x.run)
     return done({ level: 'amber', text: 'Your easy-run heart rate is up and an overnight marker agrees: train as planned but keep hard work controlled, and recheck tomorrow.', reasons: [`Easy-run heart rate: ${x.run.detail}`, ...corroborators.map(line)] });
   const depAll = x.overnight.filter((o) => o.tier === 'dependable');

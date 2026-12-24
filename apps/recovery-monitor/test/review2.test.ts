@@ -79,3 +79,99 @@ describe('I7: the cycle phase does not stay luteal after logging stops', () => {
     expect(cy.phaseOf(230)).toBe('unknown');
   });
 });
+
+describe('I3: red is not the normal response to load', async () => {
+  const { MarkerEvaluator } = await import('../src/engine/evaluate');
+  const { computeStatus, decideStatus } = await import('../src/engine/status');
+  const { effectiveBand, isHighBand } = await import('../src/engine/load');
+  const { defaultConfig: c } = await import('../src/engine/config');
+  const { isoToDay } = await import('../src/engine/time');
+  const { quantile } = await import('../src/engine/stats');
+  const a = await run({ days: 360, hrBump: [4, 2], respBump: 0.6, seed: 5 });
+  const firstDay = isoToDay(a.daily[0].day), lastDay = isoToDay(a.daily.at(-1)!.day);
+  const mkPanel = () => {
+    const panel = new Map<number, Record<string, number>>();
+    const excluded = new Set<number>();
+    for (const r of a.daily) {
+      const d = isoToDay(r.day);
+      if (r.excluded) excluded.add(d);
+      const o: Record<string, number> = {};
+      for (const m of a.markers) if (typeof r[m.id] === 'number') o[m.id] = r[m.id] as number;
+      panel.set(d, o);
+    }
+    return { panel, excluded };
+  };
+  const bands = new Map((a.dayLoads ?? []).map((x) => [x.day, effectiveBand(x)]));
+  const p67 = quantile((a.dayLoads ?? []).filter((x) => x.countedLoad > 0).map((x) => x.countedLoad), c.load.bandPct.high);
+  const loadUnits = new Map((a.dayLoads ?? []).filter((x) => x.countedLoad > 0).map((x) => [x.day, x.countedLoad / p67]));
+  const groupOfDay = new Map([...bands].map(([d]) => [d, { group: 'run', share: 1 }]));
+  const statusOn = (ev: InstanceType<typeof MarkerEvaluator>, d: number) => computeStatus(ev, a.evaluation, a.sessions, a.easyRun as never, a.recoveryGaps, d, c, { bands, groupOfDay, primaryGroup: 'run' });
+
+  it('does not go red on most mornings after a high-load day', () => {
+    const { panel, excluded } = mkPanel();
+    const ev = new MarkerEvaluator({ panel, excluded, firstDay, lastDay, bands, loadUnits, breakDay: -Infinity, asOf: lastDay, c });
+    expect(a.evaluation.filter((e) => e.tier === 'dependable').length).toBeGreaterThanOrEqual(2);
+    let n = 0, red = 0;
+    for (let d = firstDay + 120; d < lastDay; d++) {
+      if (!isHighBand(bands.get(d - 1))) continue;
+      n++;
+      if (statusOn(ev, d).recommendation.level === 'red') red++;
+    }
+    expect(n).toBeGreaterThanOrEqual(25);
+    expect(red / n).toBeLessThanOrEqual(0.1); // was 12 of 30
+  });
+  it('one outlier night cannot make the "repeated" rule', () => {
+    const { panel, excluded } = mkPanel();
+    // a clean stretch: the last day with no high-load day in the 6 days before it
+    let D = lastDay;
+    while ([0, 1, 2, 3, 4, 5, 6].some((k) => isHighBand(bands.get(D - k)))) D--;
+    const ev0 = new MarkerEvaluator({ panel, excluded, firstDay, lastDay, bands, loadUnits, breakDay: -Infinity, asOf: lastDay, c });
+    const sd3 = ev0.noise({ ...a.markers.find((m) => m.id === 'night_resp')! }, D).sd3;
+    panel.get(D - 1)!.night_resp += 12 * sd3; // one wild night inside both overlapping windows
+    const ev = new MarkerEvaluator({ panel, excluded, firstDay, lastDay, bands, loadUnits, breakDay: -Infinity, asOf: lastDay, c });
+    const st = statusOn(ev, D);
+    expect(st.flags.find((f) => f.marker === 'night_resp')!.level).toBe('red');
+    expect(st.recommendation.level).not.toBe('red');
+  });
+  it('near-duplicate markers are one vote', () => {
+    const o = (marker: string, cluster: string, z: number) => ({ marker, label: marker, tier: 'dependable' as const, z, zPrev: 0, detail: '', cluster });
+    const rec = { lastDemanding: null, easyDaysNeeded: 0, earliestHard: null, daysUntil: 0 };
+    const same = decideStatus({ illness: { flag: false, detail: '' }, overnight: [o('night_hr', 'night_hr', 2.5), o('night_hr_low', 'night_hr', 2.4)], run: null, recovery: rec, c, nights: 300 });
+    expect(same.level).toBe('amber');
+    const two = decideStatus({ illness: { flag: false, detail: '' }, overnight: [o('night_hr', 'night_hr', 2.5), o('night_resp', 'night_resp', 2.4)], run: null, recovery: rec, c, nights: 300 });
+    expect(two.level).toBe('red');
+  });
+  it('puts sleeping HR and lowest sleeping HR in one cluster', () => {
+    const st = a.status as { flags: { marker: string; cluster?: string }[] };
+    const cl = (m: string) => st.flags.find((f) => f.marker === m)?.cluster;
+    expect(cl('night_hr')).toBeDefined();
+    expect(cl('night_hr_low')).toBe(cl('night_hr'));
+    expect(cl('night_resp')).not.toBe(cl('night_hr'));
+  });
+});
+
+describe('I4: the easy-run z is calibrated', () => {
+  for (const [label, gap, nRuns] of [['few references (~6)', 14, 20], ['many references (~30)', 3, 80]] as const)
+    it(`P(z ≥ amber) on null data is the nominal rate with ${label}`, async () => {
+      const { scoreUnits } = await import('../src/engine/easyrun');
+      const { defaultConfig: c } = await import('../src/engine/config');
+      const { rng } = await import('../src/engine/stats');
+      const r = rng(7);
+      const gauss = () => Math.sqrt(-2 * Math.log(r() || 1e-9)) * Math.cos(2 * Math.PI * r());
+      const zs: number[] = [];
+      for (let rep = 0; rep < 150; rep++) {
+        const units = Array.from({ length: nRuns }, (_, i) => {
+          const kmh = 8 + 2 * r(), t = 5 + 20 * r();
+          return { sessionId: i, workoutId: i, day: i * gap, family: 'steady', hr: 100 + 6 * kmh - 0.2 * t + 3 * gauss(), kmh, tempC: t, daysSince: 5, sec: 1800 };
+        });
+        for (const x of scoreUnits(units as never, c).readings) zs.push(x.z);
+      }
+      const p = zs.filter((z) => z >= c.status.runAmberZ).length / zs.length;
+      const m = zs.reduce((a, b) => a + b, 0) / zs.length;
+      const sdz = Math.sqrt(zs.reduce((a, b) => a + (b - m) ** 2, 0) / (zs.length - 1));
+      expect(zs.length).toBeGreaterThan(1000);
+      expect(p).toBeGreaterThan(0.045); // nominal 0.067; before: 0.196 (6 refs) and 0.099 (30 refs)
+      expect(p).toBeLessThan(0.09);
+      expect(sdz).toBeLessThan(1.1);
+    });
+});

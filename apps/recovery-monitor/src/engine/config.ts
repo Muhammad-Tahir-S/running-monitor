@@ -195,6 +195,7 @@ export const defaultConfig = {
     runLookbackDays: 7,
     illnessZ: 1.2, // possible illness: wrist temperature up and sleeping HR or breathing rate at z 1.2 or more
     confidence: { lowR2: 0.1 }, // below this out-of-sample R², the status says it is a nudge
+    clusterR: 0.7, // markers whose clean-night deviations correlate at least this much are one vote (review I3)
   },
   performance: {
     gridGapSec: 10, // seconds a sample value is held on the 1-s grid when the next one is missing

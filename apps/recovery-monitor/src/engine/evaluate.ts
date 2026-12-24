@@ -116,8 +116,14 @@ export class MarkerEvaluator {
       devs = collect(this.ctx.firstDay, end);
       scope = 'all-history';
     }
+    // the 3-night statistic built exactly as the status reads it: the window's mean against the baseline before the
+    // window (review M9), over windows of three clean nights
     const three: number[] = [];
-    for (const [d, x] of devs) if (devs.has(d - 1) && devs.has(d - 2)) three.push((x + devs.get(d - 1)! + devs.get(d - 2)!) / 3);
+    for (const d of devs.keys())
+      if (devs.has(d - 1) && devs.has(d - 2)) {
+        const b = this.baseline(d - 2, def);
+        if (Number.isFinite(b)) three.push((this.value(d, def.id) + this.value(d - 1, def.id) + this.value(d - 2, def.id)) / 3 - b);
+      }
     const vals: number[] = [];
     for (let d = this.ctx.firstDay; d <= end; d++) {
       const v = this.value(d, def.id);
@@ -346,7 +352,7 @@ export function qualifyMarker(ev: MarkerEvaluator, def: MarkerDef, coverage: num
     tier,
     reasons,
     timeToBaseline: Object.fromEntries(['mid', 'high', 'very-high'].map((b) => [b, timeToBaseline(traj, def, b, noiseNow.swc, c.evaluation.kMax, def.kind === 'daily' ? 'day' : 'night')])),
-    response: resp ? { beta12: resp.beta12, lo: resp.lo, hi: resp.hi, std: sdAll > 0 ? resp.beta12 / sdAll : NaN } : null,
+    response: resp ? { beta12: resp.beta12, lo: resp.lo, hi: resp.hi, std: sdAll > 0 ? resp.beta12 / sdAll : NaN, lags: resp.coefs.filter((x) => Number.isInteger(x.lag)).map((x) => ({ lag: x.lag, est: x.est })) } : null,
     fullHistory: full ? { beta12: full.beta12, lo: full.lo, hi: full.hi } : null,
     halves: { early, late, splitDay: S },
     oosR2: ev.oosR2(def, S),
@@ -394,12 +400,12 @@ export function qualifyEasyRun(def: MarkerDef, er: EasyRunResult, coverage: numb
   const near = (r: (typeof reads)[number]) => r.daysSince >= 1 && r.daysSince <= 2;
   const nearDays = reads.filter(near).map((r) => r.day);
   const S = nearDays.length ? nearDays[Math.floor(nearDays.length / 2)] : Infinity;
-  const part = (xs: typeof reads) => {
+  const part = (xs: typeof reads, label: string) => {
     const a = xs.filter(near).map((r) => r.z), b = xs.filter((r) => r.daysSince >= 3).map((r) => r.z);
-    const [lo, hi] = diffCI(a, b, c.evaluation.bootstrapReps, hashString(`easyrun|${xs.length}|${a.length}`, c.evaluation.seed));
+    const [lo, hi] = diffCI(a, b, c.evaluation.bootstrapReps, hashString(`easyrun|${label}|${xs.length}|${a.length}`, c.evaluation.seed));
     return { contrast: mean(a) - mean(b), n: a.length, betaLo: lo, betaHi: hi };
   };
-  const all = part(reads), early = part(reads.filter((r) => r.day < S)), late = part(reads.filter((r) => r.day >= S));
+  const all = part(reads, 'all'), early = part(reads.filter((r) => r.day < S), 'early'), late = part(reads.filter((r) => r.day >= S), 'late');
   const reasons: string[] = [];
   let tier: Tier;
   const fullOk = Number.isFinite(all.betaLo) && all.betaLo > 0;
