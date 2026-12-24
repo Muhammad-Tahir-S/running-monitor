@@ -1,6 +1,6 @@
 // Performance: how each run went and how running is changing. Descriptive only: what happened and how it compares,
 // never advice. Every number comes from analysis.performance; a card appears only when its data exists.
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import type { Analysis } from '../engine/types';
 import type { Comparison, Performance, RunPerf } from '../engine/performance';
 import { CLASS_NAME, dayFromIso, fixed, fmtDate, fmtMonth, isoFromDay, plural, structureName } from './format';
@@ -758,7 +758,8 @@ export function Records({ a, go }: { a: Analysis; go: Go }) {
             </thead>
             <tbody>
               {p.records.map((r) => (
-                <tr key={r.key}>
+                <Fragment key={r.key}>
+                <tr>
                   <td>{r.label}</td>
                   <td className="num">{shortSec(r.sec)}</td>
                   <td className="num">
@@ -770,9 +771,20 @@ export function Records({ a, go }: { a: Analysis; go: Go }) {
                       {fmtDate(r.date, asOf, { weekday: false })}
                     </button>
                     {r.source === 'whole run' && <div className="muted foot">whole run</div>}
-                    {r.unverified && <div className="muted foot">unconfirmed</div>}
+                    {r.unverified && <div className="muted foot">unverified</div>}
+
                   </td>
                 </tr>
+                {r.unconfirmed && (
+                  <tr className="unconf-row">
+                    <td colSpan={4}>
+                      <button className="textbtn small" onClick={() => go({ section: 'performance', sub: 'run', id: String(r.unconfirmed!.workoutId) })}>
+                        <span className="chip-unverified">unverified</span> {shortSec(r.unconfirmed.sec)} · {pace(r.unconfirmed.paceSecKm)} /km · {fmtDate(r.unconfirmed.date, asOf, { weekday: false })}
+                      </button>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>

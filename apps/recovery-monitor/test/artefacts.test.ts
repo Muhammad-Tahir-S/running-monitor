@@ -243,11 +243,34 @@ describe('round 4 M7: unverified seconds', () => {
     );
     expect(recs.find((r) => r.meters === 100)).toMatchObject({ sec: 33, workoutId: 1 });
   });
-  it('an unverified burst does not raise the next runs\' prior', () => {
+  it('an unverified burst does not raise the next runs\' prior (round 5: unless repeated in repeatRuns runs)', () => {
     // no sensor at all: a sustained 28 km/h stretch (above the prior) is kept as unverified, in each of the first runs
-    const runs = Array.from({ length: 8 }, (_, i) => mkRun(i + 1, i * 86400, i < 4 ? [...easy().slice(0, 600), ...Array(60).fill(28), ...easy().slice(0, 600)] : easy()));
+    const runs = Array.from({ length: 8 }, (_, i) => mkRun(i + 1, i * 86400, i < c.performance.artefact.repeatRuns - 1 ? [...easy().slice(0, 600), ...Array(60).fill(28), ...easy().slice(0, 600)] : easy()));
     clean(runs, runs.map((_, i) => 100 + i));
     expect(runs[0].artefacts!.unverifiedSec).toBeGreaterThan(0);
     for (const r of runs.slice(4)) expect(r.artefacts!.priorKmh).toBeLessThan(28);
+  });
+});
+
+describe('round 5 I7: a faster unverified effort is never hidden for good', () => {
+  it('Records show it beside the confirmed record, flagged', () => {
+    const recs = pickRecords(
+      [
+        { bestSec: { 100: 18 }, bestUnverified: { 100: true }, date: '2026-01-02', workoutId: 2, distKm: 5, durationMin: 30 },
+        { bestSec: { 100: 33, 200: 70 }, bestUnconfirmedSec: { 200: 52 }, date: '2026-01-01', workoutId: 1, distKm: 5, durationMin: 30 },
+      ],
+      c,
+    );
+    expect(recs.find((r) => r.meters === 100)).toMatchObject({ sec: 33, workoutId: 1, unconfirmed: { sec: 18, workoutId: 2 } });
+    expect(recs.find((r) => r.meters === 200)).toMatchObject({ sec: 70, unconfirmed: { sec: 52, workoutId: 1 } });
+  });
+  it('the same faster speed in repeatRuns separate runs raises the prior (a clear rule), so it stops being suspect', () => {
+    const n = c.performance.artefact.repeatRuns;
+    const burst = () => [...easy().slice(0, 600), ...Array(60).fill(28), ...easy().slice(0, 600)];
+    const runs = Array.from({ length: n + 2 }, (_, i) => mkRun(i + 1, i * 86400, i < n ? burst() : burst()));
+    clean(runs, runs.map((_, i) => 100 + i));
+    expect(runs[n - 1].artefacts!.priorKmh).toBeLessThan(28); // only n − 1 runs before it
+    expect(runs[n].artefacts!.priorKmh).toBeGreaterThan(28); // n runs reached it: confirmed by repetition
+    expect(runs[n].artefacts!.unverifiedSec).toBe(0);
   });
 });

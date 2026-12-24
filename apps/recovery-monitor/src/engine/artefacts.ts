@@ -344,6 +344,7 @@ export function cleanEffortSeries(
   const k = c.performance.artefact, p = c.performance;
   const ids = [...series.keys()].filter((id) => series.get(id)!.speed.length === series.get(id)!.L).sort((x, y) => runDays.get(x)! - runDays.get(y)! || series.get(x)!.t0 - series.get(y)!.t0 || x - y);
   const bests: { day: number; kmh: number }[] = []; // best kept priorWindowSec speed of earlier runs
+  const unverifiedBests: { day: number; kmh: number }[] = []; // best priorWindowSec speed holding unverified seconds
   const ratios: { day: number; w: number }[] = []; // watts per km/h of earlier runs
   const sum: ArtefactSummary = { runs: 0, seconds: 0, reasons: zeroReasons(), corroboratedSec: 0, unverifiedSec: 0 };
   const rank = (xs: number[], r: number) => [...xs].sort((a, b) => b - a)[Math.min(r, xs.length) - 1];
@@ -351,7 +352,14 @@ export function cleanEffortSeries(
     const rs = series.get(id)!;
     const day = runDays.get(id)!;
     const earlier = bests.filter((e) => e.day < day);
-    const personal = new Set(earlier.map((e) => e.day)).size >= k.priorMinRuns ? k.priorMult * rank(earlier.map((e) => e.kmh), k.priorRank) : NaN;
+    // round 5, I7: unverified bursts never raise the prior one by one, but a speed reached in repeatRuns separate
+    // earlier runs (on different days, within repeatDays) counts as confirmed by repetition: the repeatRuns-th best of
+    // those runs' unverified 10-s speeds joins the earlier bests, once for each of those runs
+    const perDay = new Map<number, number>();
+    for (const e of unverifiedBests) if (e.day < day && e.day >= day - k.repeatDays) perDay.set(e.day, Math.max(perDay.get(e.day) ?? 0, e.kmh));
+    const repeated = perDay.size >= k.repeatRuns ? rank([...perDay.values()], k.repeatRuns) : NaN;
+    const pool = [...earlier.map((e) => e.kmh), ...(Number.isFinite(repeated) ? Array<number>(k.repeatRuns).fill(repeated) : [])];
+    const personal = new Set(earlier.map((e) => e.day)).size >= k.priorMinRuns ? k.priorMult * rank(pool, k.priorRank) : NaN;
     const priorKmh = Math.min(p.maxKmh, Math.max(k.priorFloorKmh, Number.isFinite(personal) ? personal : -Infinity));
     const { t, v } = samplesOf(rs, sampleT, sampleV, p.maxKmh);
     const g = gpsOnGrid(rs, gps.get(id));
@@ -391,6 +399,8 @@ export function cleanEffortSeries(
     // (verified seconds only: an unconfirmed burst must not raise the next runs' prior; round 4, M7)
     const best = bestWindowAt(Float64Array.from(effortSpeed, (x, i) => (check[i] === CHECK_UNVERIFIED ? NaN : x)), k.priorWindowSec, false).value;
     if (Number.isFinite(best)) bests.push({ day, kmh: best });
+    const bestAny = bestWindowAt(effortSpeed, k.priorWindowSec, false).value;
+    if (Number.isFinite(bestAny) && !(bestAny <= best)) unverifiedBests.push({ day, kmh: bestAny });
   }
   return sum;
 }

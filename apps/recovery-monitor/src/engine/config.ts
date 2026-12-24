@@ -287,6 +287,10 @@ export const defaultConfig = {
       priorRank: 2,
       priorMinRuns: 3,
       priorWindowSec: 10,
+      // round 5, I7: a faster unverified 10-s speed reached in repeatRuns separate earlier runs within repeatDays counts
+      // towards the prior (the repeatRuns-th best of them): repeated, consistent efforts are not glitches
+      repeatRuns: 3,
+      repeatDays: 180,
       contextSec: 30, // a burst: at least 1.5 × and 6 km/h above the median speed within ±30 s
       burstRatio: 1.5,
       burstMinDiffKmh: 6,

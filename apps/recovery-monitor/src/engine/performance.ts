@@ -80,6 +80,8 @@ export interface RunPerf {
   bestPowerW: Record<string, number>;
   /** record distances whose fastest window holds a burst no sensor could confirm (artefacts.ts) */
   bestUnverified?: Record<string, boolean>;
+  /** record distances where a window holding unverified seconds is faster than the verified one: its time (round 5, I7) */
+  bestUnconfirmedSec?: Record<string, number>;
   peakKmh: number;
 }
 
@@ -94,6 +96,8 @@ export interface RecordRow {
   source: 'segment' | 'whole run';
   /** the window holds a burst of speed that no other sensor (power, steps, heart rate) could confirm */
   unverified?: boolean;
+  /** a faster window that holds unverified seconds, shown beside the confirmed record, flagged (round 5, I7) */
+  unconfirmed?: { sec: number; paceSecKm: number; date: string; workoutId: number };
 }
 
 export interface Performance {
@@ -262,7 +266,7 @@ export function runWalkFromBouts(st: Structure, roundMin: number): RunWalk | nul
 }
 
 /** The record per distance: the fastest window in any run, or a whole run that covers the distance. Exported for tests. */
-export function pickRecords(runs: Pick<RunPerf, 'bestSec' | 'bestUnverified' | 'date' | 'workoutId' | 'distKm' | 'durationMin'>[], c: Config): RecordRow[] {
+export function pickRecords(runs: Pick<RunPerf, 'bestSec' | 'bestUnverified' | 'bestUnconfirmedSec' | 'date' | 'workoutId' | 'distKm' | 'durationMin'>[], c: Config): RecordRow[] {
   const p = c.performance;
   const records: RecordRow[] = [];
   for (const m of p.recordMeters) {
@@ -279,6 +283,15 @@ export function pickRecords(runs: Pick<RunPerf, 'bestSec' | 'bestUnverified' | '
         const sec = (pace * m) / 1000;
         if (!best || sec < best.sec) best = { key: String(m), label, meters: m, sec, paceSecKm: pace, date: r.date, workoutId: r.workoutId, source: 'whole run' };
       }
+    }
+    // a faster window holding unverified seconds is never hidden for good: shown beside the record, flagged (round 5, I7)
+    if (best && !best.unverified) {
+      let u: RecordRow['unconfirmed'] | undefined;
+      for (const r of runs) {
+        const t = r.bestUnverified?.[m] ? r.bestSec[m] : r.bestUnconfirmedSec?.[m];
+        if (t !== undefined && Number.isFinite(t) && t < best.sec && (!u || t < u.sec)) u = { sec: t, paceSecKm: (t / m) * 1000, date: r.date, workoutId: r.workoutId };
+      }
+      if (u) best.unconfirmed = u;
     }
     if (best) records.push(best);
   }
@@ -422,6 +435,7 @@ export function analyzePerformance(
     const bestSpeedKmh: Record<string, number> = {};
     const bestPowerW: Record<string, number> = {};
     const bestUnverified: Record<string, boolean> = {};
+    const bestUnconfirmedSec: Record<string, number> = {};
     let peakKmh = NaN;
     if (has) {
       // efforts use the cleaned series: artefact seconds are NaN, so no window spans them (artefacts.ts)
@@ -438,6 +452,10 @@ export function analyzePerformance(
         if (Number.isFinite(fw.sec)) {
           bestSec[m] = fw.sec;
           if (fw !== fv) bestUnverified[m] = true;
+          else {
+            const fa = fastestWindow(eSpeed, m, minK);
+            if (fa.sec < fv.sec) bestUnconfirmedSec[m] = fa.sec;
+          }
         }
       }
       for (const min of p.windowMin) {
@@ -497,6 +515,7 @@ export function analyzePerformance(
       bestSpeedKmh,
       bestPowerW,
       ...(Object.keys(bestUnverified).length ? { bestUnverified } : {}),
+      ...(Object.keys(bestUnconfirmedSec).length ? { bestUnconfirmedSec } : {}),
       peakKmh,
     });
   }

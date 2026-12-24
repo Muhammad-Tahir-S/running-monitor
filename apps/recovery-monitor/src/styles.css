@@ -3551,3 +3551,20 @@ table.kf-table .rowbtn {
   margin-top: -10px;
   padding-bottom: 6px;
 }
+/* Records: a faster window with unverified seconds, under its distance's confirmed record (round 5, I7) */
+table.data tr.unconf-row td {
+  padding-top: 0;
+  border-top: 0;
+}
+.unconf-row .textbtn {
+  color: var(--text-2);
+  font-weight: 500;
+  gap: 6px;
+}
+.chip-unverified {
+  font: 600 11px/16px var(--font);
+  padding: 0 6px;
+  border-radius: 8px;
+  color: var(--warn-text);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
