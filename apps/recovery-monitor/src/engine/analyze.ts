@@ -601,7 +601,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     performance,
     comparisons,
     markers: markerList,
-    walkingHr: { source: walk.source, sampleDays: walk.sampleDays, excludedMinutes: walk.excludedMinutes, excludeH: c.walkingHr.postWorkoutExcludeH },
+    walkingHr: { source: walk.source, sampleDays: walk.sampleDays, excludedMinutes: walk.excludedMinutes, insideMinutes: walk.insideMinutes, backgroundMinutes: walk.backgroundMinutes, workoutMinutes: walk.workoutMinutes, postSessionDays: walk.postSessionDays, excludeH: c.walkingHr.postWorkoutExcludeH },
     extSources: ext.source ? { [ext.source]: markerList.filter((m) => m.id.endsWith('_ext')).map((m) => m.id) } : {},
     daily,
     evaluation,

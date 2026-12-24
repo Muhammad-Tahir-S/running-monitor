@@ -99,7 +99,17 @@ export function isDenseHr(hr: HrSamples, t0: number, t1: number, durationMin: nu
 
 /** The watch's short step-count records (start, end, steps), sorted by start: the per-few-seconds counts written
  * during workouts, not the phone's or the day's longer totals. */
+const stepsCache = new WeakMap<RawData, Map<number, { t: Float64Array; t2: Float64Array; v: Float64Array }>>();
 export function watchSteps(raw: RawData, maxSpanSec: number): { t: Float64Array; t2: Float64Array; v: Float64Array } {
+  // sorted once per export and span limit (round 4, M4: runs and walking minutes both ask for it)
+  const m = stepsCache.get(raw) ?? stepsCache.set(raw, new Map()).get(raw)!;
+  const hit = m.get(maxSpanSec);
+  if (hit && raw.records.StepCount?.t.length === (hit as { n?: number }).n) return hit;
+  const r = watchStepsUncached(raw, maxSpanSec);
+  m.set(maxSpanSec, Object.assign(r, { n: raw.records.StepCount?.t.length }));
+  return r;
+}
+function watchStepsUncached(raw: RawData, maxSpanSec: number): { t: Float64Array; t2: Float64Array; v: Float64Array } {
   const s = raw.records.StepCount;
   if (!s) return { t: new Float64Array(0), t2: new Float64Array(0), v: new Float64Array(0) };
   const idx: number[] = [];

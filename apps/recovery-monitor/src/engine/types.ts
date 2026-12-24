@@ -319,7 +319,7 @@ export interface Analysis {
   available?: Record<import('./available').AvailableKey, import('./available').Available>;
   markers: MarkerDef[];
   /** where walking heart rate came from (round 3, R1): the watch's walking minutes, or Apple's daily value */
-  walkingHr?: { source: 'samples' | 'apple-daily'; sampleDays: number; excludedMinutes: number; excludeH: number };
+  walkingHr?: { source: 'samples' | 'apple-daily'; sampleDays: number; excludedMinutes: number; insideMinutes?: number; backgroundMinutes?: number; workoutMinutes?: number; postSessionDays?: number; excludeH: number };
   daily: { day: string; [k: string]: number | string | null }[];
   evaluation: MarkerEval[];
   trajectories: Trajectory[];

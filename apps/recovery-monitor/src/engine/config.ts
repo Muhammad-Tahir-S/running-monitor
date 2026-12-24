@@ -112,13 +112,15 @@ export const defaultConfig = {
   },
   // walking heart rate from the watch's heart-rate samples while walking (walking.ts; round 3, R1)
   walkingHr: {
-    postWorkoutExcludeH: 7, // walks within 7 hours after the end of a workout are left out (still raised by it)
+    postWorkoutExcludeH: 7, // walks within 7 hours after the end of a load workout are left out (still raised by it)
+    loadWalkTypes: ['Hiking'] as string[], // walking-type workouts that are load, not a measurement (round 4, I5) ...
+    walkLoadMinMin: 120, // ... and walking workouts longer than 2 hours
     stepMaxSpanSec: 600, // step-count records up to 10 minutes long (the watch's own counts)
     minSpm: 90, // walking: 90 steps per minute up to performance.runCadenceSpm ...
     minCoverSec: 50, // ... over at least 50 s of the minute ...
     minBoutMin: 3, // ... in bouts of at least 3 consecutive minutes ...
     skipFirstMin: 1, // ... without their first minute (heart rate still settling)
-    minSamplesPerDay: 5, // a day's value needs 5 heart-rate samples in such minutes (their median)
+    minSamplesPerDay: 5, // a day's value needs 5 heart-rate samples in such minutes (a minute-weighted median, round 4 I4)
     minDays: 30, // fewer days with a value in the export: Apple's daily walking heart rate instead, labelled as such
   },
   nights: {
