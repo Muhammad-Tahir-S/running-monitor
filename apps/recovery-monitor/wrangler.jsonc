@@ -5,5 +5,7 @@
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application"
-  }
+  },
+  // branch builds run `wrangler preview`, which needs this block (empty: previews use the settings above)
+  "previews": {}
 }
