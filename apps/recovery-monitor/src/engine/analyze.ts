@@ -3,7 +3,7 @@
 import { configHash, defaultConfig, ENGINE_VERSION, SCHEMA_VERSION, type Config } from './config';
 import type { Analysis, MarkerEval, RawData, Session, Trajectory } from './types';
 import { dedupeWorkouts, homeTimezone, travelDays } from './clean';
-import { buildSessions, runGps, trainingLoad, watchHr, DEMANDING } from './sessions';
+import { assembleSessions, classifySessions, runGps, trainingLoad, watchHr, DEMANDING, type Refs } from './sessions';
 import { buildNights, dailyValues } from './nights';
 import { easyRunAnalysis } from './easyrun';
 import { MARKERS, markerById } from './markers';
@@ -15,9 +15,19 @@ import { mean, median, quantile } from './stats';
 import { dataAvailable } from './available';
 import { analyzePerformance, loadSeries } from './performance';
 import { buildRunSeries } from './runseries';
-import { walkRunSplit } from './anchors';
+import { bestCyclingPower, bestEfforts, buildAnchors, monthEnds, slimCheckpoints, walkRunSplit } from './anchors';
+import { speedDomain } from './zones';
 import { detectStructure, type Structure } from './structure';
 import { localDay } from './time';
+
+/** The latest value of a record type (any source), NaN if none. */
+function latestValue(raw: RawData, type: string): number {
+  const s = raw.records[type];
+  if (!s) return NaN;
+  let t = -Infinity, v = NaN;
+  for (let i = 0; i < s.t.length; i++) if (Number.isFinite(s.v[i]) && s.t[i] >= t) [t, v] = [s.t[i], s.v[i]];
+  return v;
+}
 
 function roundDeep<T>(x: T, d = 4): T {
   const f = 10 ** d;
@@ -45,29 +55,73 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const travel = travelDays(raw, homeTz);
   const { kept, removed } = dedupeWorkouts(raw);
   const workoutsById = new Map(kept.map((w) => [w.id, w]));
-  // 2. sessions
+  // 2. nights (they need only heart rate), sessions without classification, per-second run series
   onStep?.(0.05, 'Building sessions');
   const hr = watchHr(raw);
   const gps = runGps(raw, kept);
-  const { sessions, refs } = buildSessions(raw, kept, hr, gps, c, homeTz);
-  // per-second series of every run, the personal walk/run split and each run's structure
+  const nights = buildNights(raw, hr, c);
+  const sessions = assembleSessions(raw, kept, hr, gps, c);
   const series = buildRunSeries(raw, kept, hr, gps, c);
   const runDays = new Map(kept.filter((w) => w.type === 'Running').map((w) => [w.id, localDay(w.t, w.off)]));
-  const lastDataDay = Math.max(...[...runDays.values(), 0]);
-  const split = walkRunSplit(series, runDays, lastDataDay, c);
   const sessionOfWorkout = new Map<number, Session>();
   for (const s of sessions) for (const id of s.workoutIds) sessionOfWorkout.set(id, s);
-  const structures = new Map<number, Structure>();
-  for (const [id, rs] of series) {
-    const w = workoutsById.get(id)!;
-    const ses = sessionOfWorkout.get(id);
-    // interim (until threshold anchors): a work bout is easy below 80% of HRmax; without heart rate, if the session is easy
-    const workIsEasy = (b: { hr: number }) => (Number.isFinite(b.hr) && Number.isFinite(refs.hrMax) ? b.hr < c.structure.interimEasyHrFrac * refs.hrMax : ses?.cls === 'easy');
-    structures.set(id, detectStructure(rs, w, split.value, workIsEasy, c));
-  }
-  // 3. markers per day
+  // 3. personal anchors at each month end, and the run structures that need them (METHOD §2)
+  onStep?.(0.12, 'Learning your anchors');
+  const allDays = [...sessions.map((s) => s.day), ...nights.map((n) => n.day)];
+  const dataFirst = allDays.length ? Math.min(...allDays) : 0;
+  const dataLast = allDays.length ? Math.max(...allDays) : 0;
+  const splitAt = new Map<number, number>(); // month end -> split (prelim structures use the split of their month)
+  const monthSplit = (day: number) => {
+    const end = monthEnds(day, day)[0];
+    if (!splitAt.has(end)) splitAt.set(end, walkRunSplit(series, runDays, Math.min(end, dataLast), c).value);
+    return splitAt.get(end)!;
+  };
+  const prelim = new Map<number, Structure>();
+  for (const [id, rs] of series) prelim.set(id, detectStructure(rs, workoutsById.get(id)!, monthSplit(runDays.get(id)!), () => true, c));
+  const bestRun = bestEfforts(series, runDays, sessionOfWorkout, c);
+  const bestPower = bestCyclingPower(raw, kept, sessionOfWorkout, hr, c);
+  const rhrDaily = [...dailyValues(raw, 'RestingHeartRate')].map(([day, v]) => ({ day, v }));
+  const nightLow = nights.filter((n) => Number.isFinite(n.values.night_hr_low ?? NaN)).map((n) => ({ day: n.day, v: n.values.night_hr_low }));
+  const { timeline: anchors, structures } = buildAnchors(
+    { sessions, workoutsById, me: raw.me, rhr: rhrDaily, nightLow, series, runDays, prelim, best: bestRun, bestPower, firstDay: dataFirst, lastDay: dataLast },
+    (at) => {
+      const out = new Map<number, Structure>();
+      for (const [id, rs] of series) {
+        const day = runDays.get(id)!;
+        const A = at(day);
+        const ses = sessionOfWorkout.get(id);
+        // a work bout is easy below your easy ceiling; without heart rate, in your easy speed domain; without speed,
+        // when the session was rated easy (4 or less)
+        const workIsEasy = (b: { hr: number; kmh: number }) => {
+          if (Number.isFinite(b.hr)) return b.hr < A.easyCeiling.run.value;
+          const d = speedDomain(b.kmh, A, c);
+          if (d) return d === 'easy';
+          if (ses && Number.isFinite(ses.effort)) return ses.effort <= c.structure.workEasyEffortMax;
+          return true;
+        };
+        out.set(id, detectStructure(rs, workoutsById.get(id)!, A.walkRunSplit.value, workIsEasy, c));
+      }
+      return out;
+    },
+    c,
+  );
+  classifySessions(sessions, workoutsById, hr, anchors.at, (id, kmh) => {
+    const rs = series.get(id);
+    if (!rs) return 0;
+    let n = 0;
+    for (const v of rs.smooth) if (v >= kmh) n++;
+    return n;
+  }, c);
+  const latestA = anchors.latest;
+  const refs: Refs = {
+    hrMax: latestA.hrMax.value,
+    hrRest: latestA.hrRest.value,
+    fastKmh: c.zones.speedHardFrac * latestA.cs.value,
+    homeTz,
+    hrMaxNote: latestA.hrMax.detail,
+  };
+  // 4. markers per day
   onStep?.(0.2, 'Reading nights and markers');
-  const nights = buildNights(raw, hr, c);
   const panel: Panel = new Map();
   const put = (d: number, k: string, v: number) => {
     if (!Number.isFinite(v)) return;
@@ -307,7 +361,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
       long: runs.filter((s) => s.cls === 'long').length,
       easy: runs.filter((s) => s.cls === 'easy').length,
       trimp: ss.reduce((a, s) => a + trainingLoad(s), 0),
-      minAbove80: dense.length ? dense.reduce((a, s) => a + (s.minAbove.p80 || 0), 0) : NaN,
+      minAboveEasy: dense.length ? dense.reduce((a, s) => a + (s.minAbove.easyCeil || 0), 0) : NaN,
       nightHr: nightAvg(w, w + 7, 'night_hr'),
       nightResp: nightAvg(w, w + 7, 'night_resp'),
     };
@@ -421,12 +475,14 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     generatedFor: { firstDay: dayToIso(firstDay), lastDay: dayToIso(lastDay), asOf: dayToIso(asOfDay) },
     config: c,
     audit,
-    refs: { hrMax: refs.hrMax, hrMaxNote: refs.hrMaxNote, hrRest: refs.hrRest, fastKmh: refs.fastKmh, homeTz: refs.homeTz ?? '', fastQuantile: c.refs.fastSpeedQuantile, typicalRunMinLast: quantile(sessions.filter((s) => s.cls !== 'other').slice(-1).map((s) => s.typMin), 0.5) },
+    refs: { hrMax: refs.hrMax, hrMaxNote: refs.hrMaxNote, hrRest: refs.hrRest, fastKmh: refs.fastKmh, homeTz: refs.homeTz ?? '', typicalRunMinLast: quantile(sessions.filter((s) => s.cls !== 'other').slice(-1).map((s) => s.typMin), 0.5) },
+    anchors: { latest: anchors.latest, changes: anchors.changes, checkpoints: slimCheckpoints(anchors) },
+    profile: { bodyMassKg: latestValue(raw, 'BodyMass'), vo2max: latestValue(raw, 'VO2Max') },
     sessions,
     earlierSessions,
     available: dataAvailable(raw, kept),
     load: loadSeries([...earlierSessions, ...sessions], lastDay),
-    performance: analyzePerformance(raw, kept, [...earlierSessions, ...sessions], series, structures, refs, c),
+    performance: analyzePerformance(raw, kept, [...earlierSessions, ...sessions], series, structures, refs, anchors.at, anchors.latest, c),
     markers: MARKERS,
     daily,
     evaluation,

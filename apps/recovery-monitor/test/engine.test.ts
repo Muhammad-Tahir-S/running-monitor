@@ -133,3 +133,40 @@ describe('runner: other activities only count once the data shows they matter', 
     expect(a.groupTests!.find((g) => g.group === 'run')!.counts).toBe(true);
   });
 });
+
+describe('engine with a profile: personal anchors and threshold rules', async () => {
+  const xml = synthExport({ me: { dob: '1988-03-01', sex: 'male' }, hardEffort: { minutes: 25, hr: 168 } });
+  const a = await run(xml);
+  it('reads the age at the end of the export', () => {
+    expect(a.generatedFor.asOf).toBe('2026-07-20');
+    expect(a.anchors!.latest.age.value).toBe(38);
+  });
+  it('learns a threshold heart rate', () => {
+    const l = a.anchors!.latest.lthr.run;
+    expect(Number.isFinite(l.value)).toBe(true);
+    expect(l.confidence).not.toBe('default');
+    expect(l.value).toBeGreaterThan(150);
+    expect(l.value).toBeLessThan(168);
+  });
+  it('calls the Saturday sessions hard from time at threshold', () => {
+    const sat = a.sessions.filter((s) => s.groupMin >= 39 && s.cls !== 'other');
+    expect(sat.length).toBeGreaterThan(20);
+    for (const s of sat) {
+      expect(s.cls === 'hard' || s.cls === 'hard+long').toBe(true);
+      expect(s.crit.atThreshold || s.crit.nearThreshold).toBe(true);
+    }
+  });
+  it('keeps an easy run rated 8 easy, as hard by your rating', async () => {
+    let first = true;
+    const rated = synthExport({ me: { dob: '1988-03-01', sex: 'male' }, hardEffort: { minutes: 25, hr: 168 }, ratings: 'all' }).replace(/value="3"\/>/g, (m) => {
+      if (!first) return m;
+      first = false;
+      return 'value="8"/>';
+    });
+    const b = await run(rated);
+    const s = b.sessions.find((x) => x.effort === 8 && x.groupMin < 39)!;
+    expect(s).toBeTruthy();
+    expect(s.hardByRating).toBe(true);
+    expect(s.cls).not.toBe('hard');
+  });
+});

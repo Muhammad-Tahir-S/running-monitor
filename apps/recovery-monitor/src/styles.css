@@ -114,6 +114,9 @@ button {
 .center {
   text-align: center;
 }
+.warn-text {
+  color: var(--warn-text);
+}
 .good-text {
   color: var(--good-text);
 }

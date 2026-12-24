@@ -2,7 +2,7 @@
 // config hash written into the analysis, so results stay traceable.
 import { hashString } from './stats';
 
-export const ENGINE_VERSION = '0.5.0';
+export const ENGINE_VERSION = '0.6.0';
 export const SCHEMA_VERSION = 2;
 
 export const defaultConfig = {
@@ -11,29 +11,66 @@ export const defaultConfig = {
     minRunMin: 10, // a session counts as a run with at least this many running minutes
     eveningHour: 15, // local start hour from which a session counts as evening
   },
-  refs: {
-    hrMaxRank: 2, // HRmax = the Nth-highest session peak (2 = second highest, robust to one spike)
-    fastSpeedQuantile: 0.9, // fast-running threshold = this quantile of moving GPS speeds
-    movingSpeedMs: 1.0, // seconds at or above this speed count as moving
-    fastBoutSec: 20, // minimum bout length for fast minutes
-    typicalWindowDays: 90, // typical run length = median over this many previous days
-    typicalMinSessions: 5,
-  },
   classify: {
-    sustainedHrFrac: 0.8, // hard (sustained): main running HR >= 80% of HRmax ...
-    sustainedMinMin: 15, // ... over at least 15 minutes
-    repeatedPeakFrac: 0.88, // hard (repeated): peak HR >= 88% of HRmax ...
-    repeatedFastMin: 3, // ... and at least 3 fast minutes
+    // hard (METHOD §3): at or above your threshold heart rate (or 0.97 × critical speed) for hardAtLtMin minutes, or
+    // at or above hardNearLtFrac × LTHR for hardNearLtMin minutes, or rated effortHard+ unless heart rate contradicts it
+    hardAtLtMin: 10,
+    hardNearLtMin: 20,
+    hardNearLtFrac: 0.95,
+    effortHard: 7, // Apple workout effort score >= 7 of 10 (your own rating wins over Apple's estimate) ...
+    effortContradictMin: 5, // ... unless dense heart rate shows fewer than 5 minutes above your easy ceiling: "hard (by your rating)"
     longRel: 1.33, // long: >= 1.33 x typical run time or distance ...
     longMinMin: 45, // ... and at least 45 min
     longMinKm: 6, // ... or 6 km
     longAbsMin: 75, // any run of 75 min or more is long
-    // all workout types (sessions are judged within their activity group, see activity.ts)
-    intensityFrac: 0.85, // hard (intensity): at least intensityMin minutes at >= 85% of HRmax ...
-    intensityMin: 10, // ... (needs per-second heart rate; catches intervals, HIIT, circuits, sports)
-    effortHard: 7, // hard (effort): Apple workout effort score >= 7 of 10 (your own rating wins over Apple's estimate)
     longAbsMinByGroup: { walk: 180, cycle: 150, swim: 60, cardio: 90 } as Record<string, number>, // absolute "long" for other groups
     longMinKmByGroup: { walk: 10, cycle: 30, swim: 2, cardio: 8 } as Record<string, number>, // distance floor for other groups
+    typicalWindowDays: 90, // typical session length = median over this many previous days ...
+    typicalMinSessions: 5, // ... of at least this many sessions (else all earlier sessions)
+  },
+  anchors: {
+    // personal anchors (METHOD §2), re-estimated at every month end from trailing windows
+    checkpoint: 'month',
+    hrMaxDays: 730, // HRmax: 2nd-highest validated peak of the last 24 months ...
+    hrMaxRank: 2,
+    spikeAvgFrac: 0.75, // a workout maximum counts only if the workout average is at least 75% of it
+    tanakaA: 208, // age prior: 208 − 0.7 × age (Tanaka 2001) ...
+    tanakaB: 0.7,
+    priorLowBpm: 10, // ... observed below prior − 10: never went hard, use the prior
+    priorHighBpm: 25, // ... observed above prior + 25: possible artefact, use the 3rd-highest
+    agreeBpm: 3, // high confidence when 3+ candidates agree within 3 bpm
+    defaultHrMax: 190,
+    maxGapSec: 30, // per-second heart-rate windows: no gap longer than 30 s
+    restDays: 60, // resting HR: median of Apple's resting HR over the last 60 days ...
+    minRestValues: 10,
+    restFromSleepBpm: 4, // ... else the sleeping-HR floor + 4 bpm ...
+    defaultRest: 60, // ... else 60
+    thresholdDays: 180, // LTHR, critical speed, threshold power: last 180 days ...
+    thresholdFallbackDays: 365, // ... else 365 with lower confidence
+    friel20Frac: 0.95, // LTHR ≈ 0.95 × best 20-min HR of a near-maximal effort (Friel)
+    nearMaxFrac: 0.85, // near-maximal: mean ≥ 0.85 × HRmax, or rated ≥ effortHard
+    effortHard: 7,
+    effort30Min: 30, // 30–60 min continuous hard efforts: LTHR ≈ mean HR of the last 20 min
+    effort60Min: 60,
+    lthrFallbackFrac: 0.88, // no qualifying effort: 0.88 × HRmax, low confidence
+    crossMinRated: 5, // ratings cross-check needs 5 rated sessions on each side
+    crossEasyRated: 4,
+    crossEasyP: 0.75,
+    easyCeilFrac: 0.89, // easy ceiling = 0.89 × LTHR (top of Friel's zone 2)
+    csWindowsMin: [3, 6, 12], // critical speed: distance = CS·t + D′ over the best 3, 6 and 12 min
+    csMinSteadyRuns: 6, // fallback: speed at LTHR from steady runs
+    easyDays: 90, // easy speed per structure: last 90 days ...
+    easyFallbackDays: 180, // ... else 180 ...
+    easyMinSessions: 6, // ... from at least 6 runs
+    easyTimeFrac: 0.8, // runs below the easy ceiling for 80% of their heart-rate seconds
+    changePct: 0.05, // a change of more than 5% or 5 bpm between checkpoints is shown with its date
+    changeBpm: 5,
+  },
+  zones: {
+    runPctLthr: [0.85, 0.9, 0.95, 1.0], // Friel running zones: Z1 < 85% LTHR, Z2 85–89, Z3 90–94, Z4 95–99, Z5 ≥ 100
+    cyclePctLthr: [0.81, 0.9, 0.94, 1.0], // Friel cycling: Z1 < 81%, Z2 81–89, Z3 90–93, Z4 94–99, Z5 ≥ 100 (checked against TrainingPeaks, Friel's quick guide, Dec 2026)
+    speedEasyFrac: 0.8, // running speed domains: easy < 0.80 × CS ...
+    speedHardFrac: 0.97, // ... hard ≥ 0.97 × CS
   },
   nights: {
     sessionGapMin: 90,
@@ -107,14 +144,13 @@ export const defaultConfig = {
     halfMatch: 0.15, // ... and outputs within 15% of each other (Couzens: steady sessions only)
     durabilityMin: 40, // durability (decoupling trend) uses steady runs of 40 minutes or more
     runWalkSpeedGap: 0.25, // watch steps: each run step at least 25% faster than the walk after it
-    zonePct: [0.6, 0.7, 0.8, 0.9], // heart-rate zone edges as fractions of personal max HR
     maxSplits: 60,
     traceMax: 120,
     recordMeters: [100, 200, 400, 800, 1000, 1609.344, 3000, 5000, 10000],
     gpsMinEffortM: 400, // efforts shorter than this need Apple's speed samples, not GPS
     sustainedFromM: 200, // efforts of 200 m or more need every second at or above ...
     recordMinKmh: 5, // ... max(your walk/run split, 5 km/h): no walking inside a record, slow joggers still get records
-    windowMin: [1, 2, 5, 10, 20, 30, 45, 60], // best mean speed and power windows (fatigue curve)
+    windowMin: [1, 2, 3, 5, 6, 10, 12, 20, 30, 45, 60], // best mean speed and power windows (fatigue curve; 3, 6, 12 for critical speed)
     peerDays: 120, // the latest run is compared with runs of the same structure and class in the last 120 days ...
     peerDurationTol: 0.3, // ... within 30% of its length
   },
@@ -139,7 +175,7 @@ export const defaultConfig = {
     shortMaxMin: 2, // interval rep length: short < 2 min, long > 8 min, medium between
     longMinMin: 8,
     roundMin: 0.5, // run–walk pattern rounded to the nearest 0.5 min
-    interimEasyHrFrac: 0.8, // until threshold anchors exist: a work bout is easy below 80% of HRmax
+    workEasyEffortMax: 4, // a work bout with neither heart rate nor speed is easy when the session was rated 4 or less
     split: {
       // personal walk/run split speed: the low point between the walking and running peaks of your speeds
       windowDays: 180,

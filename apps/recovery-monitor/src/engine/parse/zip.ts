@@ -110,6 +110,7 @@ export async function parseExport(
   report('done');
   return {
     sources: r.sources,
+    me: r.me,
     records: r.records,
     hrv: r.hrv,
     sleep: r.sleep,

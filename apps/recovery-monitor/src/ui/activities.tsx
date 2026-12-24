@@ -212,6 +212,10 @@ function MiniBars({ values }: { values: number[] }) {
 function Detail({ a, g, ps, now, span, recent, before }: { a: Analysis; g: ActivityGroup; ps: Part[]; now: number; span: Span; recent: (ps: Part[]) => Part[]; before: (ps: Part[]) => Part[] }) {
   const asOf = a.generatedFor.asOf;
   const hrMax = Number(a.refs.hrMax);
+  // minutes above your easy ceiling for this activity (older analyses: 80% of max HR)
+  const sportOf = g === 'run' ? 'run' : g === 'cycle' ? 'cycle' : 'other';
+  const highLine = a.anchors ? a.anchors.latest.easyCeiling[sportOf].value : 0.8 * hrMax;
+  const highName = a.anchors ? 'Above easy' : 'At 80%+ max HR';
   const r = recent(ps),
     b = before(ps);
   const dist = DISTANCE.includes(g) && r.some((p) => Number.isFinite(p.km) && p.km > 0);
@@ -229,7 +233,7 @@ function Detail({ a, g, ps, now, span, recent, before }: { a: Analysis; g: Activ
       hr: weighted(xs, 'hrAvg'),
       effort: weighted(xs, 'effort'),
       // from workouts with second-by-second heart rate only, so a lower bound when some lack it
-      high: xs.reduce((s, p) => s + secAbove(p.hrHist, 0.8 * hrMax), 0) / 60 / weeks,
+      high: xs.reduce((s, p) => s + secAbove(p.hrHist, highLine), 0) / 60 / weeks,
       coverage: min ? covered / min : 0,
       n: xs.length,
     };
@@ -261,7 +265,7 @@ function Detail({ a, g, ps, now, span, recent, before }: { a: Analysis; g: Activ
         }
       : hasHist
         ? {
-            label: 'At 80%+ max HR',
+            label: highName,
             value: String(Math.round(now12.high)),
             unit: 'min/wk',
             note: now12.coverage < 0.9 ? `from the ${Math.round(now12.coverage * 100)}% of time with second-by-second HR` : vs(prev12.high, 0, ' min'),
@@ -287,7 +291,7 @@ function Detail({ a, g, ps, now, span, recent, before }: { a: Analysis; g: Activ
       min: xs.reduce((s, p) => s + p.min, 0),
       n: new Set(xs.map((p) => p.session.id)).size,
       km: xs.reduce((s, p) => s + (Number.isFinite(p.km) ? p.km : 0), 0),
-      high: xs.reduce((s, p) => s + secAbove(p.hrHist, 0.8 * hrMax), 0) / 60,
+      high: xs.reduce((s, p) => s + secAbove(p.hrHist, highLine), 0) / 60,
     };
   });
   const st = loadStatus(a, g);
@@ -323,7 +327,7 @@ function Detail({ a, g, ps, now, span, recent, before }: { a: Analysis; g: Activ
           data={wk.map((x) => ({
             x: String(x.w),
             value: x.min,
-            sub: `${plural(x.n, 'session')}${dist && x.km ? ` · ${fixed(x.km, 1)} km` : ''}${!dist && x.high ? ` · ${Math.round(x.high)} min at 80%+ max HR` : ''}`,
+            sub: `${plural(x.n, 'session')}${dist && x.km ? ` · ${fixed(x.km, 1)} km` : ''}${!dist && x.high ? ` · ${Math.round(x.high)} min ${a.anchors ? 'above easy' : 'at 80%+ max HR'}` : ''}`,
           }))}
           unit="minutes per week"
           xTickFmt={tick}

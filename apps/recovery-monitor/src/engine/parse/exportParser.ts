@@ -3,7 +3,7 @@
 import { SaxesParser } from 'saxes';
 import { parseAppleDate } from '../time';
 import { Hasher } from '../stats';
-import type { HrvSeries, RawData, RawWorkout, Series, SleepSeries, SourceInfo } from '../types';
+import type { HrvSeries, Profile, RawData, RawWorkout, Series, SleepSeries, SourceInfo } from '../types';
 
 export const KEPT_TYPES = [
   'HeartRate',
@@ -24,13 +24,19 @@ export const KEPT_TYPES = [
   'RunningVerticalOscillation',
   'RunningStrideLength',
   'BodyMass',
+  // cycling power and speed: structure and threshold power for cycling
+  'CyclingPower',
+  'CyclingSpeed',
 ];
+/** category records kept with their value string (like sleep stages) */
+export const KEPT_CATEGORIES = ['MenstrualFlow'];
 
 /** Convert a value to the unit the engine uses for its type (km/h, kg, m, cm, ms). */
 export function toStandardUnit(type: string, v: number, unit: string | undefined): number {
   if (!Number.isFinite(v) || !unit) return v;
   switch (type) {
     case 'RunningSpeed':
+    case 'CyclingSpeed':
       return unit === 'mi/hr' ? v * 1.609344 : unit === 'm/s' ? v * 3.6 : v;
     case 'BodyMass':
       return unit === 'lb' ? v * 0.45359237 : unit === 'g' ? v / 1000 : v;
@@ -107,6 +113,7 @@ export class ExportXmlParser {
   private sources: SourceInfo[] = [];
   private sourceIdx = new Map<string, number>();
   records: Record<string, Series> = {};
+  me: Profile = { dob: null, sex: null };
   hrv: HrvSeries = { ...emptySeries(), rmssd: [], sdnnBeats: [], nBeats: [] };
   sleep: SleepSeries = { ...emptySeries(), stage: [], tz: [] };
   workouts: RawWorkout[] = [];
@@ -125,6 +132,7 @@ export class ExportXmlParser {
 
   constructor() {
     for (const k of KEPT_TYPES) this.records[k] = emptySeries();
+    for (const k of KEPT_CATEGORIES) this.records[k] = { ...emptySeries(), cat: [] };
     this.sax.on('opentag', (tag) => this.open(tag.name, tag.attributes as Record<string, string>));
     this.sax.on('closetag', (tag) => this.close(tag.name));
     this.sax.on('error', (e) => {
@@ -159,6 +167,16 @@ export class ExportXmlParser {
     }
     if (name === 'ExportDate') {
       this.exportDate = a.value ?? null;
+      return;
+    }
+    if (name === 'Me') {
+      const dob = a.HKCharacteristicTypeIdentifierDateOfBirth ?? '';
+      const sex = a.HKCharacteristicTypeIdentifierBiologicalSex ?? '';
+      this.me = {
+        dob: /^\d{4}-\d{2}-\d{2}$/.test(dob) ? dob : null,
+        sex: sex === 'HKBiologicalSexMale' ? 'male' : sex === 'HKBiologicalSexFemale' ? 'female' : sex === 'HKBiologicalSexOther' ? 'other' : null,
+      };
+      this.hasher.addString(`me|${this.me.dob}|${this.me.sex}`);
       return;
     }
     if (name === 'Record') {
@@ -319,6 +337,11 @@ export class ExportXmlParser {
       } else {
         const s = this.records[r.type];
         s.t.push(r.t); s.t2.push(r.t2); s.v.push(r.v); s.off.push(r.off); s.src.push(r.src);
+        if (s.cat) {
+          const c = r.value.replace(/^HKCategoryValue[A-Z][a-zA-Z]*?(?=[A-Z][a-z]*$)/, '');
+          s.cat.push(c);
+          this.hasher.addString(c);
+        }
         this.hasher.addNumber(r.t);
         this.hasher.addNumber(r.v);
       }
@@ -337,12 +360,13 @@ export class ExportXmlParser {
     }
   }
 
-  result(): Omit<RawData, 'routes' | 'audit' | 'fingerprint'> & {
+  result(): Omit<RawData, 'routes' | 'audit' | 'fingerprint' | 'me'> & { me: Profile } & {
     counts: RawData['audit']['recordCountsByTypeMonth'];
     devices: RawData['audit']['devicesByMonth'];
   } {
     return {
       sources: this.sources,
+      me: this.me,
       records: this.records,
       hrv: this.hrv,
       sleep: this.sleep,

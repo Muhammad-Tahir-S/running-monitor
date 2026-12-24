@@ -7,6 +7,8 @@ import type { Refs } from './sessions';
 import { lowerBound, trainingLoad } from './sessions';
 import { meanWhere, sorted, type RunSeries } from './runseries';
 import { familyKey, roundTo, type Structure } from './structure';
+import type { Anchors } from './anchors';
+import { hrZoneEdges } from './zones';
 import { dayToIso, localDay, monthKey, weekStart } from './time';
 import { mean, median, sd } from './stats';
 
@@ -56,7 +58,7 @@ export interface RunPerf {
   gctMs: number;
   voCm: number;
   strideM: number;
-  zonesSec: number[]; // seconds below 60, 60–70, 70–80, 80–90, 90+ % of max HR
+  zonesSec: number[]; // seconds in Friel's five zones from the LTHR of the run's month
   splits: { km: number; sec: number; hr: number }[];
   trace: { min: number[]; hr: (number | null)[]; paceSecKm: (number | null)[]; power: (number | null)[] };
   bestSec: Record<string, number>; // record distance (m) -> fastest time inside this run
@@ -86,7 +88,11 @@ export interface Performance {
   months: VolumeRow[];
   trends: TrendRow[];
   latest: Comparison | null;
-  zonesPct: number[]; // the % of max HR edges used for zones
+  /** bpm edges of the five zones from the latest running LTHR (Friel) */
+  zoneEdgesLatest: number[];
+  zoneBasis: 'lthr' | 'lthr-estimated';
+  /** older analyses: the % of max HR edges */
+  zonesPct?: number[];
 }
 
 export interface FatigueFit {
@@ -263,6 +269,8 @@ export function analyzePerformance(
   series: Map<number, RunSeries>,
   structures: Map<number, Structure>,
   refs: Refs,
+  anchorsAt: (day: number) => Anchors,
+  latestAnchors: Anchors,
   c: Config,
 ): Performance {
   const p = c.performance;
@@ -271,7 +279,7 @@ export function analyzePerformance(
   const okSpeed = (v: number) => v >= 0 && v <= p.maxKmh;
   const sessionOf = new Map<number, Session>();
   for (const s of sessions) for (const id of s.workoutIds) sessionOf.set(id, s);
-  const edges = p.zonePct.map((f) => f * refs.hrMax);
+  void refs;
 
   const runs: RunPerf[] = [];
   for (const w of workouts) {
@@ -328,7 +336,8 @@ export function analyzePerformance(
       runKmh = has ? meanWhere(speed, (i) => mask[i] === 1 && moving(i)) : mean(work.map((x) => x.kmh));
       runHr = meanWhere(hrG, (i) => mask[i] === 1);
     }
-    // zones by % of personal max HR
+    // zones from the threshold heart rate of the run's month (Friel)
+    const edges = hrZoneEdges(anchorsAt(s.day), 'run', c);
     const zonesSec = new Array(edges.length + 1).fill(0);
     for (let i = 0; i < L; i++) if (Number.isFinite(hrG[i])) {
       let z = 0;
@@ -545,7 +554,8 @@ export function analyzePerformance(
     };
   }
 
-  return { runs, records, peakSpeed, mmp, fatigue, weeks, months, trends, latest, zonesPct: p.zonePct };
+  const lr = latestAnchors.lthr.run;
+  return { runs, records, peakSpeed, mmp, fatigue, weeks, months, trends, latest, zoneEdgesLatest: hrZoneEdges(latestAnchors, 'run', c), zoneBasis: lr.confidence === 'low' || lr.confidence === 'default' ? 'lthr-estimated' : 'lthr' };
 }
 
 /** Training load by day: the last 7 days' TRIMP (acute) and the weekly average of the last 28 days (chronic).

@@ -129,3 +129,31 @@ export function buildRunSeries(raw: RawData, workouts: RawWorkout[], hr: HrSampl
   }
   return out;
 }
+
+/** Best mean over a window of `sec` seconds and where it starts; NaN seconds count as 0 (`zeroGaps`) or are skipped. */
+export function bestWindowAt(g: Float64Array, sec: number, zeroGaps: boolean, minCover = 0.8): { value: number; start: number } {
+  if (g.length < sec) return { value: NaN, start: -1 };
+  let s = 0, n = 0, best = NaN, start = -1;
+  for (let i = 0; i < g.length; i++) {
+    const x = g[i];
+    if (Number.isFinite(x)) {
+      s += x;
+      n++;
+    }
+    if (i >= sec) {
+      const y = g[i - sec];
+      if (Number.isFinite(y)) {
+        s -= y;
+        n--;
+      }
+    }
+    if (i >= sec - 1 && n >= minCover * sec) {
+      const m = zeroGaps ? s / sec : s / n;
+      if (!(m <= best)) {
+        best = m;
+        start = i - sec + 1;
+      }
+    }
+  }
+  return { value: best, start };
+}

@@ -1,4 +1,5 @@
 // Data: updating, account, appearance, export, what was in the export, how it works, glossary, reproducibility.
+import { ProfileCard } from './profile';
 import { useEffect, useState } from 'react';
 import type { Analysis } from '../engine/types';
 import { MARKERS } from '../engine/markers';
@@ -57,6 +58,9 @@ export function YourData(props: {
           </button>
         </div>
       </section>
+
+      <h3 className="section-h">Profile and zones</h3>
+      <ProfileCard a={a} today={props.today} />
 
       <h3 className="section-h">Account</h3>
       <section className="card flush">
@@ -224,7 +228,9 @@ export function HowItWorks({ a }: { a: Analysis }) {
   const steps: [string, string, JSX.Element][] = [
     ['read', 'Read', <>The export is streamed in your browser. Kept: heart rate, HRV, sleep stages, breathing rate, wrist temperature, blood oxygen, resting and walking heart rate, workouts and running GPS routes.</>],
     ['clean', 'Clean', <>Duplicate workouts from other apps are dropped when they overlap a watch workout by half or more. Days away from your home time zone (plus {c.exclusions.travelPadDays} days) and possible-illness nights (wrist temperature +{c.exclusions.illnessTempC} °C with another marker up, plus {c.exclusions.illnessPadDays} days) are left out of baselines.</>],
-    ['sessions', 'Sessions', <>Workouts less than {c.sessions.mergeGapMin} min apart are one session. Max heart rate = your {c.refs.hrMaxRank === 2 ? 'second' : String(c.refs.hrMaxRank)}-highest session peak. Fast = the {Math.round(c.refs.fastSpeedQuantile * 100)}th percentile of your moving GPS speed. Usual run = median of your runs in the previous {c.refs.typicalWindowDays} days. Shown in Performance › Log.</>],
+    ['sessions', 'Sessions', c.anchors
+      ? <>Workouts less than {c.sessions.mergeGapMin} min apart are one session. Each session is judged against your anchors of that month (Data › Your data › Profile and zones): max heart rate = the {c.anchors.hrMaxRank === 2 ? 'second' : String(c.anchors.hrMaxRank)}-highest validated peak of the last {Math.round(c.anchors.hrMaxDays / 365)} years, checked against {c.anchors.tanakaA} − {c.anchors.tanakaB} × age; resting = Apple's resting heart rate over {c.anchors.restDays} days; threshold heart rate (LTHR) from your hardest 20–60 minute efforts of the last {c.anchors.thresholdDays} days ({c.anchors.thresholdFallbackDays} if none), else {Math.round(c.anchors.lthrFallbackFrac * 100)}% of max; easy ceiling = {Math.round(c.anchors.easyCeilFrac * 100)}% of LTHR. Hard: {c.classify.hardAtLtMin}+ min at or above LTHR (or {Math.round(c.zones.speedHardFrac * 100)}% of critical speed), or {c.classify.hardNearLtMin}+ min at {Math.round(c.classify.hardNearLtFrac * 100)}% of LTHR, or effort {c.classify.effortHard}+ unless heart rate stayed easy (fewer than {c.classify.effortContradictMin} min above the easy ceiling: "hard by your rating"). Usual length = median of the previous {c.classify.typicalWindowDays} days. Shown in Performance › Log.</>
+      : <>Workouts less than {c.sessions.mergeGapMin} min apart are one session. Max heart rate = your {c.refs.hrMaxRank === 2 ? 'second' : String(c.refs.hrMaxRank)}-highest session peak. Fast = the {Math.round(c.refs.fastSpeedQuantile * 100)}th percentile of your moving GPS speed. Usual run = median of your runs in the previous {c.refs.typicalWindowDays} days. Shown in Performance › Log.</>],
     ['nights', 'Nights', <>Watch sleep records within {c.nights.sessionGapMin} min are one night (at least {c.nights.minAsleepH} h asleep). Sleeping heart rate uses only samples inside asleep intervals (at least {c.nights.minHrSamples}). HRV RMSSD is rebuilt from the beat times inside Apple's HRV readings.</>],
     ['baseline', 'Your usual and its variation', <>Each value is compared with the median of the previous {e.baselineDays} clean days (extended to {e.baselineExtendDays} if fewer than {e.baselineMinValues} values). Clean = at least {e.noiseCleanDays} days after any demanding session and not excluded. Usual variation = SD of deviations on clean days; the normal range is ± half of that.</>],
     ['curves', 'Response curves', <>For each hard, hard + long, long and easy session: the change on days {e.kMin} to {e.kMax}, averaged across sessions, with 95% ranges from {e.bootstrapReps} bootstrap resamples (fixed seed {e.seed}). Shown in Recovery › Markers.</>],

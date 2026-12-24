@@ -1,4 +1,5 @@
 // Command-line runner: node/tsx cli/analyze.ts <export.zip|export.xml> [--plan plan.json] [--out dir] [--config config.json]
+//   [--only-group <group>]: dev flag, keeps only workouts of one activity group (e.g. cycle) to simulate a one-sport user
 import { createReadStream, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -6,6 +7,7 @@ import { parseExport } from '../src/engine/parse/zip';
 import { analyze } from '../src/engine/analyze';
 import { defaultConfig } from '../src/engine/config';
 import { renderReport } from '../src/engine/report';
+import { groupOf } from '../src/engine/activity';
 
 const args = process.argv.slice(2);
 const opt = (k: string) => {
@@ -40,6 +42,8 @@ const raw = await parseExport(chunks(), {
   onProgress: (p) => process.stderr.write(`\r${p.phase} ${(p.bytesIn / 1e6).toFixed(0)}/${(total / 1e6).toFixed(0)} MB`),
 });
 process.stderr.write(`\nparsed in ${((Date.now() - t0) / 1000).toFixed(1)} s\n`);
+const only = opt('--only-group');
+if (only) raw.workouts = raw.workouts.filter((w) => groupOf(w.type) === only);
 const t1 = Date.now();
 const a = analyze(raw, config, plan);
 process.stderr.write(`analysed in ${((Date.now() - t1) / 1000).toFixed(1)} s\n`);

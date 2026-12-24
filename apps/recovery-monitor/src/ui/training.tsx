@@ -267,16 +267,31 @@ const CLASSES = ['all', 'hard', 'hard+long', 'long', 'easy', 'nodata', 'other'] 
 type ClassFilter = (typeof CLASSES)[number];
 const CLASS_FILTER_LABEL: Record<ClassFilter, string> = { all: 'All training', hard: 'Hard', 'hard+long': 'Hard + long', long: 'Long', easy: 'Easy', nodata: 'No HR data', other: 'Not training' };
 
+type AnyCrit = Session['crit'] & { sustained?: boolean; intensity?: boolean; repeated?: boolean };
 const why = (s: Session) =>
   [
-    s.crit.sustained && 'sustained high HR',
-    s.crit.intensity && '10+ min at 85%+ of max HR',
-    s.crit.effort && `effort ${s.effort}`,
-    s.crit.repeated && 'repeated fast running',
+    (s.crit as AnyCrit).atThreshold && `${fixed(s.minAbove.lt100 ?? 0, 0)} min at or above your threshold HR`,
+    (s.crit as AnyCrit).nearThreshold && `${fixed(s.minAbove.lt95 ?? 0, 0)} min near your threshold HR`,
+    s.crit.effort && !s.crit.effortContradicted && `effort ${s.effort}`,
+    s.crit.effortContradicted && `rated ${s.effort}, heart rate stayed easy`,
+    (s.crit as AnyCrit).sustained && 'sustained high HR',
+    (s.crit as AnyCrit).intensity && '10+ min at 85%+ of max HR',
+    (s.crit as AnyCrit).repeated && 'repeated fast running',
     s.crit.longByTime && `≥1.33× usual time (${fixed(s.typMin, 0)} min)`,
     s.crit.longByDist && `≥1.33× usual distance (${fixed(s.typKm, 1)} km)`,
     s.crit.longAbs && 'long absolute time',
   ].filter(Boolean) as string[];
+
+/** How sessions are classified, from the analysis's own config and anchors. */
+function ClassifyText({ a }: { a: Analysis }) {
+  const k = (a.config as { classify: { hardAtLtMin: number; hardNearLtMin: number; hardNearLtFrac: number; effortHard: number; effortContradictMin: number; longRel: number; longMinMin: number; longAbsMin: number } }).classify;
+  const A = a.anchors!.latest;
+  return (
+    <>
+      Each workout is judged against your own thresholds, learned from your data each month (Data › Your data › Profile and zones). Hard: {k.hardAtLtMin}+ minutes at or above your threshold heart rate (LTHR, now {Math.round(A.lthr.run.value)} bpm for running), or at or above {Math.round(0.97 * 100)}% of your critical speed, or {k.hardNearLtMin}+ minutes at or above {Math.round(k.hardNearLtFrac * 100)}% of LTHR. An effort rating of {k.effortHard}+ also counts, unless per-second heart rate shows fewer than {k.effortContradictMin} minutes above your easy ceiling ({Math.round(A.easyCeiling.run.value)} bpm): then it is shown as "hard (by your rating)" and the session stays easy. Long: {k.longRel} × your usual time or distance for that activity (and at least {k.longMinMin} min), or a long absolute time (runs: {k.longAbsMin} min). Walks are not training unless they are hard or long; yoga, Pilates and stretching never are. An activity only counts toward recovery once it has been shown to move your markers, or while no marker is dependable (see Recovery › Easy days).
+    </>
+  );
+}
 
 export function Log({ a }: { a: Analysis }) {
   const wide = useMedia('(min-width: 760px)');
@@ -318,7 +333,7 @@ export function Log({ a }: { a: Analysis }) {
         )}
         <Disclosure summary="How sessions are classified">
           <p className="foot">
-            Each workout is judged within its own activity (runs against runs, lifting against lifting). Hard: main-part heart rate at or above 80% of max for 15+ minutes, or 10+ minutes at 85% or more, or an effort score of 7+, or (runs) a peak at or above 88% of max with 3+ minutes faster than {fixed(a.refs.fastKmh, 1)} km/h. Long: 1.33 × your usual time or distance for that activity (and at least 45 min), or a long absolute time (runs: 75 min). Walks are not training unless they are hard or long; yoga, Pilates and stretching never are. An activity only counts toward recovery once it has been shown to move your markers, or while no marker is dependable (see Recovery › Easy days). {tidy(`max heart rate used: ${a.refs.hrMax} bpm (${a.refs.hrMaxNote})`)}.
+            {a.anchors ? <ClassifyText a={a} /> : <>Each workout is judged within its own activity (runs against runs, lifting against lifting). Hard: main-part heart rate at or above 80% of max for 15+ minutes, or 10+ minutes at 85% or more, or an effort score of 7+, or (runs) a peak at or above 88% of max with 3+ minutes faster than {fixed(a.refs.fastKmh, 1)} km/h. Long: 1.33 × your usual time or distance for that activity (and at least 45 min), or a long absolute time (runs: 75 min). Walks are not training unless they are hard or long; yoga, Pilates and stretching never are. An activity only counts toward recovery once it has been shown to move your markers, or while no marker is dependable (see Recovery › Easy days). {tidy(`max heart rate used: ${a.refs.hrMax} bpm (${a.refs.hrMaxNote})`)}.</>}
           </p>
         </Disclosure>
       </section>
@@ -345,6 +360,7 @@ export function Log({ a }: { a: Analysis }) {
                     <td>{fmtDate(s.date, asOf)}</td>
                     <td>
                       <ClassTag cls={s.cls} />
+                      {s.hardByRating && <Chip tone="neutral">Rated hard, heart rate stayed easy</Chip>}
                     </td>
                     <td>{s.cls === 'other' ? s.types.join(' + ') : GROUP_NAME[s.group] ?? s.group}</td>
                     <td className="num">{fixed(s.cls === 'other' ? s.totalMin : s.groupMin, 0)} min</td>
@@ -371,6 +387,7 @@ export function Log({ a }: { a: Analysis }) {
                 <div className="rowline between">
                   <span className="rowline">
                     <b>{fmtDate(s.date, asOf)}</b> <ClassTag cls={s.cls} label={s.cls === 'other' ? s.types.join(' + ') : `${CLASS_NAME[s.cls]} · ${GROUP_NAME[s.group]?.toLowerCase() ?? s.group}`} />
+                    {s.hardByRating && <Chip tone="neutral">Rated hard, heart rate stayed easy</Chip>}
                   </span>
                   <span className="num">
                     {fixed(s.cls === 'other' ? s.totalMin : s.groupMin, 0)} min{s.groupKm && s.cls !== 'other' ? ` · ${fixed(s.groupKm, 2)} km` : ''}

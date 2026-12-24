@@ -674,10 +674,15 @@ export function Trends({ a }: { a: Analysis }) {
       <section className="card">
         <div className="card-head">
           <h3>Weekly training load</h3>
-          <p className="sub">Every workout except yoga and stretching: minutes weighted by how high heart rate sits between resting ({String(a.refs.hrRest)}) and max ({String(a.refs.hrMax)} bpm). Today's "Load, 7 days" uses the same measure.</p>
+          <p className="sub">
+            Every workout except yoga and stretching: minutes weighted by how high heart rate sits between resting and max. Today's "Load, 7 days" uses the same measure.{' '}
+            {a.anchors
+              ? `Each session uses the anchors of its own month; now resting ${Math.round(a.anchors.latest.hrRest.value)} bpm (${a.anchors.latest.hrRest.detail}) and max ${Math.round(a.anchors.latest.hrMax.value)} bpm (${a.anchors.latest.hrMax.detail}).`
+              : `Resting ${String(a.refs.hrRest)}, max ${String(a.refs.hrMax)} bpm.`}
+          </p>
         </div>
         <Bars
-          data={wk.map((w) => ({ x: String(w.week), value: Number(w.trimp), sub: `${fixed(w.minAbove80, 0)} min above 80% of max HR` }))}
+          data={wk.map((w) => ({ x: String(w.week), value: Number(w.trimp), sub: w.minAboveEasy !== undefined ? `${fixed(w.minAboveEasy, 0)} min above your easy ceiling` : `${fixed(w.minAbove80, 0)} min above 80% of max HR` }))}
           unit="load (TRIMP) per week"
           xTickFmt={weekTick}
           xTipFmt={(x) => `Week of ${fmtDate(x, asOf, { weekday: false })}`}

@@ -22,6 +22,13 @@ export interface Series {
   v: number[]; // numeric value (NaN for category records)
   off: number[]; // UTC offset (min) written in the timestamp
   src: number[]; // index into RawData.sources
+  cat?: string[]; // category records (e.g. MenstrualFlow): the value without Apple's prefix
+}
+
+/** From the export's <Me> element. */
+export interface Profile {
+  dob: string | null; // YYYY-MM-DD
+  sex: 'male' | 'female' | 'other' | null;
 }
 
 export interface HrvSeries extends Series {
@@ -90,6 +97,8 @@ export interface SourceInfo {
 
 export interface RawData {
   sources: SourceInfo[];
+  /** date of birth and biological sex from <Me>; absent in raw data cached by older versions */
+  me?: Profile;
   records: Record<string, Series>;
   hrv: HrvSeries;
   sleep: SleepSeries;
@@ -133,21 +142,27 @@ export interface Session {
   runKm: number;
   runHrAvg: number; // duration-weighted over running workouts
   mainHrAvg: number; // HR avg of the longest running workout (other groups: the longest workout of the group with HR)
-  /** minutes of that main workout: the "sustained" rule needs it at high heart rate for long enough */
+  /** minutes of that main workout (the averaged-heart-rate threshold rules need it long enough) */
   mainMin: number;
+  mainWorkoutId?: number;
   runHrMax: number;
   fastMin: number;
   best60Kmh: number;
   medMovingKmh: number;
   trimp: number;
   trimpSource: 'samples' | 'mixed' | 'workout-average' | 'none';
-  minAbove: Record<string, number>; // minutes above HR thresholds (dense HR only)
+  /** minutes at or above the easy ceiling, 0.95 × LTHR and LTHR (dense HR), and at or above 0.97 × critical speed */
+  minAbove: Record<string, number>;
   hrMode: 'dense' | 'averaged' | 'none';
   tempC: number;
   humidity: number;
   typMin: number;
   typKm: number;
-  crit: { sustained: boolean; repeated: boolean; intensity: boolean; effort: boolean; longByTime: boolean; longByDist: boolean; longAbs: boolean };
+  crit: { atThreshold: boolean; nearThreshold: boolean; effort: boolean; effortContradicted: boolean; longByTime: boolean; longByDist: boolean; longAbs: boolean };
+  /** rated 7+ but heart rate stayed easy: "hard (by your rating)"; the class stays easy or long */
+  hardByRating?: boolean;
+  /** the anchors checkpoint (month end) used for this session */
+  anchorsAsOf?: string;
   /** one entry per workout in the session, for checking plan targets */
   parts: SessionPart[];
   cls: SessionClass;
@@ -168,6 +183,11 @@ export interface SessionPart {
   trimp: number;
   /** seconds spent at each heart rate, from per-second samples: [first bpm, s, s, …]; empty if not recorded */
   hrHist: number[];
+  watch?: boolean; // recorded by the watch
+  dense?: boolean; // ≥ 4 instantaneous heart-rate samples per minute
+  hr30Max?: number; // highest 30-s mean heart rate (dense only)
+  hr20Best?: number; // best 20-min mean heart rate (dense, ≥ 90% coverage, no gap > 30 s)
+  last20?: number; // mean heart rate of the last 20 minutes (dense, workouts of 20+ minutes)
 }
 
 export interface MarkerDef {
@@ -250,6 +270,10 @@ export interface Analysis {
   audit: Record<string, unknown>;
   refs: Record<string, number | string>;
   sessions: Session[];
+  /** personal anchors: the latest values with their sources, dated changes, and slim monthly checkpoints */
+  anchors?: { latest: import('./anchors').Anchors; changes: import('./anchors').AnchorTimeline['changes']; checkpoints: { asOf: string; hrMax: number; hrRest: number; lthrRun: number; lthrCycle: number; cs: number }[] };
+  /** body mass and VO2max (latest; display only) */
+  profile?: { bodyMassKg: number; vo2max: number };
   /** training load by day: 7-day TRIMP (acute) and the weekly average over 28 days (chronic) */
   load?: { day: string; acute: number; chronic: number; trimp: number }[];
   /** how each run went and how running is changing (descriptive only) */

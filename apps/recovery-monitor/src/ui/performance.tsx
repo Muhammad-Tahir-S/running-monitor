@@ -108,7 +108,7 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
 
       {r.trace.min.length > 3 && <Traces r={r} />}
 
-      {r.zonesSec.some((x) => x > 0) && <Zones r={r} p={p} hrMax={Number(a.refs.hrMax)} />}
+      {r.zonesSec.some((x) => x > 0) && <Zones r={r} p={p} hrMax={Number(a.refs.hrMax)} lthr={a.anchors?.latest.lthr.run.value} />}
 
       {r.splits.length > 0 && (
         <section className="card flush">
@@ -310,15 +310,21 @@ function Traces({ r }: { r: RunPerf }) {
   );
 }
 
-function Zones({ r, p, hrMax }: { r: RunPerf; p: Performance; hrMax: number }) {
+function Zones({ r, p, hrMax, lthr }: { r: RunPerf; p: Performance; hrMax: number; lthr?: number }) {
   const total = r.zonesSec.reduce((x, y) => x + y, 0);
-  const edges = p.zonesPct.map((f) => Math.round(f * hrMax));
+  const edges = p.zoneEdgesLatest ? p.zoneEdgesLatest.map((e) => Math.round(e)) : (p.zonesPct ?? []).map((f) => Math.round(f * hrMax));
   const names = [`Under ${edges[0]}`, ...edges.slice(0, -1).map((e, i) => `${e}–${edges[i + 1] - 1}`), `${edges[edges.length - 1]} and up`];
   return (
     <section className="card">
       <div className="card-head">
         <h3>Time by heart rate</h3>
-        <p className="sub">Bands are 60, 70, 80 and 90% of your max heart rate ({Math.round(hrMax)} bpm).</p>
+        <p className="sub">
+          {p.zoneEdgesLatest
+            ? p.zoneBasis === 'lthr-estimated'
+              ? `Zones from your threshold heart rate, estimated (LTHR ${Math.round(lthr ?? NaN)} bpm, Friel); bands shown at today's values.`
+              : `Zones from your threshold heart rate (LTHR ${Math.round(lthr ?? NaN)} bpm, Friel); bands shown at today's values.`
+            : `Bands are 60, 70, 80 and 90% of your max heart rate (${Math.round(hrMax)} bpm).`}
+        </p>
       </div>
       <div className="zonebar" role="img" aria-label={names.map((n, i) => `${n} bpm ${Math.round((100 * r.zonesSec[i]) / total)}%`).join(', ')}>
         {r.zonesSec.map((s, i) => (s > 0 ? <i key={i} style={{ width: `${(100 * s) / total}%`, background: ZONE_COLORS[i] }} /> : null))}
