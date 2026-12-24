@@ -44,6 +44,14 @@ export function illnessScreen(tempDev: number, zs: { marker: string; label: stri
  * rate, from the watch or another overnight device. */
 export const ILLNESS_MARKERS = ['night_hr', 'night_resp', 'night_hr_ext', 'night_resp_ext'];
 
+/** Σ over lags of est × load(d − lag), each lag's estimate clamped to the marker's expected direction (dir 0: none). */
+export function expectedFromLags(lags: { lag: number; est: number }[] | null | undefined, dir: number, loadOf: (day: number) => number, d: number): number {
+  if (!lags?.length || !dir) return 0;
+  let x = 0;
+  for (const { lag, est } of lags) x += (est * dir > 0 ? est : 0) * loadOf(d - lag);
+  return x;
+}
+
 export interface StatusExtras {
   bands: Map<number, Band>;
   groupOfDay: Map<number, { group: string; share: number }>;
@@ -64,24 +72,35 @@ export function computeStatus(ev: MarkerEvaluator, evals: MarkerEval[], sessions
   const overnight: DecisionInput['overnight'] = [];
   const usable = evals.filter((e) => e.tier === 'dependable' || e.tier === 'supporting');
   const levelOf = (z: number, amber: number, red: number): Flag['level'] => (!Number.isFinite(z) ? 'na' : z >= red ? 'red' : z >= amber ? 'amber' : 'green');
-  /** The part of a night's deviation your load explains: Σ β_lag × load units of the day `lag` days before (your
-   * recency-weighted learned response; only a response in the expected direction is used). Review I3. */
-  const expectedOn = (d: number, def: ReturnType<typeof markerById>, e?: MarkerEval) => {
-    const r = e?.response;
-    if (!r?.lags?.length || !(r.beta12 * def.dir > 0)) return 0;
-    let x = 0;
-    for (const { lag, est } of r.lags) x += est * (ev.ctx.loadUnits.get(d - lag) ?? 0);
-    return x;
+  /** The part of a night's deviation your load explains: Σ β_lag × load units of the day `lag` days before. The β are
+   * your recency-weighted learned response, fitted only on nights before the reading's window (review round 3, M6: no
+   * look-ahead, so a past reading does not change as later nights arrive), used only when the marker's response is in
+   * the expected direction, and each lag clamped to that direction (one negative lag cannot make "expected" add to z). */
+  const respCache = new Map<string, { lag: number; est: number }[] | null>();
+  const lagsBefore = (def: ReturnType<typeof markerById>, e: MarkerEval | undefined, end: number) => {
+    if (!e?.response || !(e.response.beta12 * def.dir > 0)) return null;
+    const to = end - s.windowNights; // the last night before the window
+    const k = `${def.id}|${to}`;
+    if (!respCache.has(k)) {
+      const r = c.recency;
+      const H = e.changing ? r.responseFastHalfLifeDays : r.responseHalfLifeDays;
+      const from = ev.ctx.breakDay <= to ? Math.max(ev.ctx.firstDay, ev.ctx.breakDay) : ev.ctx.firstDay;
+      const fit = ev.dl(def, from, to, (d) => 0.5 ** ((to - d) / H));
+      respCache.set(k, fit && fit.beta12 * def.dir > 0 ? fit.coefs.filter((x) => Number.isInteger(x.lag)).map((x) => ({ lag: x.lag, est: x.est })) : null);
+    }
+    return respCache.get(k)!;
   };
+  const expectedOn = (d: number, def: ReturnType<typeof markerById>, lags: { lag: number; est: number }[] | null) => expectedFromLags(lags, def.dir, (day) => ev.ctx.loadUnits.get(day) ?? 0, d);
   /** The reading as it would have been on `end`: the window's mean against the baseline before it, minus what your
    * recent load explains, in units of the 3-night SD of the normal range as of `end` (causal). */
   const readingOn = (end: number, def: ReturnType<typeof markerById>, e?: MarkerEval) => {
     const vals: number[] = [], exp: number[] = [];
+    const lags = lagsBefore(def, e, end);
     for (let d = end - s.windowNights + 1; d <= end; d++) {
       const v = ev.value(d, def.id);
       if (Number.isFinite(v)) {
         vals.push(v);
-        exp.push(expectedOn(d, def, e));
+        exp.push(expectedOn(d, def, lags));
       }
     }
     const base = ev.baseline(end - s.windowNights + 1, def);
