@@ -3,9 +3,10 @@
 import type { Config } from './config';
 import type { Flag, MarkerEval, Session, Tier } from './types';
 import { MarkerEvaluator } from './evaluate';
+import { DEGRADE_NOTES } from './degrade';
 import { isHighBand, type Band } from './load';
 import { easyDaysFor, LEGACY_CLS, type RecoveryGap } from './recovery';
-import { markerById } from './markers';
+import { markerById as markerOf } from './markers';
 import type { EasyRunResult } from './easyrun';
 import { dayToIso, fmtDayW, isoToDay, weekStart } from './time';
 import { mean, median } from './stats';
@@ -43,12 +44,17 @@ export interface StatusExtras {
   bands: Map<number, Band>;
   groupOfDay: Map<number, { group: string; share: number }>;
   primaryGroup: string;
-  /** wrist-temperature reference for a night (Phase 6: same cycle phase); default: the median of the prior 28 nights */
+  /** wrist-temperature reference for a night (same cycle phase); default: the median of the prior 28 nights */
   tempRef?: (day: number) => { value: number; label: string } | null;
+  /** marker definitions, including other devices' `_ext` markers */
+  defOf?: (id: string) => ReturnType<typeof markerOf>;
+  /** values before exclusions: the illness screen must see nights the cleaning step left out as possible illness */
+  rawValue?: (day: number, marker: string) => number;
 }
 
 export function computeStatus(ev: MarkerEvaluator, evals: MarkerEval[], sessions: Session[], er: EasyRunResult, gaps: RecoveryGap[], asOfDay: number, c: Config, x: StatusExtras): Status {
   const s = c.status;
+  const markerById = x.defOf ?? markerOf;
   const q = c.qualify;
   const flags: Flag[] = [];
   const overnight: DecisionInput['overnight'] = [];
@@ -120,13 +126,16 @@ export function computeStatus(ev: MarkerEvaluator, evals: MarkerEval[], sessions
       flags.push({ marker: 'easy_hr', label: easy.label, tier: easy.tier, value: last.resid, unit: 'bpm', z, level: Number.isFinite(z) ? (z >= s.runAmberZ ? 'amber' : 'green') : 'na', recent, detail });
     } else flags.push({ marker: 'easy_hr', label: easy.label, tier: easy.tier, value: NaN, unit: 'bpm', z: NaN, level: 'na', detail: `no easy run with a like-for-like reading in the last ${s.runLookbackDays} days` });
   }
-  // illness screen: sleeping HR and breathing rate z from their current noise and baseline, whatever their tier
-  const lastTempDay = [0, 1, 2].map((k) => asOfDay - k).find((d) => Number.isFinite(ev.value(d, 'wrist_temp')));
+  // illness screen: sleeping HR and breathing rate z from their current noise and baseline, whatever their tier. It
+  // reads the values before exclusions: the cleaning step leaves possible-illness nights out of baselines, and the
+  // screen must still see them.
+  const raw = x.rawValue ?? ((d: number, m: string) => ev.value(d, m));
+  const lastTempDay = [0, 1, 2].map((k) => asOfDay - k).find((d) => Number.isFinite(raw(d, 'wrist_temp')));
   let tempDev = NaN, ref = '28-night median';
   if (lastTempDay !== undefined) {
     const custom = x.tempRef?.(lastTempDay) ?? null;
     if (custom) {
-      tempDev = ev.value(lastTempDay, 'wrist_temp') - custom.value;
+      tempDev = raw(lastTempDay, 'wrist_temp') - custom.value;
       ref = custom.label;
     } else {
       const prev: number[] = [];
@@ -134,13 +143,18 @@ export function computeStatus(ev: MarkerEvaluator, evals: MarkerEval[], sessions
         const v = ev.value(d, 'wrist_temp');
         if (Number.isFinite(v)) prev.push(v);
       }
-      if (prev.length >= 7) tempDev = ev.value(lastTempDay, 'wrist_temp') - median(prev);
+      if (prev.length >= 7) tempDev = raw(lastTempDay, 'wrist_temp') - median(prev);
     }
   }
-  const illZ = ['night_hr', 'night_resp'].map((id) => {
-    const r = readingOn(asOfDay, markerById(id));
-    return { marker: id, label: markerById(id).label, z: r ? r.z : NaN };
-  });
+  const rawReading = (def: ReturnType<typeof markerById>) => {
+    const vals: number[] = [];
+    for (let d = asOfDay - s.windowNights + 1; d <= asOfDay; d++) if (Number.isFinite(raw(d, def.id))) vals.push(raw(d, def.id));
+    const base = ev.baseline(asOfDay - s.windowNights + 1, def);
+    const sd3 = ev.noise(def, asOfDay).sd3;
+    if (vals.length < s.minNightsInWindow || !Number.isFinite(base) || !(sd3 > 0)) return NaN;
+    return ((mean(vals) - base) * def.dir) / sd3;
+  };
+  const illZ = ['night_hr', 'night_resp'].map((id) => ({ marker: id, label: markerById(id).label, z: rawReading(markerById(id)) }));
   const illness = illnessScreen(tempDev, illZ, c, ref);
   // recovery window from the load bands
   const recovery = recoveryWindowBands(x.bands, x.groupOfDay, gaps, x.primaryGroup, asOfDay, sessions, c);
@@ -223,8 +237,8 @@ export function decideStatus(x: DecisionInput): Status['recommendation'] & { con
   const watch = x.overnight.filter((o) => o.tier === 'supporting' && o.z >= s.amberZ).map((o) => `Watch (supporting marker) — ${line(o)}`);
   const runNote = runUp && !runCorroborated && x.run ? [`Easy-run heart rate (noted, not acted on: no overnight marker is up) — ${x.run.detail}`] : [];
   const done = (r: Status['recommendation']) => ({ ...r, reasons: [...r.reasons, ...watch, ...runNote], ...base });
-  if (x.nights !== undefined && x.nights === 0) return done({ level: 'none', text: 'No readiness call: readiness needs overnight data from a watch.', reasons: ['this export has no overnight heart rate or breathing rate from a watch'] });
-  if (x.nights !== undefined && x.nights < x.c.degrade.newUserNights) return done({ level: 'none', text: 'Building baseline: no readiness call yet.', reasons: [`${x.nights} nights of overnight data so far; ${x.c.degrade.newUserNights} are needed before your markers can be read`] });
+  if (x.nights !== undefined && x.nights === 0) return done({ level: 'none', text: 'No readiness call: readiness needs overnight data from a watch.', reasons: [DEGRADE_NOTES['no-watch']({ c: x.c, ext: [] })] });
+  if (x.nights !== undefined && x.nights < x.c.degrade.newUserNights) return done({ level: 'none', text: 'Building baseline: no readiness call yet.', reasons: [`${x.nights} nights of overnight data so far. ${DEGRADE_NOTES['new-user']({ c: x.c, ext: [] })}`] });
   if (x.illness.flag) return done({ level: 'red', text: 'Possible illness: no hard training until you have two normal nights.', reasons: [x.illness.detail] });
   const reds = dep.filter((o) => o.z >= s.redZ);
   const repeated = reds.filter((o) => o.zPrev >= s.redZ);

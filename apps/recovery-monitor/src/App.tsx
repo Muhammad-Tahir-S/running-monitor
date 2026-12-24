@@ -4,8 +4,10 @@ import type { Status } from './engine/status';
 import { trackPlan, validatePlan, type Plan, type PlanResult } from './engine/plan';
 import { load, save } from './app/storage';
 import { isLegacy, upgradeAnalysis } from './app/compat';
+import { InputsContext, withRating, type InputsApi } from './app/inputs';
+import type { UserInputs } from './engine/analyze';
 import type { Progress } from './app/runAnalysis';
-import { cloudEnabled, currentSession, onAuthChange, loadAnalysis, loadPlan, saveAnalysis, savePlan, signOut } from './app/cloud';
+import { cloudEnabled, currentSession, onAuthChange, loadAnalysis, loadInputs, loadPlan, saveAnalysis, saveInputs, savePlan, signOut } from './app/cloud';
 import { deviceToday, fmtDate, isoDiff } from './ui/format';
 import { Icon, Logo, Segmented, Sheet, Toast } from './ui/kit';
 import { SECTIONS, isAuthHash, parseHash, toHash, visibleSubs, type Go, type Route, type Section } from './ui/route';
@@ -26,8 +28,8 @@ declare global {
   }
 }
 
-async function analyseFile(file: File, plan: unknown, onProgress: (p: Progress) => void): Promise<Analysis> {
-  const viaMain = async () => (await import('./app/runAnalysis')).runAnalysis(file, plan, onProgress);
+async function analyseFile(file: File, plan: unknown, onProgress: (p: Progress) => void, inputs?: UserInputs): Promise<Analysis> {
+  const viaMain = async () => (await import('./app/runAnalysis')).runAnalysis(file, plan, onProgress, inputs);
   let worker: Worker;
   try {
     const W = (await import('./app/worker?worker&inline')).default;
@@ -56,7 +58,7 @@ async function analyseFile(file: File, plan: unknown, onProgress: (p: Progress) 
       if (!started) viaMain().then(resolve, reject);
       else reject(new Error(ev.message || 'worker failed'));
     };
-    worker.postMessage({ file, plan });
+    worker.postMessage({ file, plan, inputs });
   });
 }
 
@@ -81,6 +83,7 @@ export default function App() {
   useTheme();
   const [a, setA] = useState<Analysis | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [inputs, setInputs] = useState<UserInputs>({});
   const [source, setSource] = useState('');
   const [route, setRoute] = useState<Route>(() => parseHash(location.hash));
   const [busy, setBusy] = useState<Progress | null>(null);
@@ -151,6 +154,15 @@ export default function App() {
     (async () => {
       const savedPlan = await load<Plan>(key('plan'));
       if (savedPlan) setPlan(savedPlan);
+      const savedInputs = (await load<UserInputs>(key('inputs'))) ?? {};
+      setInputs(savedInputs);
+      if (user !== 'local') {
+        const remoteInputs = await loadInputs();
+        if (remoteInputs.profile || remoteInputs.efforts) {
+          setInputs(remoteInputs);
+          await save(key('inputs'), remoteInputs);
+        }
+      }
       const saved = await load<Analysis>(key('analysis'));
       let best: Analysis | null = saved ?? null;
       let src = saved ? 'this device' : '';
@@ -213,6 +225,28 @@ export default function App() {
     if (user && user !== 'local') await savePlan(user.id, p);
   }
 
+  async function storeInputs(next: UserInputs) {
+    setInputs(next);
+    await save(key('inputs'), next);
+    if (user && user !== 'local') await saveInputs(user.id, next).catch(() => undefined);
+    toast('Saved. It applies the next time you update your data.');
+  }
+  const inputsApi: InputsApi = {
+    inputs,
+    setProfile: (p) => storeInputs({ ...inputs, profile: p && Object.keys(p).length ? p : undefined }),
+    rate: (start, effort) => storeInputs(withRating(inputs, start, effort)),
+  };
+  /** races from the journal, passed to the analysis as race days */
+  async function raceInputs(): Promise<UserInputs['races']> {
+    try {
+      const entries = user && user !== 'local' ? await loadJournal() : ((await load<JournalEntry[]>(key('journal'))) ?? []);
+      const races = entries.filter((e) => (e as { race?: unknown }).race).map((e) => ({ day: e.day }));
+      return races.length ? races : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async function storeAnalysis(res: Analysis, file?: File) {
     setA(upgradeAnalysis(res));
     await save(key('analysis'), res);
@@ -251,7 +285,8 @@ export default function App() {
       }
       setSheet(true);
       setBusy({ phase: 'reading', done: 0 });
-      const res = await analyseFile(f, plan ?? undefined, setBusy);
+      const races = await raceInputs();
+      const res = await analyseFile(f, plan ?? undefined, setBusy, { ...inputs, ...(races ? { races } : {}) });
       setSource(`the export ${f.name}`);
       await storeAnalysis(res, f);
       setSheet(false);
@@ -374,6 +409,7 @@ export default function App() {
   );
 
   return (
+    <InputsContext.Provider value={inputsApi}>
     <div className="shell">
       {planFile}
       <aside className="sidebar" aria-label="Sections">
@@ -483,5 +519,6 @@ export default function App() {
       </Sheet>
       <Toast text={note} />
     </div>
+    </InputsContext.Provider>
   );
 }

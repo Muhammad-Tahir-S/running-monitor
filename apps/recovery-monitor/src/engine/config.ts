@@ -2,7 +2,7 @@
 // config hash written into the analysis, so results stay traceable.
 import { hashString } from './stats';
 
-export const ENGINE_VERSION = '0.9.0';
+export const ENGINE_VERSION = '0.10.0';
 export const SCHEMA_VERSION = 3;
 
 export const defaultConfig = {
@@ -98,6 +98,16 @@ export const defaultConfig = {
   },
   degrade: {
     newUserNights: 14, // fewer nights with overnight data than this: "building baseline", no readiness call
+    ratingsMost: 0.6, // "most" sessions rated from this share
+  },
+  cycle: {
+    // menstrual-cycle phases (context and the illness screen only; Goodale 2019)
+    minGapDays: 10, // a period starts on a flow day with no flow in the previous 10 days
+    lutealDays: 14, // luteal = the 14 days before the next period
+    minCycles: 2, // needs 2 complete cycles of 21–45 days in the last 180 days
+    refCycles: 3, // temperature reference: the same phase in the previous 3 cycles
+    minLen: 21,
+    maxLen: 45,
   },
   nights: {
     sessionGapMin: 90,

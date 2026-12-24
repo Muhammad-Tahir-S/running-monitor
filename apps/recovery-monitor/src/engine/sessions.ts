@@ -25,6 +25,19 @@ export function watchHr(raw: RawData): HrSamples {
   };
 }
 
+/** Instantaneous heart rate from sources that are not the watch (a ring, a chest strap…), for the `_ext` markers. */
+export function extHr(raw: RawData): HrSamples {
+  const s = raw.records.HeartRate;
+  const idx: number[] = [];
+  for (let i = 0; i < s.t.length; i++) if (!raw.sources[s.src[i]]?.isWatch && Number.isFinite(s.v[i])) idx.push(i);
+  idx.sort((a, b) => s.t[a] - s.t[b] || a - b);
+  return {
+    t: Float64Array.from(idx.map((i) => s.t[i])),
+    v: Float64Array.from(idx.map((i) => s.v[i])),
+    span: Float64Array.from(idx.map((i) => s.t2[i] - s.t[i])),
+  };
+}
+
 export function lowerBound(a: Float64Array | number[], x: number): number {
   let lo = 0, hi = a.length;
   while (lo < hi) {
@@ -136,7 +149,9 @@ export function bestHrWindow(ts: ArrayLike<number>, vs: ArrayLike<number>, sec: 
  * the per-workout heart-rate facts the personal anchors need (30-s peak, best 20 minutes, last 20 minutes). Load,
  * minutes above thresholds and the class need the anchors, and are filled by classifySessions.
  */
-export function assembleSessions(raw: RawData, workouts: RawWorkout[], hr: HrSamples, gps: Map<number, RunGps>, c: Config): Session[] {
+export function assembleSessions(raw: RawData, workouts: RawWorkout[], hr: HrSamples, gps: Map<number, RunGps>, c: Config, appEfforts?: { start: string; effort: number }[]): Session[] {
+  // ratings made in the app, by workout start (to the minute); they fill unrated workouts only
+  const appEff = new Map((appEfforts ?? []).filter((x) => Number.isFinite(x.effort) && x.effort >= 1 && x.effort <= 10).map((x) => [Math.floor(Date.parse(x.start) / 60000), x.effort]));
   // 1. merge workouts into sessions
   const groups: RawWorkout[][] = [];
   let end = -Infinity;
@@ -158,7 +173,7 @@ export function assembleSessions(raw: RawData, workouts: RawWorkout[], hr: HrSam
     return r.t.map((t, i) => [t, r.v[i]] as [number, number]).filter(([, v]) => Number.isFinite(v)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   };
   const userEff = effortIndex('WorkoutEffortScore'), estEff = effortIndex('EstimatedWorkoutEffortScore');
-  const effortFor = (w: RawWorkout): { v: number; src: 'you' | 'apple' | 'none' } => {
+  const effortFor = (w: RawWorkout): { v: number; src: 'you' | 'app' | 'apple' | 'none' } => {
     const find = (arr: [number, number][]) => {
       let lo = 0, hi = arr.length;
       while (lo < hi) {
@@ -170,8 +185,11 @@ export function assembleSessions(raw: RawData, workouts: RawWorkout[], hr: HrSam
       for (let i = lo; i < arr.length && arr[i][0] <= w.t2; i++) best = Number.isFinite(best) ? Math.max(best, arr[i][1]) : arr[i][1];
       return best;
     };
+    // precedence: your rating on the watch, then your rating in this app, then Apple's estimate
     const u = find(userEff);
     if (Number.isFinite(u)) return { v: u, src: 'you' };
+    const a = appEff.get(Math.floor((w.t * 1000) / 60000));
+    if (a !== undefined) return { v: a, src: 'app' };
     const e = find(estEff);
     return Number.isFinite(e) ? { v: e, src: 'apple' } : { v: NaN, src: 'none' };
   };
@@ -293,7 +311,8 @@ export function assembleSessions(raw: RawData, workouts: RawWorkout[], hr: HrSam
     const groupKm = group === 'run' ? runKm + otherKm.reduce((x, y) => x + y, 0) : gKm.length ? gKm.reduce((x, y) => x + y, 0) : NaN;
     const mainRun = main ?? [...runOther.filter((w) => Number.isFinite(w.hrAvg))].sort((x, y) => y.durationMin - x.durationMin || x.id - y.id)[0];
     const effList = g.filter((w) => groupOf(w.type) !== 'recovery').map((w) => effs.get(w.id)!).filter((e) => e.src !== 'none');
-    const effBest = effList.sort((x, y) => (x.src === y.src ? y.v - x.v : x.src === 'you' ? -1 : 1))[0];
+    const rank = { you: 0, app: 1, apple: 2, none: 3 } as const;
+    const effBest = effList.sort((x, y) => (x.src === y.src ? y.v - x.v : rank[x.src] - rank[y.src]))[0];
     const first = g[0];
     const wx = runs.find((w) => Number.isFinite(w.tempC)) ?? g.find((w) => Number.isFinite(w.tempC));
     const hour = localHour(first.t, first.off);

@@ -48,4 +48,18 @@ export const MARKERS: MarkerDef[] = [
     research: 'Exercise heart rate at a fixed submaximal workload rises with acute fatigue and falls with fitness (Buchheit 2014).' },
 ];
 
-export const markerById = (id: string) => MARKERS.find((m) => m.id === id)!;
+/** Markers from other devices: the same definitions with the suffix `_ext`, never mixed with the watch's values. */
+export const EXT_BASES = ['night_hr', 'night_hr_low', 'night_resp'];
+export function extDef(base: MarkerDef, source?: string | null): MarkerDef {
+  return { ...base, id: `${base.id}_ext`, label: `${base.label} (from ${source ?? 'another device'})`, what: `${base.what} From ${source ?? 'another device'}, on nights without the watch's own value.` };
+}
+
+export const markerById = (id: string): MarkerDef => {
+  const m = MARKERS.find((x) => x.id === id);
+  if (m) return m;
+  if (id.endsWith('_ext')) {
+    const base = MARKERS.find((x) => x.id === id.slice(0, -4));
+    if (base) return extDef(base);
+  }
+  return undefined as unknown as MarkerDef;
+};

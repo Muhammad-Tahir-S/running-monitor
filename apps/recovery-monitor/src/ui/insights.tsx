@@ -65,8 +65,8 @@ export function Markers({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
         <KeyFindings a={a} evals={evals} go={go} />
         <section className="card">
           <div className="card-head">
-            <h3>How much each marker moves after a hard session</h3>
-            <p className="sub">Relative to its usual night-to-night variation. Tiers also need a second method to agree. Open a marker for the evidence.</p>
+            <h3>{a.dayLoads ? 'How much each marker moves after a high-load day' : 'How much each marker moves after a hard session'}</h3>
+            <p className="sub">{a.dayLoads ? 'The night after a high-load day, relative to its usual night-to-night variation. Dependable also needs the response to hold in both halves of your data. Open a marker for the evidence.' : 'Relative to its usual night-to-night variation. Tiers also need a second method to agree. Open a marker for the evidence.'}</p>
           </div>
           <Forest
             rows={evals
@@ -80,7 +80,7 @@ export function Markers({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
                 return { id: m.id, label: compactLabel(m.label), v, lo, hi, filled: m.tier === 'dependable' };
               })
               .filter((x): x is NonNullable<typeof x> => !!x)}
-            guide={(a.config as { evaluation: { dependableMinStdEffect: number } }).evaluation.dependableMinStdEffect}
+            guide={(a.config as { qualify?: { minStdEffect: number }; evaluation: { dependableMinStdEffect?: number } }).qualify?.minStdEffect ?? (a.config as { evaluation: { dependableMinStdEffect?: number } }).evaluation.dependableMinStdEffect ?? 0.15}
             onPick={(mid) => go({ section: 'recovery', sub: 'markers', id: mid })}
           />
           <p className="foot">Dots: average change in the expected direction, in units of usual variation (filled = dependable). Lines: 95% range.</p>
@@ -372,6 +372,7 @@ export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onB
           }
           refs={def.kind === 'run' ? [{ y: 0, label: 'expected' }] : Number.isFinite(e.typical) ? [{ y: e.typical, label: `usual ${e.typical.toFixed(def.decimals)}` }] : []}
           rug={rug}
+          bands={lutealBands(last)}
           unit={def.kind === 'run' ? 'bpm vs expected' : e.unit}
           decimals={def.decimals}
           xTicks={pts.length ? monthTicks(pts[0].x, pts[pts.length - 1].x) : undefined}
@@ -516,6 +517,19 @@ function EasyRunChart({ a }: { a: Analysis }) {
       )}
     </>
   );
+}
+
+/** Luteal days as faint bands (menstrual-cycle context; no adjustment is made to the markers). */
+function lutealBands(rows: Analysis['daily']) {
+  const out: { x0: number; x1: number; color: string }[] = [];
+  for (const r of rows) {
+    if (r.cyclePhase !== 'luteal') continue;
+    const x = dayFromIso(r.day as string);
+    const last = out[out.length - 1];
+    if (last && x - last.x1 <= 1) last.x1 = x + 0.5;
+    else out.push({ x0: x - 0.5, x1: x + 0.5, color: 'var(--cls-hardlong)' });
+  }
+  return out;
 }
 
 /** Easy-run readings coloured by family (steady, each run–walk pattern); older analyses: one series. */

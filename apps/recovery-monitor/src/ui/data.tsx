@@ -59,6 +59,35 @@ export function YourData(props: {
         </div>
       </section>
 
+      {a.capabilities && (
+        <>
+          <h3 className="section-h">What your data supports</h3>
+          <section className="card">
+            <ul className="foot list supports">
+              {(
+                [
+                  ['Readiness from overnight markers', a.capabilities.mode !== 'no-watch' && a.capabilities.mode !== 'new-user'],
+                  ['Time in heart-rate zones (per-second heart rate)', a.capabilities.denseHr],
+                  ['Effort ratings', a.capabilities.ratings !== 'none'],
+                  ['Run structure and easy pace (GPS or speed)', a.capabilities.gps || a.capabilities.speed],
+                  ['Power', a.capabilities.power],
+                  ['Menstrual-cycle context', a.capabilities.menstrual],
+                ] as [string, boolean][]
+              ).map(([t, ok]) => (
+                <li key={t}>
+                  {ok ? '✓' : '—'} {t}
+                </li>
+              ))}
+            </ul>
+            {a.capabilities.notes.map((n) => (
+              <p key={n.id} className="foot">
+                {n.text}
+              </p>
+            ))}
+          </section>
+        </>
+      )}
+
       <h3 className="section-h">Profile and zones</h3>
       <ProfileCard a={a} today={props.today} />
 
@@ -207,18 +236,19 @@ const GLOSSARY: [string, string][] = [
   ['Usual variation', 'How much a marker moves on clean days, as a standard deviation. "× usual variation" compares a change with that.'],
   ['Normal range', '± half the usual variation (the smallest worthwhile change). Changes inside it are treated as nothing.'],
   ['Alert line', '1.2 × the usual 3-night variation for Caution, 2 × for Back off. Easy-run heart rate can only raise Caution, and only when an overnight marker agrees.'],
-  ['Dependable', 'Moves in the expected direction after hard sessions, clearly beyond its usual variation, in both methods. Only these change the advice.'],
-  ['Supporting', 'A weaker or one-method response. Shown as "Watch".'],
+  ['Dependable', 'Rises with your load across all your data, and after high-load days in both the earlier and later half of your data. Only these change the advice.'],
+  ['Supporting', 'Responds to load across your data, but not in both halves. Shown as "Watch".'],
   ['Too noisy', 'No response clearly larger than its usual variation. Ignored.'],
-  ['Not enough data', 'Too little coverage or too few hard sessions.'],
+  ['Unvalidated', 'Too little coverage, or fewer than 8 high-load days in one half of your data. Can raise Caution, never more.'],
+  ['Load band', "Your day's load against your own training days of the last 90 days: low, mid, high (top third) or very high (top tenth)."],
   ['Hard, long, hard + long, easy', 'The session classes. See Performance › Log › How sessions are classified.'],
-  ['Recovery days', 'The easy days after a demanding session, before the next hard one.'],
+  ['Recovery days', 'The easy days after a high-load day, before the next hard one.'],
   ['Easy-run heart rate at matched speed', 'Heart rate on an easy run against your earlier runs of the same kind (steady, or the same run–walk pattern) at that speed and temperature.'],
   ['HRV', 'Beat-to-beat variation (RMSSD), analysed on a log scale. Changes are shown as a percentage: exp(change) − 1.'],
-  ['Load (TRIMP)', 'Minutes weighted by how high heart rate sits between resting and max.'],
+  ['Load', 'Endurance: TRIMP, minutes weighted by how high heart rate sits between resting and max (with the coefficients for your sex). Strength: effort × minutes converted to the same scale.'],
   ['95% range', 'The range the true average likely lies in. If it does not cross zero, the change is treated as real.'],
-  ['Second method (regression)', 'A check that uses all days at once and separates overlapping sessions.'],
-  ['Clean day', 'At least 4 days after any demanding session, and not a travel or possible-illness day.'],
+  ['Load response (regression)', 'The marker against your load of the previous two days, using all days at once, so overlapping sessions are separated.'],
+  ['Clean day', 'No high-load day in the 3 days before, and not a travel or possible-illness day.'],
   ['Volume check', 'Both of the last 2 full weeks inside the normal range for every dependable overnight marker.'],
 ];
 

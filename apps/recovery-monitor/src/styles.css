@@ -3072,3 +3072,11 @@ button.fig {
   display: block;
   height: 100%;
 }
+.correct-form,
+.rate-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}

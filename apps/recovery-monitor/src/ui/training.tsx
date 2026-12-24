@@ -4,6 +4,7 @@ import type { Analysis, Session } from '../engine/types';
 import type { Plan, PlanResult } from '../engine/plan';
 import { CLASS_NAME, GROUP_NAME, clsVar, fixed, fmtDate, isoAdd, isoDiff, plural, tidy, weekdayShort, dayOfMonth, fmtSpan } from './format';
 import { Checks, Chip, ClassTag, Disclosure, FilterChips, Icon, LabelTag, Overflow, useMedia } from './kit';
+import { RateSession } from './profile';
 import { KIND_LABEL, actualText, kindCls, planRows, splitDetail, statusChip, type PlanRow } from './plandays';
 
 const mondayOf = (iso: string) => {
@@ -379,6 +380,7 @@ export function Log({ a }: { a: Analysis }) {
                       {fixed(s.load?.load ?? s.trimp, 0)}
                       {s.load && <span className="foot"> {BASIS_HINT[s.load.basis]}</span>}
                       {s.load?.effortAssumed && <Chip tone="pending">Unrated: assumed effort 5</Chip>}
+                      {!Number.isFinite(s.effort) && s.cls !== 'other' && <RateSession start={s.start} />}
                     </td>
                     <td className="foot">
                       {why(s).join(' · ')}
@@ -408,6 +410,7 @@ export function Log({ a }: { a: Analysis }) {
                 <div className="foot">
                   {[Number.isFinite(s.mainHrAvg) && s.mainHrAvg ? `HR ${fixed(s.mainHrAvg, 0)} avg / ${fixed(s.groupHrMax, 0)} max` : '', s.group === 'run' && s.fastMin ? `${fixed(s.fastMin, 0)} fast min` : '', effort(s) ? `effort ${effort(s)}` : '', `load ${fixed(s.load?.load ?? s.trimp, 0)}${s.load ? ` (${BASIS_HINT[s.load.basis]})` : ''}`].filter(Boolean).join(' · ')}
                   {s.load?.effortAssumed && <> <Chip tone="pending">Unrated: assumed effort 5</Chip></>}
+                  {!Number.isFinite(s.effort) && s.cls !== 'other' && <> <RateSession start={s.start} /></>}
                 </div>
                 {why(s).length > 0 || s.excluded || (s.cls !== 'other' && s.counts === false) ? (
                   <div className="whychips">

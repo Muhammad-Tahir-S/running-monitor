@@ -163,3 +163,69 @@ export function dailyValues(raw: RawData, type: string): Map<number, number> {
   for (const [d, v] of m) out.set(d, mean(v));
   return out;
 }
+
+/**
+ * Overnight markers from other devices (a ring, a strap): sleeping HR, its floor and breathing rate, computed only
+ * from non-watch sources and only on nights without the watch's own value. They are separate markers (`_ext`) and
+ * are never mixed with watch values. Returns the values by wake day and the main source's name.
+ */
+export function extNightValues(raw: RawData, ext: HrSamples, watchNights: Night[], c: Config): { values: Map<number, Record<string, number>>; source: string | null } {
+  const sl = raw.sleep;
+  const watchHrDays = new Set(watchNights.filter((n) => Number.isFinite(n.values.night_hr ?? NaN)).map((n) => n.day));
+  const watchRespDays = new Set(watchNights.filter((n) => Number.isFinite(n.values.night_resp ?? NaN)).map((n) => n.day));
+  const idx: number[] = [];
+  const srcCount = new Map<number, number>();
+  for (let i = 0; i < sl.t.length; i++) {
+    if (raw.sources[sl.src[i]]?.isWatch || !ASLEEP.has(sl.stage[i])) continue;
+    idx.push(i);
+    srcCount.set(sl.src[i], (srcCount.get(sl.src[i]) ?? 0) + 1);
+  }
+  const values = new Map<number, Record<string, number>>();
+  if (!idx.length) return { values, source: null };
+  const mainSrc = [...srcCount].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
+  idx.sort((a, b) => sl.t[a] - sl.t[b] || a - b);
+  type Sess = { recs: number[]; end: number };
+  const sess: Sess[] = [];
+  for (const i of idx) {
+    const last = sess[sess.length - 1];
+    if (last && sl.t[i] - last.end <= c.nights.sessionGapMin * 60) {
+      last.recs.push(i);
+      last.end = Math.max(last.end, sl.t2[i]);
+    } else sess.push({ recs: [i], end: sl.t2[i] });
+  }
+  const resp = raw.records.RespiratoryRate;
+  const respIdx = resp.t.map((_, i) => i).filter((i) => !raw.sources[resp.src[i]]?.isWatch && Number.isFinite(resp.v[i])).sort((a, b) => resp.t[a] - resp.t[b] || a - b);
+  const respT = respIdx.map((i) => resp.t[i]);
+  for (const s of sess) {
+    let asleep = 0, first = Infinity, last = -Infinity, off = 0;
+    const ivs: [number, number][] = [];
+    for (const i of s.recs) {
+      asleep += (sl.t2[i] - sl.t[i]) / 3600;
+      first = Math.min(first, sl.t[i]);
+      last = Math.max(last, sl.t2[i]);
+      ivs.push([sl.t[i], sl.t2[i]]);
+      off = sl.off[i];
+    }
+    const mid = (first + last) / 2;
+    const midHour = localHour(mid, off);
+    if (!(midHour >= 20 || midHour < 12)) continue;
+    const day = localDay(mid + 10 * 3600, off);
+    const v: Record<string, number> = values.get(day) ?? {};
+    if (!watchHrDays.has(day)) {
+      const samples: number[] = [];
+      for (const [a, b] of ivs.sort((x, y) => x[0] - y[0])) for (let i = lowerBound(ext.t, a); i < ext.t.length && ext.t[i] <= b; i++) if (ext.span[i] < 5) samples.push(ext.v[i]);
+      if (samples.length >= c.nights.minHrSamples && asleep >= c.nights.minAsleepH) {
+        v.night_hr_ext = mean(samples);
+        let low = Infinity;
+        for (let i = 4; i < samples.length; i++) low = Math.min(low, (samples[i] + samples[i - 1] + samples[i - 2] + samples[i - 3] + samples[i - 4]) / 5);
+        v.night_hr_low_ext = low;
+      }
+    }
+    if (!watchRespDays.has(day)) {
+      const r = respIdx.slice(lowerBound(respT, first), lowerBound(respT, last + 1)).map((i) => resp.v[i]);
+      if (r.length >= 5) v.night_resp_ext = median(r);
+    }
+    if (Object.keys(v).length) values.set(day, v);
+  }
+  return { values, source: raw.sources[mainSrc]?.name ?? null };
+}

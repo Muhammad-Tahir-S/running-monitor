@@ -38,6 +38,11 @@ export interface SynthOptions {
   loadResponse?: { perTrimp: number; halves?: [number, number]; changeDay?: number; after?: number };
   deviceChangeDay?: number; // the watch hardware string changes from this day
   gapDays?: [number, number]; // no overnight or daily marker data in this day range (inclusive)
+  noWatch?: boolean; // phone-only: workouts from the phone, no heart rate, no sleep, no overnight data
+  ring?: { watchToo?: boolean }; // a ring ("Oura") records sleep, heart rate and breathing every night; with watchToo the watch is off every 3rd night
+  avgOnly?: boolean; // workouts carry only their average heart rate (no per-second samples)
+  menstrual?: { cycleDays: number; lutealTempC: number; lutealHr: number }; // flow for 5 days per cycle; luteal nights warmer and faster
+  illnessLastNights?: { temp: number; hr: number }; // the last two nights: wrist temperature and sleeping HR up
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -55,7 +60,36 @@ interface Plan1s {
   bouts: { a: number; b: number }[]; // for steps
 }
 
+const PHONE = 'sourceName="Test’s iPhone" device="&lt;&lt;HKDevice: 0x0&gt;, name:iPhone, manufacturer:Apple Inc., model:iPhone, hardware:iPhone14,2, software:18.0&gt;"';
+const RING = 'sourceName="Oura" device="&lt;&lt;HKDevice: 0x0&gt;, name:Oura Ring, manufacturer:Oura, model:Ring, hardware:Gen3, software:3.0&gt;"';
+
 export function synthExport(o: SynthOptions = {}): string {
+  const out0 = synthExportCore(o);
+  if (!o.noWatch && !o.avgOnly) return out0;
+  const lines = out0.split('\n');
+  const kept: string[] = [];
+  let inWorkout = false;
+  for (const l of lines) {
+    if (l.startsWith('<Workout ')) inWorkout = true;
+    if (o.noWatch) {
+      // the phone recorded the workouts; nothing from a watch
+      if (/^<Record type="HKQuantityTypeIdentifier(HeartRate|RespiratoryRate|RestingHeartRate|AppleSleepingWristTemperature|RunningSpeed)"/.test(l) && l.includes('Test’s Apple Watch')) continue;
+      if (/^<Record type="HKCategoryTypeIdentifierSleepAnalysis"/.test(l) && l.includes('Test’s Apple Watch')) continue;
+      if (/^<MetadataEntry key="HKTimeZone"/.test(l) && !inWorkout) continue;
+      if (l === '</Record>' && !inWorkout) continue;
+      if (/WorkoutStatistics type="HKQuantityTypeIdentifierHeartRate"/.test(l)) continue;
+      kept.push(l.replace(WATCH, PHONE));
+    } else {
+      // averaged only: drop heart-rate samples taken during the day (07:00–19:59), keep the workout averages
+      if (/^<Record type="HKQuantityTypeIdentifierHeartRate"/.test(l) && / (0[7-9]|1\d):\d\d:\d\d \+0100" endDate/.test(l)) continue;
+      kept.push(l);
+    }
+    if (l.startsWith('</Workout>')) inWorkout = false;
+  }
+  return kept.join('\n');
+}
+
+function synthExportCore(o: SynthOptions): string {
   const days = o.days ?? 200, r = rng(o.seed ?? 7);
   const [b1, b2] = o.hrBump ?? [3, 1.5];
   const respBump = o.respBump ?? 0.8;
@@ -286,6 +320,21 @@ export function synthExport(o: SynthOptions = {}): string {
     const bumpResp = after(1) ? respBump : 0;
     const nightHr = 55 + 1.5 * gauss();
     const nightResp = 15 + 0.3 * gauss();
+    // menstrual cycle: day of cycle of the wake day (d + 1); luteal = the last 14 days before the next period
+    const mc = o.menstrual;
+    const cycDay = mc ? (d + 1) % mc.cycleDays : -1;
+    const luteal = !!mc && cycDay >= mc.cycleDays - 14;
+    if (mc && cycDay >= 0 && cycDay < 5) out.push(`<Record type="HKCategoryTypeIdentifierMenstrualFlow" ${W} startDate="${stamp(dayStart + 864e5 + 8 * 3600_000)}" endDate="${stamp(dayStart + 864e5 + 8 * 3600_000)}" value="HKCategoryValueMenstrualFlowMedium"/>`);
+    const ill = !!o.illnessLastNights && d >= days - 2;
+    const extraHr = (luteal ? mc!.lutealHr : 0) + (ill ? o.illnessLastNights!.hr : 0);
+    const extraTemp = (luteal ? mc!.lutealTempC : 0) + (ill ? o.illnessLastNights!.temp : 0);
+    if (o.ring) {
+      // the ring records every night: sleep, heart rate every 5 minutes, breathing rate
+      out.push(`<Record type="HKCategoryTypeIdentifierSleepAnalysis" ${RING} startDate="${stamp(sleepStart)}" endDate="${stamp(sleepEnd)}" value="HKCategoryValueSleepAnalysisAsleepCore"/>`);
+      for (let t = sleepStart + 300_000; t < sleepEnd; t += 300_000) out.push(`<Record type="HKQuantityTypeIdentifierHeartRate" ${RING} unit="count/min" startDate="${stamp(t)}" endDate="${stamp(t)}" value="${Math.round(nightHr + 2 + bumpHr + 2 * gauss())}"/>`);
+      for (let t = sleepStart + 1800_000; t < sleepEnd; t += 1800_000) out.push(`<Record type="HKQuantityTypeIdentifierRespiratoryRate" ${RING} unit="count/min" startDate="${stamp(t)}" endDate="${stamp(t)}" value="${(nightResp + bumpResp + 0.2 * gauss()).toFixed(1)}"/>`);
+      if (!o.ring.watchToo || d % 3 === 2) continue;
+    }
     if (o.gapDays && d >= o.gapDays[0] && d <= o.gapDays[1]) continue;
     out.push(
       `<Record type="HKCategoryTypeIdentifierSleepAnalysis" ${W} startDate="${stamp(sleepStart)}" endDate="${stamp(sleepEnd)}" value="HKCategoryValueSleepAnalysisAsleepCore">`,
@@ -293,12 +342,12 @@ export function synthExport(o: SynthOptions = {}): string {
       `</Record>`,
     );
     for (let t = sleepStart + 300_000; t < sleepEnd; t += 300_000) {
-      out.push(`<Record type="HKQuantityTypeIdentifierHeartRate" ${W} unit="count/min" startDate="${stamp(t)}" endDate="${stamp(t)}" value="${Math.round(nightHr + bumpHr + 2 * gauss())}"/>`);
+      out.push(`<Record type="HKQuantityTypeIdentifierHeartRate" ${W} unit="count/min" startDate="${stamp(t)}" endDate="${stamp(t)}" value="${Math.round(nightHr + bumpHr + extraHr + 2 * gauss())}"/>`);
     }
     for (let t = sleepStart + 1800_000; t < sleepEnd; t += 1800_000) {
       out.push(`<Record type="HKQuantityTypeIdentifierRespiratoryRate" ${W} unit="count/min" startDate="${stamp(t)}" endDate="${stamp(t)}" value="${(nightResp + bumpResp + 0.2 * gauss()).toFixed(1)}"/>`);
     }
-    out.push(`<Record type="HKQuantityTypeIdentifierAppleSleepingWristTemperature" ${W} unit="degC" startDate="${stamp(sleepStart)}" endDate="${stamp(sleepEnd)}" value="${(35 + 0.15 * gauss()).toFixed(2)}"/>`);
+    out.push(`<Record type="HKQuantityTypeIdentifierAppleSleepingWristTemperature" ${W} unit="degC" startDate="${stamp(sleepStart)}" endDate="${stamp(sleepEnd)}" value="${(35 + extraTemp + 0.15 * gauss()).toFixed(2)}"/>`);
     out.push(`<Record type="HKQuantityTypeIdentifierRestingHeartRate" ${W} unit="count/min" startDate="${stamp(dayStart + 864e5)}" endDate="${stamp(dayStart + 864e5 + 3600_000)}" value="${Math.round(60 + 3 * gauss())}"/>`);
   }
   out.push('</HealthData>');

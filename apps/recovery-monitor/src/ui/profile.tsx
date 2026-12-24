@@ -1,9 +1,10 @@
 // Your profile: every personal value the rules are scaled by, with where it came from and how far to trust it.
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { appRating, useInputs } from '../app/inputs';
 import type { Analysis, PersonalValue } from '../engine/types';
 import type { Anchors } from '../engine/anchors';
 import { familyName, fixed, fmtDate } from './format';
-import { Chip, Icon, type Tone } from './kit';
+import { Chip, Icon, Segmented, type Tone } from './kit';
 
 const CONF: Record<string, { tone: Tone; label: string }> = {
   high: { tone: 'good', label: 'high' },
@@ -49,7 +50,7 @@ function Row({ label, v, show, extra }: { label: string; v: PersonalValue<unknow
 
 const bpm = (v: PersonalValue) => (Number.isFinite(v.value) ? `${Math.round(v.value)} bpm` : '—');
 
-export function ProfileCard({ a, today, correct }: { a: Analysis; today: string; correct?: ReactNode }) {
+export function ProfileCard({ a, today, correct = <CorrectProfile /> }: { a: Analysis; today: string; correct?: ReactNode }) {
   if (!a.anchors) return <p className="foot">Update your data to see your personal anchors: threshold heart rate, zones, easy pace and the rest.</p>;
   const A: Anchors = a.anchors.latest;
   const easy = Object.entries(A.easySpeed).sort((x, y) => x[0].localeCompare(y[0]));
@@ -57,7 +58,7 @@ export function ProfileCard({ a, today, correct }: { a: Analysis; today: string;
     <>
       <section className="card flush">
         <Row label="Age" v={A.age} show={Number.isFinite(A.age.value) ? `${A.age.value}` : '—'} extra={correct} />
-        <Row label="Sex" v={A.sex} show={A.sex.value === 'unknown' ? 'not set' : A.sex.value} />
+        <Row label="Sex" v={A.sex} show={A.sex.value === 'unknown' ? 'not set' : A.sex.value} extra={correct} />
         <Row label="Max heart rate" v={A.hrMax} show={bpm(A.hrMax)} />
         <Row label="Resting heart rate" v={A.hrRest} show={bpm(A.hrRest)} />
         <Row label="Threshold heart rate (running)" v={A.lthr.run} show={bpm(A.lthr.run)} />
@@ -88,5 +89,89 @@ export function ProfileCard({ a, today, correct }: { a: Analysis; today: string;
         </section>
       )}
     </>
+  );
+}
+
+/** Correct date of birth and sex. Saved in the app; applies at the next data update (the export is not kept). */
+export function CorrectProfile() {
+  const api = useInputs();
+  const [open, setOpen] = useState(false);
+  const [dob, setDob] = useState(api?.inputs.profile?.dob ?? '');
+  const [sex, setSex] = useState<string>(api?.inputs.profile?.sex ?? '');
+  if (!api) return null;
+  if (!open)
+    return (
+      <span className="foot">
+        <button className="textbtn" onClick={() => setOpen(true)}>
+          Not right? Correct it
+        </button>
+        {api.inputs.profile && ' · corrected here, applies at the next update'}
+      </span>
+    );
+  return (
+    <span className="correct-form">
+      <label className="foot">
+        Date of birth <input type="date" value={dob} onChange={(e) => setDob(e.target.value)} />
+      </label>
+      <Segmented
+        label="Sex"
+        value={sex || 'unset'}
+        onChange={(v) => setSex(v === 'unset' ? '' : v)}
+        items={[
+          { id: 'unset', label: 'From the export' },
+          { id: 'female', label: 'Female' },
+          { id: 'male', label: 'Male' },
+        ]}
+      />
+      <button
+        className="btn small"
+        onClick={async () => {
+          const p: { dob?: string; sex?: 'male' | 'female' } = {};
+          if (/^\d{4}-\d{2}-\d{2}$/.test(dob)) p.dob = dob;
+          if (sex === 'male' || sex === 'female') p.sex = sex;
+          await api.setProfile(p);
+          setOpen(false);
+        }}
+      >
+        Save
+      </button>
+      <span className="foot">Applies the next time you update your data.</span>
+    </span>
+  );
+}
+
+/** Rate an unrated session 1–10 in the app; it fills that workout's effort at the next update. */
+export function RateSession({ start }: { start: number }) {
+  const api = useInputs();
+  const [open, setOpen] = useState(false);
+  if (!api) return null;
+  const saved = appRating(api.inputs, start);
+  if (saved !== undefined && !open)
+    return (
+      <span className="foot">
+        rated {saved} here, applies at next update{' '}
+        <button className="textbtn" onClick={() => setOpen(true)}>
+          change
+        </button>
+      </span>
+    );
+  if (!open)
+    return (
+      <button className="textbtn" onClick={() => setOpen(true)}>
+        Rate
+      </button>
+    );
+  return (
+    <span className="rate-form">
+      <Segmented
+        label="Effort, 1 to 10"
+        value={String(saved ?? '')}
+        onChange={async (v) => {
+          await api.rate(new Date(start * 1000).toISOString(), Number(v));
+          setOpen(false);
+        }}
+        items={Array.from({ length: 10 }, (_, i) => ({ id: String(i + 1), label: String(i + 1) }))}
+      />
+    </span>
   );
 }

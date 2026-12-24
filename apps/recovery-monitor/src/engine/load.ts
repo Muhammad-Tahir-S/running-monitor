@@ -90,7 +90,7 @@ export function sessionLoads(sessions: Session[], c: Config): void {
         basis = 'srpe';
       } else {
         load = k.assumedEffort * sr.min * f;
-        basis = 'srpe';
+        basis = hasHr ? 'srpe' : 'duration-default';
         effortAssumed = true;
         effortUsed = k.assumedEffort;
       }

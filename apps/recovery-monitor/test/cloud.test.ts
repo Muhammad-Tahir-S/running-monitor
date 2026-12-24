@@ -68,3 +68,28 @@ describe.skipIf(!existsSync(SAMPLE))('saveAnalysis payloads', () => {
     expect(r.uploaded).toEqual({ days: 0, sessions: 0 });
   });
 });
+
+describe('user inputs', () => {
+  it('saves and loads profile corrections and ratings', async () => {
+    const mod = await import('../src/app/cloud');
+    const saved: Record<string, unknown>[] = [];
+    const client = mod.sb() as unknown as { from: (t: string) => unknown };
+    const orig = client.from;
+    client.from = (t: string) =>
+      t === 'user_inputs'
+        ? {
+            upsert: (row: Record<string, unknown>) => {
+              saved.push(row);
+              return Promise.resolve({ data: null, error: null });
+            },
+            select: () => ({ maybeSingle: () => Promise.resolve({ data: saved.at(-1) ?? null, error: null }) }),
+          }
+        : orig(t);
+    await mod.saveInputs('u-1', { profile: { sex: 'female' }, efforts: [{ start: '2026-03-01T07:00:00.000Z', effort: 6 }] });
+    expect(saved[0]).toMatchObject({ user_id: 'u-1', profile: { sex: 'female' }, efforts: [{ start: '2026-03-01T07:00:00.000Z', effort: 6 }] });
+    expect(await mod.loadInputs()).toEqual({ profile: { sex: 'female' }, efforts: [{ start: '2026-03-01T07:00:00.000Z', effort: 6 }] });
+    client.from = (t: string) => (t === 'user_inputs' ? { select: () => ({ maybeSingle: () => Promise.reject(new Error('relation "user_inputs" does not exist')) }) } : orig(t));
+    expect(await mod.loadInputs()).toEqual({});
+    client.from = orig;
+  });
+});

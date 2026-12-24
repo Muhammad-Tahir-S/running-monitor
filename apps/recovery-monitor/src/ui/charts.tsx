@@ -161,6 +161,8 @@ export function TimeChart(props: {
   xTicks?: number[];
   yFmt?: (v: number) => string; // tick and readout format (e.g. pace as m:ss)
   invert?: boolean; // larger values lower (pace: faster is higher)
+  /** faint vertical bands (e.g. luteal days), x in the chart's units */
+  bands?: { x0: number; x1: number; color: string }[];
 }) {
   const { series, decimals = 1 } = props;
   const wrap = useRef<HTMLDivElement>(null);
@@ -227,6 +229,11 @@ export function TimeChart(props: {
   return (
     <Frame unit={props.unit} readout={readout} table={table} wrapRef={wrap}>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={props.ariaLabel} {...handlers}>
+        {(props.bands ?? [])
+          .filter((b) => b.x1 >= x0 && b.x0 <= x1)
+          .map((b, i) => (
+            <rect key={`vb${i}`} x={sx(Math.max(x0, b.x0))} width={Math.max(1, sx(Math.min(x1, b.x1)) - sx(Math.max(x0, b.x0)))} y={T} height={H - T - B} fill={b.color} opacity={0.12} />
+          ))}
         {props.band && <rect x={L} width={W - L - R} y={sy(props.band.hi)} height={Math.max(0, sy(props.band.lo) - sy(props.band.hi))} className="band" />}
         {props.band?.label && (
           <text x={W - R - 2} y={sy(props.band.hi) - 4} className="ref-label" textAnchor="end">

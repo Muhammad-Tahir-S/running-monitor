@@ -328,6 +328,7 @@ export interface AnchorInputs {
   sessions: Session[]; // assembled, not yet classified
   workoutsById: Map<number, RawWorkout>;
   me: Profile | undefined;
+  meSource?: { dob: 'you' | 'export'; sex: 'you' | 'export' };
   rhr: { day: number; v: number }[];
   nightLow: { day: number; v: number }[];
   series: Map<number, RunSeries>;
@@ -396,8 +397,9 @@ export function buildAnchors(inp: AnchorInputs, finalStructures: (at: (day: numb
   const dob = inp.me?.dob ?? null;
   const sexV = inp.me?.sex ?? null;
   const core = ends.map((E): Anchors => {
-    const age = dob ? pv(ageAt(dob, E), 'export', `from your date of birth (${dob})`, 'profile', 1, 'high') : pv(NaN, 'none', 'no date of birth in the export', 'profile', 0, 'default');
-    const sex = sexV === 'male' || sexV === 'female' ? pv<'male' | 'female' | 'unknown'>(sexV, 'export', 'from your Health profile', 'profile', 1, 'high') : pv<'male' | 'female' | 'unknown'>('unknown', 'none', sexV === 'other' ? 'recorded as other: the neutral coefficient is used' : 'not set in the export', 'profile', 0, 'default');
+    const ds = inp.meSource?.dob ?? 'export', ss = inp.meSource?.sex ?? 'export';
+    const age = dob ? pv(ageAt(dob, E), ds, ds === 'you' ? `from the date of birth you entered (${dob})` : `from your date of birth (${dob})`, 'profile', 1, 'high') : pv(NaN, 'none', 'no date of birth in the export', 'profile', 0, 'default');
+    const sex = sexV === 'male' || sexV === 'female' ? pv<'male' | 'female' | 'unknown'>(sexV, ss, ss === 'you' ? 'as you entered it' : 'from your Health profile', 'profile', 1, 'high') : pv<'male' | 'female' | 'unknown'>('unknown', 'none', sexV === 'other' ? 'recorded as other: the neutral coefficient is used' : 'not set in the export', 'profile', 0, 'default');
     const hrMax = hrMaxFrom(peaks, age.value, E, c);
     const hrRest = hrRestFrom(inp.rhr, inp.nightLow, E, c);
     const allowAverage = true;

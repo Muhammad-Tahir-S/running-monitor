@@ -84,6 +84,16 @@ This is the specification an independent reviewer should check the code against.
 - **HRV** = mean of ln(SDNN) and mean of ln(RMSSD) over the night's readings.
 - Wrist temperature and breathing disturbances are assigned by end day. Apple resting HR and walking HR are daily.
 
+### 4a. Menstrual cycle (`cycle.ts`, config `cycle`)
+
+- Flow days: every `MenstrualFlow` record except "none" and "unspecified". A period starts on a flow day with no flow in the previous `minGapDays` days; a cycle runs to the day before the next start (the open last cycle is projected to the median length).
+- Phases: menses (flow days), luteal (the `lutealDays` days before the next start), follicular (otherwise); cycles shorter than `minLen` or longer than `maxLen` give "unknown". Used only with at least `minCycles` complete cycles in the last 180 days.
+- Use: the possible-illness screen (cleaning and status) compares wrist temperature with the median of the same phase over the previous `refCycles` cycles (at least 5 nights; otherwise the 28-night median, so the very first cycle has no phase reference). Charts shade luteal days. Baselines are not adjusted.
+
+### 4b. Other devices
+
+Sleeping HR, its floor and breathing rate from non-watch sources (a ring, a strap) are computed separately as `night_hr_ext`, `night_hr_low_ext` and `night_resp_ext`, only on nights without the watch's own value, and are qualified as separate markers. They are never mixed with watch values. Wrist temperature and the illness screen use the watch only.
+
 ## 5. Baselines and the normal range (`evaluate.ts`, config `recency`)
 
 - **Load bands** come first (§3, `load.ts`): each day's load from the activities that count, as a percentile of your own training days. "High-load day" below means a high or very-high band day.
@@ -171,6 +181,25 @@ Every status lists the markers used with their z-scores and a **confidence line*
   - today, or on/before today but after the export's last day → today / **awaiting data** (flagged: load a newer export);
   - covered by the export: matching workouts found → **done** if every checkable target is met, **off target** otherwise; none found → **missed** (key/trial days done a day early or late → moved a day). Key and trial days also need a hard session. Rest days are done when no training is recorded.
 - **Next 21 days from today**: key and trial days are checked against the binding high-load day and the easy days of its band and activity (a planned key or trial session counts as a high-load day of its activity, a planned long one as mid), and against the earliest hard date. "Hard effort" accepts sessions labelled hard or hard by your rating, or on a high-load day. Older analyses use their class-based gaps.
+
+## 10a. In-app inputs (`UserInputs`)
+
+`analyze(raw, config, plan, onStep, inputs)`: a corrected date of birth or sex (source "you"), effort ratings made in the app for unrated workouts (precedence: your rating on the watch, then the app's, then Apple's estimate, then the assumed effort) and race days from the journal. They are hashed into `inputsHash`: same export + config + inputs ⇒ same result. They are stored on the device and, when signed in, in the table `user_inputs` (migration 0004), and apply at the next analysis because the export itself is not kept.
+
+## 10b. Missing data (`degrade.ts`)
+
+`capabilities.mode` and notes, from one table so the screens and the status say the same thing:
+
+| Situation | What works | What is shown instead |
+|---|---|---|
+| No watch (no watch source or no overnight data) | workouts, durations, distances; sRPE if rated | no readiness call ("needs overnight data from a watch"); load = sRPE × factor or `load.assumedEffort` × minutes × factor; HR max from the age prior, LTHR 0.88 × HR max ("estimated from age") |
+| Fewer than `degrade.newUserNights` nights | anchors, load, labels | "Building baseline", no readiness call; recovery days = research defaults |
+| No marker validated (fewer than `qualify.minHighPerHalf` high-load days in a half) | baselines and readings | "unvalidated": amber at most |
+| Watch without per-second HR | TRIMP and intensity from averages | no time in zones; LTHR from workout averages (low) |
+| No effort ratings | heart-rate and speed rules | unrated strength = effort 5, flagged; prompt to rate (in the Workout app or here) |
+| No GPS or speed | heart-rate intensity, duration | structure unknown unless the watch recorded steps; no easy pace |
+| Other devices overnight | `_ext` markers (§4b) | tested separately, never mixed |
+| Strength first, no dependable marker | sRPE load, strength labels | "markers don't track your lifting; the spacing rule applies" |
 
 ## 11. Known limits
 

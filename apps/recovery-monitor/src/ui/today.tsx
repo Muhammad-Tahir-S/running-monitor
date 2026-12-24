@@ -48,6 +48,9 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
           </span>
         </div>
         <h2 id="hero-head">{headline(st, asOf, today)}</h2>
+        {a.capabilities && a.capabilities.mode !== 'full' && (
+          <p className="foot">{a.capabilities.notes.find((n) => n.id === a.capabilities!.mode)?.text}</p>
+        )}
         {stale && (
           <div className="hero-stale">
             <span>This export is {age} days old.</span>
@@ -192,7 +195,7 @@ function headline(st: Status, asOf: string, today: string): string {
     const sport: Record<string, string> = { run: 'run', cycle: 'ride', swim: 'swim', strength: 'strength session', walk: 'walk', cardio: 'session', intervals: 'session', sport: 'session', other: 'session' };
     return ld.band ? `Recovering from ${when} ${ld.band === 'very-high' ? 'very high' : ld.band}-load ${sport[ld.group ?? ''] ?? 'session'}` : `Recovering from ${when} ${(CLASS_NAME[ld.cls] ?? ld.cls).toLowerCase()} session`;
   }
-  if (st.recommendation.level === 'none') return 'Not enough evidence for a readiness call';
+  if (st.recommendation.level === 'none') return st.recommendation.text.startsWith('Building baseline') ? 'Building your baseline' : st.recommendation.text.includes('overnight data from a watch') ? 'Readiness needs overnight data from a watch' : 'Not enough evidence for a readiness call';
   return 'Recovered, markers in your normal range';
 }
 

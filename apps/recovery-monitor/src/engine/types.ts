@@ -135,7 +135,7 @@ export interface Session {
   groupHrMax: number;
   /** highest workout effort score in the session (1–10), your own rating preferred over Apple's estimate */
   effort: number;
-  effortSource: 'you' | 'apple' | 'none';
+  effortSource: 'you' | 'app' | 'apple' | 'none';
   workoutIds: number[];
   totalMin: number;
   runMin: number;
@@ -282,6 +282,12 @@ export interface Analysis {
   engineVersion: string;
   configHash: string;
   inputFingerprint: string;
+  /** hash of the in-app inputs (profile corrections, ratings, race tags): same export + config + inputs ⇒ same result */
+  inputsHash?: string;
+  /** other devices supplying `_ext` markers: source name → marker ids */
+  extSources?: Record<string, string[]>;
+  /** what this export supports, and what is shown instead (METHOD §11) */
+  capabilities?: import('./degrade').Capabilities;
   generatedFor: { firstDay: string; lastDay: string; asOf: string };
   config: unknown;
   audit: Record<string, unknown>;

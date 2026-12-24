@@ -1,19 +1,21 @@
 // The whole pipeline: RawData (+ optional plan) -> Analysis. Pure and deterministic:
 // the same export, config and plan always give byte-identical JSON.
-import { configHash, defaultConfig, ENGINE_VERSION, SCHEMA_VERSION, type Config } from './config';
+import { configHash, defaultConfig, ENGINE_VERSION, SCHEMA_VERSION, validateConfig, type Config } from './config';
 import type { Analysis, MarkerEval, RawData, Session, Trajectory } from './types';
 import { dedupeWorkouts, homeTimezone, travelDays } from './clean';
-import { assembleSessions, classifySessions, runGps, trainingLoad, watchHr, DEMANDING, type Refs } from './sessions';
-import { buildNights, dailyValues } from './nights';
+import { assembleSessions, classifySessions, extHr, runGps, trainingLoad, watchHr, DEMANDING, type Refs } from './sessions';
+import { buildNights, dailyValues, extNightValues } from './nights';
+import { buildCycles, flowDays, phaseTempRef } from './cycle';
+import { capabilities } from './degrade';
 import { easyRunAnalysis } from './easyrun';
-import { MARKERS, markerById } from './markers';
+import { EXT_BASES, MARKERS, extDef, markerById } from './markers';
 import { MarkerEvaluator, eventsByDay, excludesZeroDir, qualifyEasyRun, qualifyMarker, type Panel } from './evaluate';
 import { detectBreaks } from './breaks';
 import { dayGroups, recoveryGaps as recoveryGaps_ } from './recovery';
 import { computeStatus, type RecoveryGap } from './status';
 import { trackPlan, validatePlan, type Plan } from './plan';
-import { dayToIso, monthKey, weekStart } from './time';
-import { mean, median, quantile } from './stats';
+import { dayToIso, isoToDay, monthKey, weekStart } from './time';
+import { hashString, mean, median, quantile } from './stats';
 import { dataAvailable } from './available';
 import { analyzePerformance, loadSeries } from './performance';
 import { buildRunSeries } from './runseries';
@@ -53,8 +55,27 @@ function roundDeep<T>(x: T, d = 4): T {
 /** Reports how far the analysis has got (0..1). For display only: it never changes the result. */
 export type StepReport = (done: number, label: string) => void;
 
-export function analyze(raw: RawData, config: Config = defaultConfig, planInput?: unknown, onStep?: StepReport): Analysis {
+/** Corrections and ratings the person made in the app (METHOD §10). They change the result, so they are hashed. */
+export interface UserInputs {
+  profile?: { dob?: string; sex?: 'male' | 'female' }; // overrides the export, source 'you'
+  efforts?: { start: string; effort: number }[]; // workout start (ISO) → 1–10; fills unrated workouts only
+  races?: { day: string; km?: number }[]; // from journal race entries
+}
+
+/** Canonical JSON (keys sorted) so the same inputs always hash the same. */
+function canonical(x: unknown): string {
+  if (Array.isArray(x)) return `[${x.map(canonical).join(',')}]`;
+  if (x && typeof x === 'object') return `{${Object.keys(x as object).sort().map((k) => `${JSON.stringify(k)}:${canonical((x as Record<string, unknown>)[k])}`).join(',')}}`;
+  return JSON.stringify(x ?? null);
+}
+export const inputsHash = (inputs?: UserInputs) => hashString(canonical(inputs ?? {})).toString(16);
+
+export function analyze(raw: RawData, config: Config = defaultConfig, planInput?: unknown, onStep?: StepReport, inputs?: UserInputs): Analysis {
   const c = config;
+  validateConfig(c);
+  // corrections from the app win over the export's profile
+  const me = { dob: inputs?.profile?.dob ?? raw.me?.dob ?? null, sex: inputs?.profile?.sex ?? raw.me?.sex ?? null };
+  const meSource = { dob: inputs?.profile?.dob ? 'you' : 'export', sex: inputs?.profile?.sex ? 'you' : 'export' } as const;
   onStep?.(0, 'Cleaning workouts');
   // 1. cleaning
   const homeTz = homeTimezone(raw);
@@ -66,7 +87,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const hr = watchHr(raw);
   const gps = runGps(raw, kept);
   const nights = buildNights(raw, hr, c);
-  const sessions = assembleSessions(raw, kept, hr, gps, c);
+  const sessions = assembleSessions(raw, kept, hr, gps, c, inputs?.efforts);
   const series = buildRunSeries(raw, kept, hr, gps, c);
   const runDays = new Map(kept.filter((w) => w.type === 'Running').map((w) => [w.id, localDay(w.t, w.off)]));
   const sessionOfWorkout = new Map<number, Session>();
@@ -89,7 +110,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const rhrDaily = [...dailyValues(raw, 'RestingHeartRate')].map(([day, v]) => ({ day, v }));
   const nightLow = nights.filter((n) => Number.isFinite(n.values.night_hr_low ?? NaN)).map((n) => ({ day: n.day, v: n.values.night_hr_low }));
   const { timeline: anchors, structures } = buildAnchors(
-    { sessions, workoutsById, me: raw.me, rhr: rhrDaily, nightLow, series, runDays, prelim, best: bestRun, bestPower, firstDay: dataFirst, lastDay: dataLast },
+    { sessions, workoutsById, me, meSource, rhr: rhrDaily, nightLow, series, runDays, prelim, best: bestRun, bestPower, firstDay: dataFirst, lastDay: dataLast },
     (at) => {
       const out = new Map<number, Structure>();
       for (const [id, rs] of series) {
@@ -130,7 +151,8 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     cycleStructures.set(id, detectStructure(ps, workoutsById.get(id)!, c.taxonomy.cyclePowerFrac * ftp, workIsEasy, c, c.performance.powerMin));
   }
   // 3b. the session label: sport / structure / intensity / duration; the legacy class is derived from it
-  labelSessions(sessions, { workoutsById, structures, cycleStructures, series: new Map([...series, ...powerSeries]), hr, anchorsAt: anchors.at, c });
+  const races = new Set((inputs?.races ?? []).map((r) => isoToDay(r.day)));
+  labelSessions(sessions, { workoutsById, structures, cycleStructures, series: new Map([...series, ...powerSeries]), hr, anchorsAt: anchors.at, races, c });
   // 3c. session loads (TRIMP, or sRPE × your factor) on one scale
   sessionLoads(sessions, c);
   const latestA = anchors.latest;
@@ -149,6 +171,11 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     (panel.get(d) || panel.set(d, {}).get(d)!)[k] = v;
   };
   for (const n of nights) for (const [k, v] of Object.entries(n.values)) put(n.day, k, v);
+  // other devices' overnight values, as separate markers on nights without the watch's own value
+  const ext = extNightValues(raw, extHr(raw), nights, c);
+  for (const [d, vals] of ext.values) for (const [k, v] of Object.entries(vals)) put(d, k, v);
+  const markerList = [...MARKERS, ...EXT_BASES.filter((b) => [...ext.values.values()].some((v) => Number.isFinite(v[`${b}_ext`] ?? NaN))).map((b) => extDef(markerById(b), ext.source))];
+  const defOf = (id: string) => markerList.find((m) => m.id === id) ?? markerById(id);
   for (const [d, v] of dailyValues(raw, 'RestingHeartRate')) put(d, 'apple_rhr', v);
   for (const [d, v] of dailyValues(raw, 'WalkingHeartRateAverage')) put(d, 'walking_hr', v);
   // analysis span: from the first day with watch-derived marker data to the last day with any data
@@ -190,8 +217,17 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   };
   const others = ['night_hr', 'night_resp', 'apple_rhr'].map((m) => ({ m, s: robustSd(m) }));
   const illnessNights: string[] = [];
+  // with menstrual-cycle data, wrist temperature is compared with the same cycle phase (METHOD §4a)
+  const cycles = buildCycles(flowDays(raw), lastDay, c);
+  const rawTemp = (d: number) => panel.get(d)?.wrist_temp ?? NaN;
+  const tempDev = (d: number) => {
+    const v = rawTemp(d);
+    if (!Number.isFinite(v)) return NaN;
+    const ref = cycles?.valid ? phaseTempRef(cycles, rawTemp, d, c) : null;
+    return ref ? v - ref.value : devVsPrior(d, 'wrist_temp');
+  };
   for (let d = firstDay; d <= lastDay; d++) {
-    const t = devVsPrior(d, 'wrist_temp');
+    const t = tempDev(d);
     if (!(t >= c.exclusions.illnessTempC)) continue;
     const hit = others.filter((o) => devVsPrior(d, o.m) >= c.exclusions.illnessOtherSd * o.s).map((o) => o.m);
     if (hit.length) {
@@ -255,8 +291,8 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     const trajectories: Trajectory[] = [];
     const dl: Analysis['dl'] = [];
     let mi = 0;
-    for (const def of MARKERS) {
-      onStep?.(0.3 + (0.5 * mi++) / MARKERS.length, `Testing ${def.label ?? def.id}`);
+    for (const def of markerList) {
+      onStep?.(0.3 + (0.5 * mi++) / markerList.length, `Testing ${def.label ?? def.id}`);
       let nValues = 0, firstVal = lastDay;
       for (let d = firstDay; d <= lastDay; d++)
         if (Number.isFinite(panel.get(d)?.[def.id] ?? NaN)) {
@@ -275,7 +311,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
       evaluation.push(qualifyMarker(ev, def, nValues / (lastDay - firstVal + 1), nValues, traj));
     }
     const groupOfDay = dayGroups(allForLoad, (g) => counted.has(g) && g !== 'recovery');
-    const recoveryGaps = recoveryGaps_(ev, evaluation, markerById, dayLoadList, groupOfDay, counted, primaryGroup, breakDay, asOfDay, c);
+    const recoveryGaps = recoveryGaps_(ev, evaluation, defOf, dayLoadList, groupOfDay, counted, primaryGroup, breakDay, asOfDay, c);
     return { er, ev, evaluation, trajectories, dl, recoveryGaps, groupOfDay };
   };
   let pass = runPass();
@@ -354,7 +390,14 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const { er, ev, evaluation, trajectories, dl, recoveryGaps, groupOfDay } = pass;
   for (const s of allForLoad) s.dayBand = bandMap.get(s.day);
   // 8. status and plan
-  const status = computeStatus(ev, evaluation, sessions, er, recoveryGaps, asOfDay, c, { bands: bandMap, groupOfDay, primaryGroup });
+  const status = computeStatus(ev, evaluation, sessions, er, recoveryGaps, asOfDay, c, {
+    bands: bandMap,
+    groupOfDay,
+    primaryGroup,
+    defOf,
+    tempRef: cycles?.valid ? (d) => phaseTempRef(cycles, rawTemp, d, c) : undefined,
+    rawValue: (d, m) => panel.get(d)?.[m] ?? NaN,
+  });
   let planRes: Analysis['plan'] = null;
   if (planInput) planRes = trackPlan(validatePlan(planInput), sessions, recoveryGaps, status) as unknown as Analysis['plan'];
   // 9. weekly and monthly summaries
@@ -482,12 +525,18 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   for (let d = firstDay; d <= lastDay; d++) {
     const row: Analysis['daily'][number] = { day: dayToIso(d) };
     const p = panel.get(d) || {};
-    for (const m of MARKERS) row[m.id] = p[m.id] ?? null;
+    for (const m of markerList) row[m.id] = p[m.id] ?? null;
     row.cls = events.get(d) ?? null;
+    row.band = bandMap.get(d) ?? null;
+    if (cycles?.valid) row.cyclePhase = cycles.phaseOf(d);
     row.runMin = sessions.filter((s) => s.day === d && s.cls !== 'other').reduce((a, s) => a + s.runMin, 0);
     row.excluded = excluded.has(d) ? 1 : 0;
     daily.push(row);
   }
+  let nightsWithData = 0;
+  for (let d = firstDay; d <= lastDay; d++) if (Number.isFinite(panel.get(d)?.night_hr ?? NaN) || Number.isFinite(panel.get(d)?.night_resp ?? NaN)) nightsWithData++;
+  const available = dataAvailable(raw, kept);
+  const caps = capabilities({ raw, sessions, evals: evaluation, nights: nightsWithData, primaryGroup, ext: ext.source && markerList.some((m) => m.id.endsWith('_ext')) ? [ext.source] : [], menstrual: !!cycles?.valid, available, c });
   onStep?.(0.85, 'Analysing runs');
   const allSessions = [...earlierSessions, ...sessions];
   const performance = analyzePerformance(raw, kept, allSessions, series, structures, refs, anchors.at, anchors.latest, c);
@@ -502,6 +551,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     engineVersion: ENGINE_VERSION,
     configHash: configHash(c),
     inputFingerprint: raw.fingerprint,
+    inputsHash: inputsHash(inputs),
     generatedFor: { firstDay: dayToIso(firstDay), lastDay: dayToIso(lastDay), asOf: dayToIso(asOfDay) },
     config: c,
     audit,
@@ -510,12 +560,14 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     profile: { bodyMassKg: latestValue(raw, 'BodyMass'), vo2max: latestValue(raw, 'VO2Max') },
     sessions,
     earlierSessions,
-    available: dataAvailable(raw, kept),
+    available,
+    capabilities: caps,
     load: loadSeries([...earlierSessions, ...sessions], lastDay, c, bandMap),
     dayLoads: dayLoadList,
     performance,
     comparisons,
-    markers: MARKERS,
+    markers: markerList,
+    extSources: ext.source ? { [ext.source]: markerList.filter((m) => m.id.endsWith('_ext')).map((m) => m.id) } : {},
     daily,
     evaluation,
     trajectories,

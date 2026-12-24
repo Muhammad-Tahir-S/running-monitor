@@ -7,6 +7,7 @@ import { CLASS_NAME, dayFromIso, fixed, fmtDate, fmtMonth, isoFromDay, plural, s
 import { ClassTag, Icon, InfoTip, LabelTag, Segmented } from './kit';
 import { Bars, TimeChart } from './charts';
 import type { Go } from './route';
+import { RateSession } from './profile';
 
 const COUZENS_DEC = 'http://alancouzens.blogspot.com/2009/10/science-of-decoupling.html';
 const COUZENS_EF = 'https://alancouzens.com/blog/kona_conditions.html';
@@ -101,6 +102,14 @@ export function RunView({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
           <Stat label="Weather" value={Number.isFinite(r.tempC) ? `${Math.round(r.tempC)} °C` : ''} sub={Number.isFinite(r.humidity) ? `${Math.round(r.humidity)}% humidity` : undefined} />
           <Stat label="Energy" value={Number.isFinite(r.kcal) ? `${Math.round(r.kcal)} kcal` : ''} />
         </div>
+        {(() => {
+          const ses = a.sessions.find((x) => x.id === r.sessionId) ?? a.earlierSessions?.find((x) => x.id === r.sessionId);
+          return ses && !Number.isFinite(ses.effort) ? (
+            <p className="foot">
+              No effort rating for this run. <RateSession start={ses.start} />
+            </p>
+          ) : null;
+        })()}
         {r.speedSource !== 'samples' && <p className="foot">{r.speedSource === 'gps' ? 'Pace from the GPS route (no running-speed samples for this run).' : 'No speed data for this run: totals only.'}</p>}
       </section>
 

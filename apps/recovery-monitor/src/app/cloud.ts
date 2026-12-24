@@ -3,6 +3,7 @@
 // means a signed-in person can only ever read or write their own rows.
 import { createClient, type SupabaseClient, type Session as AuthSession } from '@supabase/supabase-js';
 import type { Analysis } from '../engine/types';
+import type { UserInputs } from '../engine/analyze';
 import type { Plan } from '../engine/plan';
 import { hashString } from '../engine/stats';
 import { ENGINE_VERSION } from '../engine/config';
@@ -68,6 +69,25 @@ export async function loadAnalysis(): Promise<Analysis | null> {
   const old = await sb().from('analyses').select('result').maybeSingle();
   if (old.error) throw old.error;
   return old.data?.result ? upgradeAnalysis(old.data.result as Analysis) : null;
+}
+
+/** The in-app inputs (profile corrections, ratings). A missing table (migration 0004 not applied) gives {}. */
+export async function loadInputs(): Promise<UserInputs> {
+  try {
+    const { data, error } = await sb().from('user_inputs').select('profile,efforts').maybeSingle();
+    if (error || !data) return {};
+    const out: UserInputs = {};
+    if (data.profile && Object.keys(data.profile).length) out.profile = data.profile as UserInputs['profile'];
+    if (Array.isArray(data.efforts) && data.efforts.length) out.efforts = data.efforts as UserInputs['efforts'];
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveInputs(user_id: string, inputs: UserInputs): Promise<void> {
+  const { error } = await sb().from('user_inputs').upsert({ user_id, profile: inputs.profile ?? {}, efforts: inputs.efforts ?? [], updated_at: new Date().toISOString() });
+  if (error) throw error;
 }
 
 export async function loadPlan(): Promise<Plan | null> {
