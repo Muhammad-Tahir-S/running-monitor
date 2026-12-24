@@ -4,7 +4,7 @@
 // drift. Every run is scored only from earlier runs, so history and the latest reading follow one rule.
 import type { Config } from './config';
 import type { RawWorkout, Session } from './types';
-import type { RunSeries } from './runseries';
+import { runningMask, type RunSeries } from './runseries';
 import { familyKey, type Structure } from './structure';
 import { bootstrapMeanCI, hashString, mean, median, ols, quantile, sd, tToZ, xtxInverse } from './stats';
 import { DEMANDING } from './sessions';
@@ -81,10 +81,11 @@ export function unitOf(rs: RunSeries, st: Structure, c: Config): { hr: number; k
     for (const x of work) for (let i = x.a; i < Math.min(x.b, rs.L); i++) mask[i] = 1;
   } else return null;
   let hs = 0, vs = 0, n = 0;
+  // running seconds only (runningMask: cadence where the watch counted steps, else smoothed speed at or above the
+  // walk/run split): a walk break in a steady run is left out
+  const run = runningMask(rs, st.splitKmh, stop, c);
   for (let i = 0; i < rs.L; i++) {
-    // running seconds only (smoothed speed at or above the walk/run split): a walk break in a steady run is left out
-    const sm = rs.smooth.length === rs.L && Number.isFinite(rs.smooth[i]) ? rs.smooth[i] : rs.speed[i];
-    if (!mask[i] || !(rs.speed[i] >= stop) || !(sm >= st.splitKmh) || !Number.isFinite(rs.hr[i])) continue;
+    if (!mask[i] || !run[i] || !Number.isFinite(rs.hr[i])) continue;
     hs += rs.hr[i];
     vs += rs.speed[i];
     n++;

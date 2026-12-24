@@ -23,6 +23,10 @@ export interface SynthOptions {
   walkKmh?: number; // walk-bout speed (default 4.2)
   runWalkHrOffset?: number; // bpm the run–walk run bouts sit below steady at the same average speed (default 6)
   steps?: boolean; // WorkoutActivity steps for run–walks and intervals
+  /** StepCount records every 3 s during speed runs: 165 spm while running (≥ 6 km/h, or on an uphill), 105 spm walking */
+  cadence?: boolean;
+  /** steady easy runs climb: 2 minutes at 5.6 km/h (running, below the walk/run split) every 8 minutes, heart rate as on the flat */
+  hills?: boolean;
   easyDrift?: number; // easy-run heart rate change (bpm) from the first to the last day (fitness drift)
   easyAfterHard?: number; // easy-run heart rate rise (bpm) the day after a hard session
   dayAfterHard?: boolean; // an extra steady easy run (evening) the day after each hard session (needs `speed`)
@@ -58,6 +62,7 @@ interface Plan1s {
   v: number[]; // km/h per second
   h: number[]; // bpm per second
   bouts: { a: number; b: number }[]; // for steps
+  uphill?: boolean[]; // seconds on a climb (running, slower)
 }
 
 const PHONE = 'sourceName="Test’s iPhone" device="&lt;&lt;HKDevice: 0x0&gt;, name:iPhone, manufacturer:Apple Inc., model:iPhone, hardware:iPhone14,2, software:18.0&gt;"';
@@ -123,7 +128,8 @@ function synthExportCore(o: SynthOptions): string {
       }
       if (mark) bouts.push({ a, b: v.length });
     };
-    if (st === 'steady') push((o.easyLongDays?.includes(d) ? 50 : 35) * 60, () => vRun, () => level, false);
+    const climb = (i: number) => !!o.hills && i % 480 >= 360;
+    if (st === 'steady') push((o.easyLongDays?.includes(d) ? 50 : 35) * 60, (i) => (climb(i) ? 5.6 : vRun), () => level, false);
     else if (st.startsWith('rw')) {
       const [A, B] = st.slice(2).split(':').map(Number);
       const cycles = A === 4 ? 8 : A === 9 ? 6 : 5;
@@ -149,7 +155,7 @@ function synthExportCore(o: SynthOptions): string {
         fast = !fast;
       }
     }
-    return { v, h, bouts };
+    return { v, h, bouts, ...(o.hills && st === 'steady' ? { uphill: v.map((_, i) => climb(i)) } : {}) };
   };
 
   /** a run with speed, second by second, as XML */
@@ -162,6 +168,11 @@ function synthExportCore(o: SynthOptions): string {
       out.push(`<Record type="HKQuantityTypeIdentifierHeartRate" ${W} unit="count/min" startDate="${stamp(start + s * 1000)}" endDate="${stamp(start + s * 1000)}" value="${hh}"/>`);
     }
     for (let s = 0; s < L; s += 3) out.push(`<Record type="HKQuantityTypeIdentifierRunningSpeed" ${W} unit="km/hr" startDate="${stamp(start + s * 1000)}" endDate="${stamp(start + s * 1000)}" value="${p.v[s].toFixed(2)}"/>`);
+    if (o.cadence)
+      for (let s = 0; s + 3 <= L; s += 3) {
+        const spm = p.v[s] >= 6 || p.uphill?.[s] ? 165 : 105;
+        out.push(`<Record type="HKQuantityTypeIdentifierStepCount" ${W} unit="count" startDate="${stamp(start + s * 1000)}" endDate="${stamp(start + (s + 3) * 1000)}" value="${((spm / 60) * 3).toFixed(2)}"/>`);
+      }
     const avg = hs.reduce((a, b) => a + b, 0) / hs.length;
     const km = p.v.reduce((a, b) => a + b, 0) / 3600;
     const end = start + L * 1000;

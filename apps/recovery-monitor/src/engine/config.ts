@@ -2,8 +2,8 @@
 // config hash written into the analysis, so results stay traceable.
 import { hashString } from './stats';
 
-export const ENGINE_VERSION = '0.11.0';
-export const SCHEMA_VERSION = 4;
+export const ENGINE_VERSION = '0.12.0';
+export const SCHEMA_VERSION = 5; // 5: round 3 (corroborated efforts, records without the cross-distance check, cadence running seconds)
 
 export const defaultConfig = {
   sessions: {
@@ -208,7 +208,12 @@ export const defaultConfig = {
     binSec: 15, // bin width for pace steadiness
     minHalfSec: 120, // decoupling: each half needs at least this many moving seconds ...
     halfMatch: 0.15, // ... and outputs within 15% of each other (Couzens: steady sessions only)
-    minRunningSec: 120, // run metrics use running seconds (at or above your walk/run split); with fewer, moving seconds
+    minRunningSec: 120, // run metrics use running seconds (runningMask: cadence where the watch counted steps, else smoothed speed at or above your walk/run split); with fewer, moving seconds
+    stepMaxSpanSec: 60, // step-count records up to 60 s long are the watch's workout counts (cadence)
+    cadenceSmoothSec: 10, // cadence is averaged over 10 s ...
+    runCadenceSpm: 140, // ... running at or above 140 steps per minute (walking is about 100–130)
+    hrLagSec: 30, // efficiency and decoupling leave out the first 30 s of running after a walk or stop ...
+    hrLagMinWalkSec: 10, // ... of at least 10 s (heart rate lags the change of pace)
     durabilityMin: 40, // durability (decoupling trend) uses steady runs of 40 minutes or more
     runWalkSpeedGap: 0.25, // watch steps: each run step at least 25% faster than the walk after it
     maxSplits: 60,
@@ -218,24 +223,39 @@ export const defaultConfig = {
     sustainedFromM: 200, // efforts of 200 m or more need every second at or above ...
     recordMinKmh: 5, // ... max(your walk/run split, 5 km/h): no walking inside a record, slow joggers still get records
     windowMin: [1, 2, 3, 5, 6, 10, 12, 20, 30, 45, 60], // best mean speed and power windows (fatigue curve; 3, 6, 12 for critical speed)
-    // artefact rejection for records, best efforts, peak speed and critical speed (artefacts.ts; review B1)
+    // artefact rejection for records, best efforts, peak speed and critical speed (artefacts.ts; review round 3, C1).
+    // A burst of speed is kept when what else the watch measured backs it, and rejected when it contradicts it.
     artefact: {
-      maxAccelMs2: 3, // a speed change needing more than 3 m/s² from the last accepted sample is rejected ...
-      acceptAfterSec: 30, // ... unless the new level holds this long
-      ceilingFromM: [400, 800, 1000], // personal ceiling: your best sustained speed over these distances ...
-      ceilingRank: 2, // ... the 2nd-best of your earlier runs (one bad run cannot set it) ...
-      ceilingMinRuns: 3, // ... from at least 3 runs ...
-      ceilingMult: 1.75, // ... × 1.75 (a distance runner's flat-out 100 m is rarely 75% faster than their best 400 m–1 km)
-      defaultCeilingKmh: 26, // fewer earlier runs: 26 km/h
+      // suspect samples: above the soft prior, or a burst well above the speeds around them
+      priorFloorKmh: 26, // soft prior: max(26 km/h, ...
+      priorMult: 1.15, // ... 1.15 × your 2nd-best 10-s speed of earlier runs, from what was kept) ...
+      priorRank: 2,
+      priorMinRuns: 3,
+      priorWindowSec: 10,
+      contextSec: 30, // a burst: at least 1.5 × and 6 km/h above the median speed within ±30 s
+      burstRatio: 1.5,
+      burstMinDiffKmh: 6,
+      // evidence, strongest first: Apple's running power (it is computed from speed, grade and weight, and the watch
+      // leaves it out on seconds it does not trust), then the step cadence and stride, then the heart-rate response
+      powerMatchSec: 1.5, // a power sample within 1.5 s of the speed sample (the watch writes them together)
+      powerCoverMin: 0.5, // the run "has power" when half its running samples (≥ powerRatioMinKmh) have one
+      powerRatioMinKmh: 7, // the run's watts per km/h: median over steady samples at or above 7 km/h ...
+      powerSteadyPct: 10, // ... (both neighbours within 10%: power and speed are out of step while you speed up or slow down) ...
+      powerRatioMinN: 20, // ... from at least 20 of them, else the median of your earlier runs' ratios
+      speedPerPowerMax: 1.4, // a sample more than 1.4 × the speed its power implies is contradicted (missing power too)
+      powerSpikeRatio: 1.8, // a power second (at ≥ powerRatioMinKmh) more than 1.8 × what the kept speed implies is dropped (hills stay inside)
+      stepCoverMin: 0.5, // step cadence needs step counts on half the span's seconds
+      strideMaxM: 2.6, // speed ÷ cadence above 2.6 m per step is not running at that speed
+      hrPreSec: 15, // heart-rate response: the highest within 40 s after the span against the lowest in the 15 s
+      hrResponseSec: 40, // before it ...
+      hrRiseBpm: 8, // ... at least 8 bpm higher
+      // no evidence at all (no power, no steps, no heart rate): a burst below the prior must last as long as a stride,
+      // and speed above the prior must be sustained (a glitch is a few samples)
+      burstMinSec: 8,
+      sustainSec: 20,
       gpsWinSec: 10, // GPS check: the route's highest speed within ±5 s of the sample (the route lags) ...
       gpsMaxRatio: 1.4, // ... a sample more than 1.4 × that ...
-      gpsMinDiffKmh: 4, // ... and 4 km/h above it is rejected
-      excursionContextSec: 60, // a rejected span grows over neighbours above 1.5 × (and 3 km/h over) the median of the
-      excursionRatio: 1.5, // kept samples within 60 s around it
-      excursionMinDiffKmh: 3,
-      excursionMaxSec: 10, // ... and grows at most 10 s each side, from a ceiling or acceleration span only
-      powerCeilMult: 1.8, // running power: above 1.8 × your 2nd-best 5-min power of earlier runs is rejected
-      consistencyRatio: 1.3, // a record may not imply more than 1.3 × the speed of the next longer distance's record
+      gpsMinDiffKmh: 4, // ... and 4 km/h above it is rejected, unless its power backs it
     },
   },
   structure: {

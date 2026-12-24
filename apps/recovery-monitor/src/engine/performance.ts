@@ -5,14 +5,14 @@ import type { Config } from './config';
 import type { RawData, RawWorkout, Session } from './types';
 import type { Refs } from './sessions';
 import { lowerBound, trainingLoad } from './sessions';
-import { meanWhere, sorted, type RunSeries } from './runseries';
+import { hrLagMask, meanWhere, runningMask, sorted, type RunSeries } from './runseries';
 import { familyKey, roundTo, type Structure } from './structure';
 import type { Anchors } from './anchors';
 import { hrZoneEdges } from './zones';
 import { ewma } from './load';
 import { dayToIso, localDay, monthKey, weekStart } from './time';
 import { mean, median, sd } from './stats';
-import { consistentRecords, type ArtefactSummary } from './artefacts';
+import { CHECK_UNVERIFIED, fastestWindow, zeroReasons, type ArtefactSummary } from './artefacts';
 
 export interface RunWalk {
   kind: string; // e.g. "4–1": run minutes – walk minutes
@@ -35,8 +35,13 @@ export interface RunPerf {
   speedSource: 'samples' | 'gps' | 'none';
   durationMin: number;
   movingMin: number; // seconds at or above the stop speed (walking included)
-  /** seconds at or above your walk/run split (smoothed speed): the run metrics below are over these (review B2) */
+  /** running seconds (cadence where the watch counted steps, else smoothed speed at or above your walk/run split): the
+   * run metrics below are over these (review B2, round 3 I3) */
   runningMin?: number;
+  /** how running seconds were told from walking: by step cadence (on most of them) or by speed */
+  runningBy?: 'cadence' | 'speed';
+  /** mean step cadence over the running seconds (steps per minute), from the watch's step counts */
+  cadenceSpm?: number;
   distKm: number;
   paceSecKm: number; // running pace (walk breaks and stops excluded); older analyses: moving pace
   movingPaceSecKm?: number; // moving pace (walking included; stops excluded)
@@ -48,8 +53,8 @@ export interface RunPerf {
   hrAvg: number;
   hrMax: number;
   powerW: number;
-  efSpeed: number; // metres per minute per beat (moving)
-  efPower: number; // watts per beat (moving)
+  efSpeed: number; // metres per minute per beat (running seconds, the first hrLagSec after each walk left out)
+  efPower: number; // watts per beat (same seconds)
   decSpeed: number; // % change in speed:HR from first to second half (+ = efficiency fell)
   decPower: number;
   cv: number; // variation of moving speed in 15 s bins
@@ -73,6 +78,8 @@ export interface RunPerf {
   bestSec: Record<string, number>; // record distance (m) -> fastest time inside this run
   bestSpeedKmh: Record<string, number>; // window minutes -> best mean speed inside this run
   bestPowerW: Record<string, number>;
+  /** record distances whose fastest window holds a burst no sensor could confirm (artefacts.ts) */
+  bestUnverified?: Record<string, boolean>;
   peakKmh: number;
 }
 
@@ -85,12 +92,14 @@ export interface RecordRow {
   date: string;
   workoutId: number;
   source: 'segment' | 'whole run';
+  /** the window holds a burst of speed that no other sensor (power, steps, heart rate) could confirm */
+  unverified?: boolean;
 }
 
 export interface Performance {
   runs: RunPerf[];
   records: RecordRow[];
-  /** sensor artefacts left out of records, best efforts and peak speed (review B1) */
+  /** sensor artefacts left out of records, best efforts and peak speed (review B1, round 3 C1) */
   artefacts?: ArtefactSummary;
   peakSpeed: { kmh: number; date: string; workoutId: number } | null;
   mmp: { min: number; speedKmh: number; speedDate: string; powerW: number; powerDate: string }[];
@@ -180,31 +189,11 @@ export function detectRunWalk(w: RawWorkout, c: Config): RunWalk | null {
   };
 }
 
-/** Fastest time over `meters` within contiguous seconds where every second is at least `floorKmh`. */
+/** Fastest time over `meters` within contiguous seconds where every second is at least `floorKmh` (artefacts.ts). */
 export function fastestOver(speed: Float64Array, meters: number, floorKmh: number): number {
-  let best = Infinity;
-  let a = 0, dist = 0; // window [a, b], dist in metres
-  for (let b = 0; b < speed.length; b++) {
-    const v = speed[b];
-    if (!(v >= floorKmh)) {
-      a = b + 1;
-      dist = 0;
-      continue;
-    }
-    dist += v / 3.6;
-    while (a < b && dist - speed[a] / 3.6 >= meters) {
-      dist -= speed[a] / 3.6;
-      a++;
-    }
-    if (dist >= meters) {
-      const over = (dist - meters) / (speed[b] / 3.6); // part of the last second not needed
-      best = Math.min(best, b - a + 1 - over);
-    }
-  }
-  return best;
+  return fastestWindow(speed, meters, floorKmh).sec;
 }
 
-/** Best mean over a window of `sec` seconds; NaN seconds count as 0 for speed (`zeroGaps`) or are skipped. */
 export function bestWindow(g: Float64Array, sec: number, zeroGaps: boolean, minCover = 0.8): number {
   if (g.length < sec) return NaN;
   let s = 0, n = 0, best = NaN;
@@ -272,6 +261,27 @@ export function runWalkFromBouts(st: Structure, roundMin: number): RunWalk | nul
   };
 }
 
+/** The record per distance: the fastest window in any run, or a whole run that covers the distance. Exported for tests. */
+export function pickRecords(runs: Pick<RunPerf, 'bestSec' | 'bestUnverified' | 'date' | 'workoutId' | 'distKm' | 'durationMin'>[], c: Config): RecordRow[] {
+  const p = c.performance;
+  const records: RecordRow[] = [];
+  for (const m of p.recordMeters) {
+    const label = m === 1609.344 ? '1 mile' : m >= 1000 ? `${m / 1000} km` : `${m} m`;
+    let best: RecordRow | null = null;
+    for (const r of runs) {
+      const t = r.bestSec[m];
+      if (Number.isFinite(t) && (!best || t < best.sec)) best = { key: String(m), label, meters: m, sec: t, paceSecKm: (t / m) * 1000, date: r.date, workoutId: r.workoutId, source: 'segment', ...(r.bestUnverified?.[m] ? { unverified: true } : {}) };
+      if (m >= 1000 && r.distKm >= (0.97 * m) / 1000 && r.distKm <= (2 * m) / 1000) {
+        const pace = (r.durationMin * 60) / r.distKm;
+        const sec = (pace * m) / 1000;
+        if (!best || sec < best.sec) best = { key: String(m), label, meters: m, sec, paceSecKm: pace, date: r.date, workoutId: r.workoutId, source: 'whole run' };
+      }
+    }
+    if (best) records.push(best);
+  }
+  return records;
+}
+
 export function analyzePerformance(
   raw: RawData,
   workouts: RawWorkout[],
@@ -282,7 +292,7 @@ export function analyzePerformance(
   anchorsAt: (day: number) => Anchors,
   latestAnchors: Anchors,
   c: Config,
-  artefactSummary?: Omit<ArtefactSummary, 'recordsInconsistent'>,
+  artefactSummary?: ArtefactSummary,
 ): Performance {
   const p = c.performance;
   const stop = c.structure.split.stopKmh;
@@ -305,35 +315,50 @@ export function analyzePerformance(
     const pwG = rs.power;
     const has = speed.length === L;
     const moving = (i: number) => has && speed[i] >= stop;
-    // running seconds: smoothed speed at or above your walk/run split, so walk breaks inside a run do not feed its pace,
-    // heart rate, power, efficiency or decoupling (review B2); a run with too few such seconds uses its moving seconds
-    const sm = rs.smooth.length === L ? rs.smooth : speed;
-    const isRunning = (i: number) => has && speed[i] >= stop && (Number.isFinite(sm[i]) ? sm[i] : speed[i]) >= st.splitKmh;
-    let movingSec = 0, runningSec = 0;
+    // running seconds (review B2, round 3 I3): where the watch counted steps the cadence tells running from walking, so
+    // a slow uphill stretch still counts; elsewhere the smoothed speed against your walk/run split. A run with too few
+    // running seconds uses its moving seconds.
+    const runMask = runningMask(rs, st.splitKmh, stop, c);
+    const isRunning = (i: number) => runMask[i] === 1;
+    let movingSec = 0, runningSec = 0, byCadence = 0;
+    const cad = rs.cadence?.length === L ? rs.cadence : null;
     if (has)
       for (let i = 0; i < L; i++) {
         if (moving(i)) movingSec++;
-        if (isRunning(i)) runningSec++;
+        if (isRunning(i)) {
+          runningSec++;
+          if (cad && Number.isFinite(cad[i])) byCadence++;
+        }
       }
-    const running = runningSec >= p.minRunningSec ? isRunning : moving;
+    const useRunning = runningSec >= p.minRunningSec;
+    const running = useRunning ? isRunning : moving;
+    // heart-rate ratios leave out the first hrLagSec of running after each walk (heart rate lags the change of pace)
+    const lagMask = useRunning ? hrLagMask(runMask, c) : null;
+    const hrRunning = (i: number) => (lagMask ? lagMask[i] === 1 : moving(i));
     const vMoving = has ? meanWhere(speed, moving) : NaN;
     const vMove = has ? meanWhere(speed, running) : NaN;
     const hrMove = has ? meanWhere(hrG, running) : meanWhere(hrG, () => true);
     const pwMove = has ? meanWhere(pwG, running) : NaN;
-    // decoupling on running seconds, halves by clock time, outputs matched within halfMatch
+    const vLag = has ? meanWhere(speed, (i) => hrRunning(i) && Number.isFinite(hrG[i])) : NaN;
+    const hrLag = has ? meanWhere(hrG, hrRunning) : NaN;
+    const pwLag = has ? meanWhere(pwG, (i) => hrRunning(i) && Number.isFinite(hrG[i])) : NaN;
+    const hrLagP = has ? meanWhere(hrG, (i) => hrRunning(i) && Number.isFinite(pwG[i])) : NaN;
+    const cadenceSpm = cad ? meanWhere(cad, running) : NaN;
+    // decoupling on the same seconds, halves by clock time, outputs matched within halfMatch
     let decSpeed = NaN, decPower = NaN;
     if (has) {
       const mid = Math.floor(L / 2);
       const half = (a: number, b: number) => {
         let n = 0;
-        for (let i = a; i < b; i++) if (running(i)) n++;
-        return { n, hr: meanWhere(hrG, running, a, b), v: meanWhere(speed, running, a, b), p: meanWhere(pwG, running, a, b) };
+        for (let i = a; i < b; i++) if (hrRunning(i)) n++;
+        const both = (g: Float64Array) => (i: number) => hrRunning(i) && Number.isFinite(g[i]) && Number.isFinite(hrG[i]);
+        return { n, hr: meanWhere(hrG, both(speed), a, b), v: meanWhere(speed, both(speed), a, b), p: meanWhere(pwG, both(pwG), a, b), hrP: meanWhere(hrG, both(pwG), a, b) };
       };
       const A = half(0, mid), B = half(mid, L);
       const matched = (x: number, y: number) => x > 0 && y > 0 && Math.abs(x - y) / Math.max(x, y) <= p.halfMatch;
       if (A.n >= p.minHalfSec && B.n >= p.minHalfSec && A.hr > 0 && B.hr > 0) {
         if (matched(A.v, B.v)) decSpeed = ((A.v / A.hr - B.v / B.hr) / (A.v / A.hr)) * 100;
-        if (matched(A.p, B.p)) decPower = ((A.p / A.hr - B.p / B.hr) / (A.p / A.hr)) * 100;
+        if (matched(A.p, B.p) && A.hrP > 0 && B.hrP > 0) decPower = ((A.p / A.hrP - B.p / B.hrP) / (A.p / A.hrP)) * 100;
       }
     }
     // steadiness: coefficient of variation of moving speed in bins
@@ -393,14 +418,19 @@ export function analyzePerformance(
     const bestSec: Record<string, number> = {};
     const bestSpeedKmh: Record<string, number> = {};
     const bestPowerW: Record<string, number> = {};
+    const bestUnverified: Record<string, boolean> = {};
     let peakKmh = NaN;
     if (has) {
       // efforts use the cleaned series: artefact seconds are NaN, so no window spans them (artefacts.ts)
       const eSpeed = rs.effortSpeed ?? speed, ePower = rs.effortPower ?? pwG;
       for (const m of p.recordMeters) {
         if (m < p.gpsMinEffortM && speedSource !== 'samples') continue; // GPS is too noisy for short efforts
-        const t = fastestOver(eSpeed, m, m >= p.sustainedFromM ? Math.max(st.splitKmh, p.recordMinKmh) : stop);
-        if (Number.isFinite(t)) bestSec[m] = t;
+        const fw = fastestWindow(eSpeed, m, m >= p.sustainedFromM ? Math.max(st.splitKmh, p.recordMinKmh) : stop);
+        if (Number.isFinite(fw.sec)) {
+          bestSec[m] = fw.sec;
+          const chk = rs.effortCheck;
+          if (chk) for (let i = fw.a; i <= fw.b; i++) if (chk[i] === CHECK_UNVERIFIED) bestUnverified[m] = true;
+        }
       }
       for (const min of p.windowMin) {
         const v = bestWindow(eSpeed, min * 60, true);
@@ -422,7 +452,9 @@ export function analyzePerformance(
       speedSource,
       durationMin: w.durationMin,
       movingMin: movingSec / 60,
-      runningMin: (running === isRunning ? runningSec : movingSec) / 60,
+      runningMin: (useRunning ? runningSec : movingSec) / 60,
+      runningBy: useRunning && byCadence >= 0.5 * runningSec ? 'cadence' : 'speed',
+      ...(Number.isFinite(cadenceSpm) ? { cadenceSpm } : {}),
       distKm,
       paceSecKm: vMove > 0 ? 3600 / vMove : distKm > 0 ? (w.durationMin * 60) / distKm : NaN,
       movingPaceSecKm: vMoving > 0 ? 3600 / vMoving : distKm > 0 ? (w.durationMin * 60) / distKm : NaN,
@@ -432,8 +464,8 @@ export function analyzePerformance(
       hrAvg: Number.isFinite(hrMove) ? hrMove : w.hrAvg,
       hrMax: w.hrMax,
       powerW: Number.isFinite(pwMove) ? pwMove : w.powerW,
-      efSpeed: vMove > 0 && hrMove > 0 ? (vMove * 1000) / 60 / hrMove : NaN,
-      efPower: pwMove > 0 && hrMove > 0 ? pwMove / hrMove : NaN,
+      efSpeed: vLag > 0 && hrLag > 0 ? (vLag * 1000) / 60 / hrLag : NaN,
+      efPower: pwLag > 0 && hrLagP > 0 ? pwLag / hrLagP : NaN,
       decSpeed,
       decPower,
       cv,
@@ -456,31 +488,18 @@ export function analyzePerformance(
       bestSec,
       bestSpeedKmh,
       bestPowerW,
+      ...(Object.keys(bestUnverified).length ? { bestUnverified } : {}),
       peakKmh,
     });
   }
   runs.sort((a, b) => a.start - b.start || a.workoutId - b.workoutId);
 
-  // records: fastest segment inside any run, or a whole run that covers the distance (runs without speed data)
-  // every run's best per distance is a candidate; across distances a record must be consistent with the next longer
-  // distance's record (artefacts.ts)
-  const cands = new Map<number, RecordRow[]>();
-  for (const m of p.recordMeters) {
-    const label = m === 1609.344 ? '1 mile' : m >= 1000 ? `${m / 1000} km` : `${m} m`;
-    const xs: RecordRow[] = [];
-    for (const r of runs) {
-      const t = r.bestSec[m];
-      if (Number.isFinite(t)) xs.push({ key: String(m), label, meters: m, sec: t, paceSecKm: (t / m) * 1000, date: r.date, workoutId: r.workoutId, source: 'segment' });
-      if (m >= 1000 && r.distKm >= (0.97 * m) / 1000 && r.distKm <= (2 * m) / 1000) {
-        const pace = (r.durationMin * 60) / r.distKm;
-        xs.push({ key: String(m), label, meters: m, sec: (pace * m) / 1000, paceSecKm: pace, date: r.date, workoutId: r.workoutId, source: 'whole run' });
-      }
-    }
-    if (xs.length) cands.set(m, xs);
-  }
-  const cons = consistentRecords(cands, p.artefact.consistencyRatio);
-  const records: RecordRow[] = p.recordMeters.filter((m) => cons.chosen.has(m)).map((m) => cons.chosen.get(m)!);
-  const artefacts: ArtefactSummary = { runs: artefactSummary?.runs ?? 0, seconds: artefactSummary?.seconds ?? 0, reasons: artefactSummary?.reasons ?? { accel: 0, ceiling: 0, gps: 0, excursion: 0, power: 0 }, recordsInconsistent: cons.dropped };
+  // records: the fastest segment inside any run, or a whole run that covers the distance (runs without speed data).
+  // There is no cross-distance check (review round 3, C2): an interval session with walking recoveries makes 400 m much
+  // faster than 800 m, and that is real. Glitches are removed second by second (artefacts.ts); a record whose window
+  // holds a burst no sensor could confirm is flagged `unverified`, never dropped.
+  const records = pickRecords(runs, c);
+  const artefacts: ArtefactSummary = artefactSummary ?? { runs: 0, seconds: 0, reasons: zeroReasons(), corroboratedSec: 0, unverifiedSec: 0 };
   let peakSpeed: Performance['peakSpeed'] = null;
   for (const r of runs) if (Number.isFinite(r.peakKmh) && (!peakSpeed || r.peakKmh > peakSpeed.kmh)) peakSpeed = { kmh: r.peakKmh, date: r.date, workoutId: r.workoutId };
 

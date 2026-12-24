@@ -31,7 +31,9 @@ export const COMPARE_METRICS: CompareMetric[] = [
   { key: 'efPower', label: 'Power per beat', unit: 'watts per beat', higherIsBetter: true, get: (r) => r.efPower },
   { key: 'decSpeed', label: 'Decoupling', unit: '% (size)', higherIsBetter: false, get: (r) => Math.abs(r.decSpeed) },
   { key: 'power', label: 'Power', unit: 'W', higherIsBetter: true, get: (r) => r.powerW },
-  { key: 'cadence', label: 'Cadence', unit: 'steps per minute', higherIsBetter: null, get: (r) => (r.strideM > 0 && r.paceSecKm > 0 ? (60 * 1000) / r.paceSecKm / r.strideM : NaN) },
+  // cadence from the watch's step counts over the running seconds (the same seconds as pace); older analyses and runs
+  // without step counts: the workout's average stride against its moving pace (both include the walks)
+  { key: 'cadence', label: 'Cadence', unit: 'steps per minute', higherIsBetter: null, get: (r) => (r.cadenceSpm! > 0 ? r.cadenceSpm! : r.strideM > 0 && (r.movingPaceSecKm ?? r.paceSecKm) > 0 ? (60 * 1000) / (r.movingPaceSecKm ?? r.paceSecKm) / r.strideM : NaN) },
   { key: 'stride', label: 'Stride length', unit: 'm', higherIsBetter: null, get: (r) => r.strideM },
   { key: 'gct', label: 'Ground contact', unit: 'ms', higherIsBetter: false, get: (r) => r.gctMs },
   { key: 'vo', label: 'Vertical bounce', unit: 'cm', higherIsBetter: false, get: (r) => r.voCm },

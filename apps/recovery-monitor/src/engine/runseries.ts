@@ -15,11 +15,16 @@ export interface RunSeries {
   hr: Float64Array; // bpm per second (watch samples held for up to gridGapSec), NaN gaps
   hrDense: boolean; // at least 4 instantaneous samples per minute
   power: Float64Array; // W per second (RunningPower), NaN gaps
+  /** steps per minute per second from the watch's step counts (records up to performance.stepMaxSpanSec long), NaN
+   * where no step record covers the second; length 0 when the run has none */
+  cadence?: Float64Array;
   /** rolling median of speed over `structure.smoothSec` seconds (needs `smoothMinValues` finite values), else NaN */
   smooth: Float64Array;
   /** speed and power for efforts (records, best windows, peak speed, critical speed): artefacts are NaN (artefacts.ts) */
   effortSpeed?: Float64Array;
   effortPower?: Float64Array;
+  /** per second of effortSpeed: 0 not suspect, 1 suspect and backed by evidence, 2 suspect and unverified (artefacts.ts) */
+  effortCheck?: Uint8Array;
   artefacts?: import('./artefacts').RunArtefacts;
 }
 
@@ -92,8 +97,94 @@ export function isDenseHr(hr: HrSamples, t0: number, t1: number, durationMin: nu
   return durationMin > 0 && inst / durationMin >= 4;
 }
 
+/** The watch's short step-count records (start, end, steps), sorted by start: the per-few-seconds counts written
+ * during workouts, not the phone's or the day's longer totals. */
+export function watchSteps(raw: RawData, maxSpanSec: number): { t: Float64Array; t2: Float64Array; v: Float64Array } {
+  const s = raw.records.StepCount;
+  if (!s) return { t: new Float64Array(0), t2: new Float64Array(0), v: new Float64Array(0) };
+  const idx: number[] = [];
+  for (let i = 0; i < s.t.length; i++) {
+    const span = s.t2[i] - s.t[i];
+    if (raw.sources[s.src[i]]?.isWatch && Number.isFinite(s.v[i]) && s.v[i] >= 0 && span > 0 && span <= maxSpanSec) idx.push(i);
+  }
+  idx.sort((a, b) => s.t[a] - s.t[b] || a - b);
+  return { t: Float64Array.from(idx.map((i) => s.t[i])), t2: Float64Array.from(idx.map((i) => s.t2[i])), v: Float64Array.from(idx.map((i) => s.v[i])) };
+}
+
+/** Steps per minute on the 1-s grid over [t0, t1): each record's steps spread evenly over the seconds it covers. */
+export function cadenceGrid(st: { t: Float64Array; t2: Float64Array; v: Float64Array }, t0: number, t1: number): Float64Array {
+  const L = Math.max(0, Math.floor(t1 - t0));
+  const steps = new Float64Array(L), cover = new Float64Array(L);
+  let any = false;
+  for (let i = Math.max(0, lowerBound(st.t, t0 - 120)); i < st.t.length && st.t[i] < t1; i++) {
+    const a = st.t[i] - t0, b = st.t2[i] - t0, rate = st.v[i] / (b - a);
+    if (b <= 0) continue;
+    for (let s = Math.max(0, Math.floor(a)); s < Math.min(L, Math.ceil(b)); s++) {
+      const o = Math.min(b, s + 1) - Math.max(a, s);
+      if (o <= 0) continue;
+      steps[s] += rate * o;
+      cover[s] += o;
+      any = true;
+    }
+  }
+  if (!any) return new Float64Array(0);
+  const out = new Float64Array(L).fill(NaN);
+  for (let s = 0; s < L; s++) if (cover[s] >= 0.5) out[s] = (steps[s] / cover[s]) * 60;
+  return out;
+}
+
+/** Centred rolling mean over `win` seconds, needing half the window finite. */
+export function rollingMean(v: Float64Array, win: number): Float64Array {
+  const out = new Float64Array(v.length).fill(NaN);
+  const h = Math.floor(win / 2);
+  for (let i = 0; i < v.length; i++) {
+    let s = 0, n = 0;
+    for (let j = Math.max(0, i - h); j <= Math.min(v.length - 1, i + h); j++) if (Number.isFinite(v[j])) (s += v[j], n++);
+    if (n >= Math.max(1, Math.floor((2 * h + 1) / 2))) out[i] = s / n;
+  }
+  return out;
+}
+
+/**
+ * Running seconds (review round 3, I3): moving seconds where you were running rather than walking. Where the watch
+ * counted steps, the smoothed cadence decides (at or above performance.runCadenceSpm), so a slow uphill stretch of
+ * running still counts; elsewhere the smoothed speed at or above your walk/run split decides.
+ */
+export function runningMask(rs: RunSeries, splitKmh: number, stopKmh: number, c: Config): Uint8Array {
+  const L = rs.L;
+  const out = new Uint8Array(L);
+  if (rs.speed.length !== L) return out;
+  const sm = rs.smooth.length === L ? rs.smooth : rs.speed;
+  const cad = rs.cadence?.length === L ? rollingMean(rs.cadence, c.performance.cadenceSmoothSec) : null;
+  for (let i = 0; i < L; i++) {
+    if (!(rs.speed[i] >= stopKmh)) continue;
+    if (cad && Number.isFinite(cad[i])) out[i] = cad[i] >= c.performance.runCadenceSpm ? 1 : 0;
+    else out[i] = (Number.isFinite(sm[i]) ? sm[i] : rs.speed[i]) >= splitKmh ? 1 : 0;
+  }
+  return out;
+}
+
+/**
+ * Running seconds for heart-rate ratios (efficiency, decoupling): heart rate lags a change of pace by tens of seconds,
+ * so the first performance.hrLagSec seconds of running after a walk or stop of at least hrLagMinWalkSec are left out
+ * (in a run–walk the low heart rate at the start of each run bout would otherwise flatter efficiency).
+ */
+export function hrLagMask(running: Uint8Array, c: Config): Uint8Array {
+  const out = Uint8Array.from(running);
+  const { hrLagSec, hrLagMinWalkSec } = c.performance;
+  for (let i = 0; i < running.length; i++) {
+    if (running[i]) continue;
+    let j = i;
+    while (j < running.length && !running[j]) j++;
+    if (j - i >= hrLagMinWalkSec) for (let k = j; k < Math.min(running.length, j + hrLagSec); k++) out[k] = 0;
+    i = j - 1;
+  }
+  return out;
+}
+
 export function buildRunSeries(raw: RawData, workouts: RawWorkout[], hr: HrSamples, gps: Map<number, RunGps>, c: Config): Map<number, RunSeries> {
   const p = c.performance;
+  const steps = watchSteps(raw, p.stepMaxSpanSec);
   const sp = sorted(raw.records.RunningSpeed);
   const pw = sorted(raw.records.RunningPower);
   const okSpeed = (v: number) => v >= 0 && v <= p.maxKmh;
@@ -134,6 +225,7 @@ export function buildRunSeries(raw: RawData, workouts: RawWorkout[], hr: HrSampl
       hr: grid(hr.t, hr.v, t0, t1, okHr, p.gridGapSec),
       hrDense: isDenseHr(hr, t0, t1, w.durationMin),
       power: grid(pw.t, pw.v, t0, t1, okPower, p.gridGapSec),
+      cadence: cadenceGrid(steps, t0, t1),
       smooth: speed.length ? rollingMedian(interpolateGaps(speed, c.structure.interpGapSec), c.structure.smoothSec, c.structure.smoothMinValues) : new Float64Array(0),
     });
   }
@@ -187,6 +279,7 @@ export function buildPowerSeries(raw: RawData, workouts: RawWorkout[], hr: HrSam
       hr: grid(hr.t, hr.v, w.t, w.t2, (v) => v >= p.hrMin && v <= p.hrMax, p.gridGapSec),
       hrDense: isDenseHr(hr, w.t, w.t2, w.durationMin),
       power: g,
+      cadence: new Float64Array(0),
       smooth: rollingMedian(interpolateGaps(g, c.structure.interpGapSec), c.structure.smoothSec, c.structure.smoothMinValues),
     });
   }

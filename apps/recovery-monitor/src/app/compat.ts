@@ -40,6 +40,8 @@ export function upgradeAnalysis(a: Analysis): UpgradedAnalysis {
       out.status = st;
     }
   }
+  // schema 4 → 5 (engine 0.12): no change of shape (new fields are optional); records and run metrics were computed
+  // differently, so the analysis keeps the legacy banner until the export is analysed again
   // engine < 0.8: no session load; the screens fall back to TRIMP
   if (out.sessions?.some((x) => !x.load)) out.sessions = out.sessions.map((x) => (x.load ? x : ({ ...x, load: { trimp: x.trimp, srpe: NaN, effortUsed: NaN, effortAssumed: false, factor: { value: NaN, source: 'none', detail: '', window: '', n: 0, confidence: 'default' }, load: x.trimp, basis: 'trimp' } } as typeof x)));
   return out;

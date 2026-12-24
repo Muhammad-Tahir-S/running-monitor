@@ -3,7 +3,7 @@
 // at the person's walk/run split. Stops (below the stop speed) are neither bouts nor moving time.
 import type { Config } from './config';
 import type { RawWorkout } from './types';
-import type { RunSeries } from './runseries';
+import { runningMask, type RunSeries } from './runseries';
 import { mean, median, sd } from './stats';
 
 export type StructureFamily = 'steady' | 'progressive' | 'variable' | 'run-walk' | 'intervals' | 'race' | 'unknown';
@@ -132,11 +132,11 @@ export function detectStructure(s: RunSeries, w: RawWorkout, splitKmh: number, w
       a = bouts[firstWork].a;
       b = bouts[lastWork].b;
     }
-    // running seconds only (smoothed speed at or above the split, review B3): a walk break or a stop at a crossing
-    // inside a steady run must not make it look variable or progressive
-    const sm = s.smooth.length === s.L ? s.smooth : s.speed;
-    const floor = stopAt === undefined && Number.isFinite(splitKmh) ? splitKmh : stop; // rides (power): every moving second
-    const runningAt = (i: number) => s.speed[i] >= stop && (Number.isFinite(sm[i]) ? sm[i] : s.speed[i]) >= floor;
+    // running seconds only (review B3, round 3 I3: cadence where the watch counted steps, else smoothed speed at or
+    // above the split): a walk break or a stop at a crossing inside a steady run must not make it look variable or
+    // progressive. Rides (power) use every moving second.
+    const mask = stopAt === undefined && Number.isFinite(splitKmh) ? runningMask(s, splitKmh, stop, c) : null;
+    const runningAt = (i: number) => (mask ? mask[i] === 1 : s.speed[i] >= stop);
     const bins: number[] = [];
     for (let x = a; x < b; x += k.steadyBinSec) {
       let sum = 0, n = 0;

@@ -82,3 +82,12 @@ describe('run–walk from detected bouts', async () => {
     expect(rw.hrDrop).toBeGreaterThan(30);
   });
 });
+
+describe('round 3: the partial second of a record window', () => {
+  it('does not subtract a whole stretch when the window ends in a near-stop', () => {
+    const v = new Float64Array(60).fill(15.5);
+    v[25] = 1.2; // a near-stop right after 25 s at 15.5 km/h (≈ 107.6 m)
+    for (let i = 26; i < 60; i++) v[i] = 1.2;
+    expect(fastestOver(v, 100, 1)).toBeGreaterThan(100 / (15.5 / 3.6) - 0.01); // ≈ 23.2 s, not 11.5
+  });
+});

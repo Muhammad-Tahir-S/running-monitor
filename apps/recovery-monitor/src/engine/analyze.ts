@@ -115,9 +115,10 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const sessions = assembleSessions(raw, kept, hr, gps, c, inputs?.efforts);
   const series = buildRunSeries(raw, kept, hr, gps, c);
   const runDays = new Map(kept.filter((w) => w.type === 'Running').map((w) => [w.id, localDay(w.t, w.off)]));
-  // speed and power for efforts, with artefacts (sensor spikes) removed (review B1)
+  // speed and power for efforts, with artefacts (sensor spikes) removed (review B1, round 3 C1)
   const speedSamples = sorted(raw.records.RunningSpeed);
-  const artefactSummary = cleanEffortSeries(series, runDays, speedSamples.t, speedSamples.v, gps, c);
+  const powerSamples = sorted(raw.records.RunningPower);
+  const artefactSummary = cleanEffortSeries(series, runDays, speedSamples.t, speedSamples.v, gps, c, powerSamples.t, powerSamples.v);
   const sessionOfWorkout = new Map<number, Session>();
   for (const s of sessions) for (const id of s.workoutIds) sessionOfWorkout.set(id, s);
   // 3. personal anchors at each month end, and the run structures that need them (METHOD §2)
