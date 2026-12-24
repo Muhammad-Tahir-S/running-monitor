@@ -45,11 +45,34 @@ describe('C1: compare a run with runs like it', () => {
     expect(pace.series.filter((x) => x.target)).toHaveLength(1);
     expect(pace.series.map((x) => x.date)).toEqual([...pace.series.map((x) => x.date)].sort());
     const hr = res.metrics.find((m) => m.key === 'hr')!;
-    expect(hr.betterThanPct).toBe(100);
+    expect(hr.betterThanPct).toBeNull(); // round 3, M7: heart rate has no better direction across paces
     expect(res.metrics.find((m) => m.key === 'cadence')!.betterThanPct).toBeNull();
     expect(res.metrics.some((m) => m.key === 'hrDrop')).toBe(false); // continuous run: no recoveries
   });
   it('is deterministic', () => {
     expect(JSON.stringify(compareRun(target, all, 'L2', 180, c))).toBe(JSON.stringify(compareRun(target, all, 'L2', 180, c)));
+  });
+});
+
+describe('round 3, M7: Compare tab details', async () => {
+  const { COMPARE_METRICS, defaultLevel, searchRuns } = await import('../src/engine/runcompare');
+  const { defaultConfig: c } = await import('../src/engine/config');
+  it('heart rate has no better direction (peers run at other paces)', () => {
+    expect(COMPARE_METRICS.find((m) => m.key === 'hr')!.higherIsBetter).toBeNull();
+  });
+  it('the default level counts peers in the chosen window', () => {
+    // a target with 6 L1 peers between 100 and 300 days before it, none in the last 90 days
+    const mk = (i: number, day: number) => ({ workoutId: i, start: day * 86400, date: new Date(day * 864e5).toISOString().slice(0, 10), durationMin: 40, distKm: 6, label: { family: 'steady', pattern: undefined, intensity: 'easy' }, structure: { family: 'steady' }, cls: 'easy' }) as never;
+    const runs = [...[0, 1, 2, 3, 4, 5].map((k) => mk(k + 1, 20000 + k * 30)), mk(99, 20400)];
+    const target = runs[runs.length - 1];
+    const short = c.compare.l1Days < 365 ? c.compare.l1Days : 90;
+    expect(defaultLevel(target, runs, c, 365)).toBe('L1');
+    expect(defaultLevel(target, runs, c, Math.min(short, 90))).not.toBe('L1');
+  });
+  it('the run picker reaches every run, by search', () => {
+    const runs = Array.from({ length: 300 }, (_, i) => ({ workoutId: i, start: i * 86400, date: new Date(i * 864e5).toISOString().slice(0, 10), distKm: i === 3 ? 21.1 : 5 }));
+    expect(searchRuns(runs, '', () => '')).toHaveLength(300);
+    expect(searchRuns(runs, '21.1 km', () => '').map((r) => r.workoutId)).toEqual([3]);
+    expect(searchRuns(runs, '1970-01-02', () => '').map((r) => r.workoutId)).toEqual([1]);
   });
 });

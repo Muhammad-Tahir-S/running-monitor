@@ -1,7 +1,7 @@
 // Hand-built SVG charts. Conventions: one y-axis with its unit named top-left, recessive grid, thin marks,
 // at most three colours plus grey per chart, values shown in a readout line above the plot (touch and drag, mouse hover
 // or arrow keys move a snapping cursor: useScrub) so nothing covers the data, an aria-label summary, and a "Show as table" alternative.
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 function useWidth(ref: RefObject<HTMLElement>, fallback = 640): number {
   const [w, setW] = useState(fallback);
@@ -40,15 +40,41 @@ function thinTicks(ticks: number[], sx: (v: number) => number, minPx: number): n
 const tick = (v: number) => (v === 0 ? '0' : Math.abs(v) >= 10 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(1).replace(/\.0$/, '') : v.toFixed(2));
 const sgnTick = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + tick(Math.abs(v));
 
+/** Every scrubbable chart on the page shares one tab stop (roving tabindex): the chart last focused (else the first)
+ * is in the tab order, the others are reached with Page Up / Page Down from a focused chart (review round 3, M3). */
+const SCRUB_SEL = 'svg[data-scrub]';
+function scrubCharts(): SVGSVGElement[] {
+  return typeof document === 'undefined' ? [] : [...document.querySelectorAll<SVGSVGElement>(SCRUB_SEL)];
+}
+function makeStop(el: SVGSVGElement | null) {
+  for (const x of scrubCharts()) x.setAttribute('tabindex', x === el ? '0' : '-1');
+}
+
 /**
  * The scrubber shared by every bar and line chart: touch and drag (or move the mouse) across the plot and a cursor
  * snaps to the nearest bar or point; left and right arrow keys step through them when the chart has focus (Home and End
- * jump to the ends, Escape clears). Vertical swipes still scroll the page (touch-action: pan-y). After a touch the
- * cursor stays on the last bar until the next touch, so the value can be read.
+ * jump to the ends, Escape clears, Page Up / Page Down go to the previous or next chart). A touch that starts moving
+ * vertically scrolls the page and leaves the cursor alone: the cursor follows a touch only once it moves sideways past
+ * a small slop, or on a tap (review round 3, M3). After a touch the cursor stays on the last bar until the next touch,
+ * so the value can be read. The plot is a slider for assistive technology: its value text is the readout.
  */
-export function useScrub(n: number, pxOf: (i: number) => number, W: number) {
+export function useScrub(n: number, pxOf: (i: number) => number, W: number, label: string, textOf: (i: number | null) => string) {
   const [active, setActive] = useState<number | null>(null);
   const dragging = useRef(false);
+  const start = useRef<{ x: number; y: number; id: number } | null>(null);
+  const ref = useRef<SVGSVGElement | null>(null);
+  const readoutId = useId();
+  const SLOP = 8;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // one tab stop: this chart becomes it only when no other chart is
+    const others = scrubCharts().filter((x) => x !== el);
+    el.setAttribute('tabindex', others.some((x) => x.getAttribute('tabindex') === '0') ? '-1' : '0');
+    return () => {
+      if (el.getAttribute('tabindex') === '0') makeStop(scrubCharts().find((x) => x !== el) ?? null);
+    };
+  }, []);
   const nearest = (clientX: number, el: Element) => {
     const r = el.getBoundingClientRect();
     const px = ((clientX - r.left) / Math.max(1, r.width)) * W;
@@ -62,52 +88,97 @@ export function useScrub(n: number, pxOf: (i: number) => number, W: number) {
     }
     return best < 0 ? null : best;
   };
+  const capture = (e: React.PointerEvent<SVGSVGElement>) => {
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* capture is best effort */
+    }
+  };
+  const a = active !== null && active < n ? active : null;
   const props = {
-    tabIndex: 0,
+    ref,
+    'data-scrub': '',
+    role: 'slider' as const,
+    'aria-label': label,
+    'aria-roledescription': 'chart',
+    'aria-valuemin': 0,
+    'aria-valuemax': Math.max(0, n - 1),
+    'aria-valuenow': a ?? undefined,
+    'aria-valuetext': textOf(a),
+    'aria-describedby': readoutId,
     style: { touchAction: 'pan-y' as const, cursor: 'crosshair' },
+    onFocus: (e: React.FocusEvent<SVGSVGElement>) => makeStop(e.currentTarget),
     onPointerDown: (e: React.PointerEvent<SVGSVGElement>) => {
-      dragging.current = true;
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        /* capture is best effort */
+      if (e.pointerType === 'mouse') {
+        dragging.current = true;
+        capture(e);
+        setActive(nearest(e.clientX, e.currentTarget));
+        return;
       }
-      setActive(nearest(e.clientX, e.currentTarget));
+      // touch or pen: wait to see which way it moves
+      start.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
     },
     onPointerMove: (e: React.PointerEvent<SVGSVGElement>) => {
+      const s0 = start.current;
+      if (s0 && !dragging.current) {
+        const dx = Math.abs(e.clientX - s0.x), dy = Math.abs(e.clientY - s0.y);
+        if (dx > SLOP && dx > dy) {
+          dragging.current = true;
+          capture(e);
+        } else if (dy > SLOP) {
+          start.current = null; // a vertical swipe: the page scrolls
+          return;
+        } else return;
+      }
       if (dragging.current || e.pointerType === 'mouse') setActive(nearest(e.clientX, e.currentTarget));
     },
-    onPointerUp: () => {
+    onPointerUp: (e: React.PointerEvent<SVGSVGElement>) => {
+      if (start.current && !dragging.current) setActive(nearest(e.clientX, e.currentTarget)); // a tap
+      start.current = null;
       dragging.current = false;
     },
     onPointerCancel: () => {
+      start.current = null;
       dragging.current = false;
     },
     onPointerLeave: (e: React.PointerEvent<SVGSVGElement>) => {
       if (e.pointerType === 'mouse' && !dragging.current) setActive(null);
     },
     onKeyDown: (e: React.KeyboardEvent<SVGSVGElement>) => {
-      if (!n) return;
       const k = e.key;
+      if (k === 'PageDown' || k === 'PageUp') {
+        const all = scrubCharts();
+        const i = all.indexOf(e.currentTarget);
+        const next = all[i + (k === 'PageDown' ? 1 : -1)];
+        if (next) {
+          e.preventDefault();
+          makeStop(next);
+          next.focus();
+        }
+        return;
+      }
+      if (!n) return;
       if (k === 'ArrowRight' || k === 'ArrowLeft' || k === 'Home' || k === 'End') {
         e.preventDefault();
         setActive((a) => (k === 'Home' ? 0 : k === 'End' ? n - 1 : a === null ? (k === 'ArrowRight' ? 0 : n - 1) : Math.max(0, Math.min(n - 1, a + (k === 'ArrowRight' ? 1 : -1)))));
       } else if (k === 'Escape') setActive(null);
     },
   };
-  return { active: active !== null && active < n ? active : null, props };
+  return { active: a, props, readoutId };
 }
 
 const SCRUB_HINT = 'Touch and drag for values';
+const SCRUB_HINT_KEYS = 'No value selected. Left and right arrow keys step through the values.';
 
 /** Frame shared by every chart: unit caption, readout line, plot, "Show as table". */
-function Frame(props: { unit: string; readout: ReactNode; children: ReactNode; table?: { head: string[]; rows: (string | number)[][] }; wrapRef: RefObject<HTMLDivElement> }) {
+function Frame(props: { unit: string; readout: ReactNode; readoutId?: string; children: ReactNode; table?: { head: string[]; rows: (string | number)[][] }; wrapRef: RefObject<HTMLDivElement> }) {
   const [showTable, setShowTable] = useState(false);
   return (
     <div className="chart" ref={props.wrapRef}>
       <div className="chart-top">
         <span className="chart-unit">{props.unit}</span>
-        <span className="chart-readout" aria-live="polite">
+        <span className="chart-readout" id={props.readoutId} aria-live="polite">
           {props.readout}
         </span>
       </div>
@@ -196,8 +267,18 @@ export function TimeChart(props: {
   y1 += pad;
   const sx = (x: number) => L + ((x - x0) / (x1 - x0)) * (W - L - R);
   const sy = (y: number) => T + (props.invert ? (y - y0) / (y1 - y0) : 1 - (y - y0) / (y1 - y0)) * (H - T - B);
-  const { active, props: scrub } = useScrub(xs.length, (i) => sx(xs[i]), W);
   const yf = props.yFmt ?? ((v: number) => v.toFixed(decimals));
+  const clipId = useId();
+  const textAt = (i: number | null) => {
+    if (i === null || xs[i] === undefined) return SCRUB_HINT_KEYS;
+    const x = xs[i];
+    const vals = series.map((s) => {
+      const p = s.points.find((q) => q.x === x);
+      return p && p.y !== null && Number.isFinite(p.y) ? `${s.name} ${yf(p.y)}` : null;
+    }).filter(Boolean);
+    return `${props.xTipFmt(x)}: ${vals.length ? vals.join(', ') : 'no data'}`;
+  };
+  const { active, props: scrub, readoutId } = useScrub(xs.length, (i) => sx(xs[i]), W, props.ariaLabel, textAt);
   if (!all.length)
     return (
       <div className="chart-empty" ref={wrap}>
@@ -223,8 +304,10 @@ export function TimeChart(props: {
     }
     return { d, gap };
   };
-  const paths = series.map(path);
-  const hasGaps = paths.some((p) => p.gap) || xs.some((x) => series.every((s) => !s.points.some((q) => q.x === x && q.y !== null && Number.isFinite(q.y))));
+  const isLine = (s: Series) => (s.style ?? 'line') === 'line' || s.style === 'line-dots';
+  // dashed connectors only for line series (review round 3, M2): the caption shows only when one is drawn
+  const paths = series.map((s) => (isLine(s) ? path(s) : { d: '', gap: '' }));
+  const hasGaps = paths.some((p) => p.gap);
   const ax = active !== null ? xs[active] : null;
   const valAt = (s: Series, x: number) => {
     const p = s.points.find((q) => q.x === x);
@@ -259,8 +342,13 @@ export function TimeChart(props: {
     })]),
   };
   return (
-    <Frame unit={props.unit} readout={readout} table={table} wrapRef={wrap}>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={props.ariaLabel} {...scrub}>
+    <Frame unit={props.unit} readout={readout} readoutId={readoutId} table={table} wrapRef={wrap}>
+      <svg viewBox={`0 0 ${W} ${H}`} {...scrub}>
+        <defs>
+          <clipPath id={clipId}>
+            <rect x={L} y={T - 5} width={W - L - R} height={H - T - B + 10} />
+          </clipPath>
+        </defs>
         {(props.bands ?? [])
           .filter((b) => b.x1 >= x0 && b.x0 <= x1)
           .map((b, i) => (
@@ -268,7 +356,7 @@ export function TimeChart(props: {
           ))}
         {props.band && <rect x={L} width={W - L - R} y={sy(props.band.hi)} height={Math.max(0, sy(props.band.lo) - sy(props.band.hi))} className="band" />}
         {props.band?.label && (
-          <text x={W - R - 2} y={sy(props.band.hi) - 4} className="ref-label" textAnchor="end">
+          <text x={W - R - 2} y={Math.max(T + 9, sy(props.band.hi) - 4)} className="ref-label" textAnchor="end">
             {props.band.label}
           </text>
         )}
@@ -289,11 +377,12 @@ export function TimeChart(props: {
         {(props.refs ?? []).map((r) => (
           <g key={r.label}>
             <line x1={L} x2={W - R} y1={sy(r.y)} y2={sy(r.y)} className="ref" />
-            <text x={W - R - 2} y={sy(r.y) - 4} className="ref-label" textAnchor="end">
+            <text x={W - R - 2} y={Math.max(T + 9, sy(r.y) - 4)} className="ref-label" textAnchor="end">
               {r.label}
             </text>
           </g>
         ))}
+        <g clipPath={`url(#${clipId})`}>
         {series.map((s, i) => {
           const color = s.color ?? 'var(--s1)';
           const st = s.style ?? 'line';
@@ -310,6 +399,7 @@ export function TimeChart(props: {
             </g>
           );
         })}
+        </g>
         {(props.rug ?? []).map((r, i) => (
           <line key={i} x1={sx(r.x)} x2={sx(r.x)} y1={H - B - 6} y2={H - B} stroke={r.color} strokeWidth={2} strokeLinecap="round" />
         ))}
@@ -349,7 +439,13 @@ export function ResponseChart(props: {
   const ks = [...new Set(rows.filter((r) => Number.isInteger(r.k)).map((r) => r.k))].sort((a, b) => a - b);
   const k0 = ks[0] ?? 0, k1 = ks[ks.length - 1] ?? 1;
   const sx = (k: number) => L + ((k - k0 + 0.5) / (k1 - k0 + 1)) * (W - L - R);
-  const { active, props: scrub } = useScrub(ks.length, (i) => sx(ks[i]), W);
+  const sgT = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(decimals)}`;
+  const rowText = (arr: typeof main, k: number) => {
+    const r = arr.find((x) => x.k === k);
+    return r ? `${sgT(r.mean)} (${sgT(r.lo)} to ${sgT(r.hi)}), ${r.n} sessions` : 'no data';
+  };
+  const textAt = (i: number | null) => (i === null || ks[i] === undefined ? SCRUB_HINT_KEYS : `${props.xLabel(ks[i], false)}: ${rowText(main, ks[i])}${compare ? `; easy ${rowText(cmp, ks[i])}` : ''}`);
+  const { active, props: scrub, readoutId } = useScrub(ks.length, (i) => sx(ks[i]), W, props.ariaLabel, textAt);
   const vals = [...main, ...cmp].flatMap((r) => [Number.isFinite(r.lo) ? r.lo : r.mean, Number.isFinite(r.hi) ? r.hi : r.mean]);
   if (!main.length)
     return (
@@ -387,8 +483,8 @@ export function ResponseChart(props: {
     rows: ks.map((k) => [props.xLabel(k, false), fmtR(pick(main, k)), ...(compare ? [fmtR(pick(cmp, k))] : [])]),
   };
   return (
-    <Frame unit={props.unit} readout={readout} table={table} wrapRef={wrap}>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={props.ariaLabel} {...scrub}>
+    <Frame unit={props.unit} readout={readout} readoutId={readoutId} table={table} wrapRef={wrap}>
+      <svg viewBox={`0 0 ${W} ${H}`} {...scrub}>
         {ak !== null && <line x1={sx(ak)} x2={sx(ak)} y1={T} y2={H - B} className="crosshair" />}
         {props.band ? <rect x={L} width={W - L - R} y={sy(props.band)} height={sy(-props.band) - sy(props.band)} className="band" /> : null}
         {props.band ? (
@@ -454,7 +550,8 @@ export function Bars(props: {
   const W = useWidth(wrap), H = W >= 700 ? 200 : 170, L = 36, R = 8, T = 8, B = 22;
   const bw = (W - L - R) / Math.max(1, data.length);
   const sxI = (i: number) => L + i * bw + bw / 2;
-  const { active, props: scrub } = useScrub(data.length, sxI, W);
+  const textAt = (i: number | null) => (i === null || !data[i] ? SCRUB_HINT_KEYS : `${props.xTipFmt(data[i].x)}: ${Number.isFinite(data[i].value) ? data[i].value.toFixed(decimals) : 'no data'} ${props.unit}${data[i].sub ? `, ${data[i].sub}` : ''}`);
+  const { active, props: scrub, readoutId } = useScrub(data.length, sxI, W, props.ariaLabel, textAt);
   const max = useMemo(() => Math.max(1, ...data.map((d) => (Number.isFinite(d.value) ? d.value : 0))), [data]);
   let ticks = niceTicks(0, max, 4);
   const step = ticks.length > 1 ? ticks[1] - ticks[0] : max;
@@ -480,8 +577,8 @@ export function Bars(props: {
     <span className="muted">{SCRUB_HINT}</span>
   );
   return (
-    <Frame unit={props.unit} readout={readout} wrapRef={wrap} table={{ head: ['Week', props.unit], rows: data.map((d) => [props.xTipFmt(d.x), Number.isFinite(d.value) ? d.value.toFixed(decimals) : '']) }}>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={props.ariaLabel} {...scrub}>
+    <Frame unit={props.unit} readout={readout} readoutId={readoutId} wrapRef={wrap} table={{ head: ['Week', props.unit], rows: data.map((d) => [props.xTipFmt(d.x), Number.isFinite(d.value) ? d.value.toFixed(decimals) : '']) }}>
+      <svg viewBox={`0 0 ${W} ${H}`} {...scrub}>
         {active !== null && <rect x={L + active * bw} width={bw} y={T} height={H - T - B} className="scrub-col" />}
         {ticks.map((v) => (
           <g key={v}>
@@ -501,7 +598,7 @@ export function Bars(props: {
               {h > 0 && <path d={`M${x},${sy(0)}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${sy(0)}Z`} fill={color} opacity={dim ? 0.45 : d.x === props.highlight ? 1 : 0.85} />}
               {d.x === props.highlight && <rect x={x} width={w} y={sy(0) + 2} height={3} rx={1.5} fill="var(--text)" />}
               {labelled.has(i) && (
-                <text x={Math.max(L + 12, x + w / 2)} y={H - 5} className="tick" textAnchor="middle">
+                <text x={Math.min(W - R - 14, Math.max(L + 12, x + w / 2))} y={H - 5} className="tick" textAnchor="middle">
                   {props.xTickFmt(d.x, i === Math.min(...labelled))}
                 </text>
               )}
@@ -528,7 +625,7 @@ export function Forest(props: { rows: { id: string; label: string; v: number; lo
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Response size of each marker the night after a hard session, in units of its usual variation">
         <line x1={sx(0)} x2={sx(0)} y1={T - 6} y2={H - 20} className="axis" />
         <line x1={sx(props.guide)} x2={sx(props.guide)} y1={T - 6} y2={H - 20} className="ref" />
-        <text x={sx(props.guide) + 4} y={T - 6} className="ref-label">
+        <text x={sx(props.guide) > W - 110 ? sx(props.guide) - 4 : sx(props.guide) + 4} y={T - 6} className="ref-label" textAnchor={sx(props.guide) > W - 110 ? 'end' : 'start'}>
           dependable ≥ {props.guide}
         </text>
         {niceTicks(xmin, xmax, 4).map((v) => (

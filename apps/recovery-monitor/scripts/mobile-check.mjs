@@ -1,7 +1,6 @@
 // Optional check (not part of npm test; needs `npm i --no-save playwright` and a Chrome or Chromium): renders the built
 // single-file app with an analysis at phone widths (375-430 px) and reports any element wider than the screen, label
 // tags overlapping their row, chart marks outside their plot and the latest-run label padding.
-// Renders the built app with a synthetic analysis at phone widths and reports horizontal overflow per route.
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -76,4 +75,4 @@ for (const w of widths) {
 await browser.close();
 srv.close();
 console.log(problems ? `PROBLEMS ${problems}` : 'OK');
-process.exit(0);
+process.exit(problems ? 1 : 0);

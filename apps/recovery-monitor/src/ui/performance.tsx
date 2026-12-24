@@ -8,7 +8,7 @@ import { ClassTag, Icon, InfoTip, LabelTag, Segmented } from './kit';
 import { Bars, TimeChart } from './charts';
 import type { Go } from './route';
 import { RateSession } from './profile';
-import { COMPARE_METRICS, compareRun, defaultLevel, type CompareLevel } from '../engine/runcompare';
+import { COMPARE_METRICS, compareRun, defaultLevel, searchRuns, type CompareLevel } from '../engine/runcompare';
 import { defaultConfig } from '../engine/config';
 
 const COUZENS_DEC = 'http://alancouzens.blogspot.com/2009/10/science-of-decoupling.html';
@@ -375,16 +375,24 @@ const windowName = (d: number) => (d % 365 === 0 ? `${d / 365} yr` : `${Math.rou
 export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
   const p = perf(a);
   // the analysis's own compare rules (older analyses: today's defaults for what they lack)
-  const saved = (a.config as Partial<typeof defaultConfig> | undefined)?.compare;
-  const c: typeof defaultConfig = { ...defaultConfig, compare: { ...defaultConfig.compare, ...(saved ?? {}) } };
-  const runs = p?.runs ?? [];
+  // memoised on the analysis, so the comparison is computed only when its inputs change (review round 3, M7)
+  const c: typeof defaultConfig = useMemo(() => {
+    const saved = (a.config as Partial<typeof defaultConfig> | undefined)?.compare;
+    return { ...defaultConfig, compare: { ...defaultConfig.compare, ...(saved ?? {}) } };
+  }, [a]);
+  const runs = useMemo(() => p?.runs ?? [], [p]);
   const idx = id ? runs.findIndex((r) => String(r.workoutId) === id) : -1;
   const r = runs[idx >= 0 ? idx : runs.length - 1];
   const [level, setLevel] = useState<CompareLevel | null>(null);
   const [win, setWin] = useState<number>(c.compare.l1Days);
   const [metric, setMetric] = useState('pace');
-  const lv: CompareLevel = level ?? (r ? defaultLevel(r, runs, c) : 'L1');
+  const [query, setQuery] = useState('');
+  // the default level is the closest with enough peers in the chosen window
+  const autoLevel = useMemo(() => (r ? defaultLevel(r, runs, c, win) : 'L1'), [r, runs, c, win]);
+  const lv: CompareLevel = level ?? autoLevel;
   const res = useMemo(() => (r ? compareRun(r, runs, lv, win, c) : null), [r, runs, lv, win, c]);
+  const describe = (x: RunPerf) => `${x.structure ? structureName(x.structure) : ''} ${x.label?.intensity ?? x.cls}`;
+  const found = useMemo(() => searchRuns(runs, query, describe), [runs, query]);
   if (!p || !r || !res) return <Empty text="Compare appears once the export has running workouts." />;
   const asOf = a.generatedFor.asOf;
   const m = res.metrics.find((x) => x.key === metric) ?? res.metrics[0];
@@ -393,19 +401,22 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
   const dec = def?.key === 'efSpeed' || def?.key === 'efPower' || def?.key === 'stride' ? 2 : def?.key === 'speed' || def?.key === 'decSpeed' || def?.key === 'vo' ? 1 : 0;
   const fmt = (v: number) => (isPace ? pace(v) : fixed(v, dec));
   const byX = new Map((m?.series ?? []).map((x) => [x.start / 86400, x]));
-  const recent = runs.slice(-60).reverse();
+  const PICK_MAX = 200;
+  const shown = found.slice(0, PICK_MAX);
   const pickRun = (wid: string) => go({ section: 'performance', sub: 'compare', id: wid });
   const pct = (x: number) => `${Math.round(x)}%`;
   return (
     <div className="stack">
       <div className="runpick">
+        <input type="search" aria-label="Search runs by date, distance or type" placeholder="Search runs: 2025-11, 5 km, run–walk…" value={query} onChange={(e) => setQuery(e.target.value)} />
         <select aria-label="Choose a run to compare" value={r.workoutId} onChange={(e) => pickRun(e.target.value)}>
-          {(recent.includes(r) ? recent : [r, ...recent]).map((x) => (
+          {(shown.includes(r) ? shown : [r, ...shown]).map((x) => (
             <option key={x.workoutId} value={x.workoutId}>
               {fmtDate(x.date, asOf)} · {fixed(x.distKm, 2)} km{x.structure ? ` · ${structureName(x.structure)}` : ''}
             </option>
           ))}
         </select>
+        <span className="muted foot">{found.length > PICK_MAX ? `Showing the newest ${PICK_MAX} of ${found.length} runs; search to narrow them.` : `${plural(found.length, 'run')}${query ? ' found' : ''}.`}</span>
       </div>
       <section className="card">
         <div className="card-head">
@@ -434,7 +445,11 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
             <div className="statgrid">
               <Stat label={`This run · ${def.label.toLowerCase()}`} value={`${fmt(m.value)}${isPace ? ' /km' : ''}`} sub={def.unit} />
               <Stat label="Median of the others" value={m.n ? `${fmt(m.peerMedian)}${isPace ? ' /km' : ''}` : '—'} sub={plural(m.n, 'run')} />
-              <Stat label="Percentile" value={m.n ? pct(m.percentile) : '—'} sub={m.n ? (m.betterThanPct === null ? 'of the others are lower' : `better than ${pct(m.betterThanPct)} of them`) : 'no others with this metric'} />
+              {m.betterThanPct === null ? (
+                <Stat label="Percentile" value={m.n ? pct(m.percentile) : '—'} sub={m.n ? 'of the others are lower' : 'no others with this metric'} />
+              ) : (
+                <Stat label={isPace ? 'Faster than' : 'Better than'} value={m.n ? pct(m.betterThanPct) : '—'} sub={m.n ? 'of the others' : 'no others with this metric'} />
+              )}
             </div>
             <TimeChart
               series={[
@@ -463,7 +478,7 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
         <section className="card">
           <div className="card-head">
             <h3>Every metric</h3>
-            <p className="sub">This run, the median of the {plural(res.peers.length, 'run')} like it, and where it sits among them (0% lowest, 100% highest).</p>
+            <p className="sub">This run, the median of the {plural(res.peers.length, 'run')} like it, and where it sits among them (0% lowest, 100% highest). Heart rate has no better or worse here: the others ran at other paces; efficiency judges it against pace.</p>
           </div>
           <div className="table-wrap">
             <table className="data">
@@ -481,7 +496,11 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
                   const f = (v: number) => (d.key === 'pace' ? pace(v) : fixed(v, d.key === 'efSpeed' || d.key === 'efPower' || d.key === 'stride' ? 2 : d.key === 'speed' || d.key === 'decSpeed' || d.key === 'vo' ? 1 : 0));
                   return (
                     <tr key={x.key} className={x.key === m?.key ? 'on' : ''} onClick={() => setMetric(x.key)}>
-                      <td>{d.label}</td>
+                      <td>
+                        <button type="button" className="textbtn" aria-pressed={x.key === m?.key} onClick={(e) => (e.stopPropagation(), setMetric(x.key))}>
+                          {d.label}
+                        </button>
+                      </td>
                       <td className="num">{f(x.value)}</td>
                       <td className="num">{x.n ? f(x.peerMedian) : '—'}</td>
                       <td className="num">{x.n ? pct(x.percentile) : '—'}</td>
@@ -653,7 +672,7 @@ export function Records({ a, go }: { a: Analysis; go: Go }) {
       <section className="card flush">
         <div className="card-head pad">
           <h3>Best times</h3>
-          <p className="sub">Short efforts come from Apple's running-speed samples, with no walking inside them. From 1 km up, a whole run that covers the distance also counts.</p>
+          <p className="sub">Short efforts come from Apple's running-speed samples, with no walking inside them. A burst of speed counts when the watch's power, step count or heart rate backs it; sensor glitches they contradict are left out. From 1 km up, a whole run that covers the distance also counts.</p>
         </div>
         <div className="table-wrap">
           <table className="data">
@@ -679,6 +698,7 @@ export function Records({ a, go }: { a: Analysis; go: Go }) {
                       {fmtDate(r.date, asOf, { weekday: false })}
                     </button>
                     {r.source === 'whole run' && <div className="muted foot">whole run</div>}
+                    {r.unverified && <div className="muted foot">no other sensor to confirm it</div>}
                   </td>
                 </tr>
               ))}
@@ -688,6 +708,7 @@ export function Records({ a, go }: { a: Analysis; go: Go }) {
         {p.peakSpeed && (
           <p className="foot pad-x">
             Peak speed: {fixed(p.peakSpeed.kmh, 1)} km/h on {fmtDate(p.peakSpeed.date, asOf)} (one sample).
+            {p.artefacts && p.artefacts.seconds > 0 ? ` ${plural(p.artefacts.seconds, 'second')} of sensor glitches left out.` : ''}
           </p>
         )}
       </section>

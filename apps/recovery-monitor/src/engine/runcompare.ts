@@ -26,7 +26,9 @@ const isInter = (r: RunPerf) => r.structure?.family === 'run-walk' || r.structur
 export const COMPARE_METRICS: CompareMetric[] = [
   { key: 'pace', label: 'Pace', unit: 'min per km', higherIsBetter: false, get: (r) => (isInter(r) ? r.runPaceSecKm : r.paceSecKm) },
   { key: 'speed', label: 'Speed', unit: 'km/h', higherIsBetter: true, get: (r) => kmh(isInter(r) ? r.runPaceSecKm : r.paceSecKm) },
-  { key: 'hr', label: 'Heart rate', unit: 'bpm', higherIsBetter: false, get: (r) => (isInter(r) ? r.runHr : r.hrAvg) },
+  // heart rate has no better direction here: peers at L2/L3 run at other paces, and a lower heart rate at an easier pace
+  // is not better (review round 3, M7). Efficiency (metres per beat) is the heart rate judged against pace.
+  { key: 'hr', label: 'Heart rate', unit: 'bpm', higherIsBetter: null, get: (r) => (isInter(r) ? r.runHr : r.hrAvg) },
   { key: 'efSpeed', label: 'Efficiency', unit: 'metres per beat', higherIsBetter: true, get: (r) => r.efSpeed },
   { key: 'efPower', label: 'Power per beat', unit: 'watts per beat', higherIsBetter: true, get: (r) => r.efPower },
   { key: 'decSpeed', label: 'Decoupling', unit: '% (size)', higherIsBetter: false, get: (r) => Math.abs(r.decSpeed) },
@@ -55,10 +57,21 @@ export function runPeers(target: RunPerf, runs: RunPerf[], level: CompareLevel, 
   return l2.filter((r) => Math.abs(r.durationMin - target.durationMin) <= c.compare.durationTol * target.durationMin);
 }
 
-/** The level the engine would use: the closest with at least compare.minPeers peers in the default window. */
-export function defaultLevel(target: RunPerf, runs: RunPerf[], c: Config): CompareLevel {
-  for (const L of ['L1', 'L2'] as const) if (runPeers(target, runs, L, c.compare.l1Days, c).length >= c.compare.minPeers) return L;
+/** The closest level with at least compare.minPeers peers in the chosen window (default: the engine's L1 window). */
+export function defaultLevel(target: RunPerf, runs: RunPerf[], c: Config, windowDays = c.compare.l1Days): CompareLevel {
+  for (const L of ['L1', 'L2'] as const) if (runPeers(target, runs, L, windowDays, c).length >= c.compare.minPeers) return L;
   return 'L3';
+}
+
+/** Runs for the picker, newest first: every run, filtered by a search over its date, distance and structure. */
+export function searchRuns<T extends Pick<RunPerf, 'date' | 'distKm'> & { start: number; workoutId: number }>(runs: T[], query: string, describe: (r: T) => string): T[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const out = [...runs].sort((a, b) => b.start - a.start || b.workoutId - a.workoutId);
+  if (!words.length) return out;
+  return out.filter((r) => {
+    const text = `${r.date} ${describe(r)} ${Number.isFinite(r.distKm) ? r.distKm.toFixed(1) + ' km' : ''}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
 }
 
 export interface MetricComparison {
