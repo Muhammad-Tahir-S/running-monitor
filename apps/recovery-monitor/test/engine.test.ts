@@ -59,16 +59,19 @@ describe('engine on a synthetic runner with planted effects', async () => {
   it('finds the planted sleeping-HR and breathing-rate responses', () => {
     expect(tier('night_hr')).toBe('dependable');
     expect(tier('night_resp')).toBe('dependable');
-    const k1 = a.trajectories.find((t) => t.marker === 'night_hr' && t.cls === 'hard' && t.k === 1)!;
-    expect(k1.lo).toBeLessThan(3);
-    expect(k1.hi).toBeGreaterThan(3);
+    const k1 = a.trajectories.find((t) => t.marker === 'night_hr' && t.cls === 'high' && t.k === 1)!;
+    expect(k1.mean).toBeGreaterThan(1.5);
+    expect(k1.lo).toBeGreaterThan(0);
   });
   it('does not promote pure-noise markers', () => {
     expect(['too-noisy', 'insufficient']).toContain(tier('wrist_temp'));
     expect(['too-noisy', 'insufficient']).toContain(tier('apple_rhr'));
   });
-  it('derives 2 easy days after hard sessions from the planted night-2 effect', () => {
-    expect(a.recoveryGaps.find((g) => g.cls === 'hard')).toMatchObject({ easyDays: 2, source: 'your data' });
+  it('derives 2 easy days after high-load runs from the planted night-2 effect', () => {
+    const g = a.recoveryGaps.find((x) => x.key === 'high·run')!;
+    expect(g.easyDays).toBe(2);
+    expect(g.nEff).toBeGreaterThanOrEqual(8);
+    expect(g.source).not.toBe('research default');
   });
 });
 
@@ -79,7 +82,7 @@ describe('engine on a runner with no response', async () => {
   });
   it('falls back to research defaults for the recovery gap', () => {
     for (const g of a.recoveryGaps) expect(g.source).toBe('research default');
-    expect(a.recoveryGaps.find((g) => g.cls === 'hard')!.easyDays).toBe(2);
+    expect(a.recoveryGaps.find((g) => g.key === 'high·run')!.easyDays).toBe(2);
   });
   it('makes no readiness call instead of an all-clear', () => {
     const rec = (a.status as { recommendation: { level: string; text: string } }).recommendation;
@@ -98,7 +101,7 @@ describe('engine on a lifter (no running at all)', async () => {
   });
   it('finds the planted sleeping-HR response after hard lifting and derives a gap', () => {
     expect(a.evaluation.find((e) => e.id === 'night_hr')!.tier).toBe('dependable');
-    expect(a.recoveryGaps.find((g) => g.cls === 'hard')).toMatchObject({ source: 'your data' });
+    expect(a.recoveryGaps.some((g) => g.group === 'strength' && g.source !== 'research default')).toBe(true);
   });
   it('tracks a lifting plan with targets against an explicit today', async () => {
     const { trackPlan, validatePlan } = await import('../src/engine/plan');

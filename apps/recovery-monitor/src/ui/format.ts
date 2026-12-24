@@ -108,7 +108,7 @@ export function compactLabel(l: string): string {
 }
 
 export const LEVEL_NAME: Record<string, string> = { green: 'Clear', amber: 'Caution', red: 'Alert', none: 'No call', na: 'No data' };
-export const TIER_NAME: Record<string, string> = { dependable: 'Dependable', supporting: 'Supporting', 'too-noisy': 'Too noisy', insufficient: 'Not enough data' };
+export const TIER_NAME: Record<string, string> = { dependable: 'Dependable', supporting: 'Supporting', 'too-noisy': 'Too noisy', insufficient: 'Unvalidated' };
 export const CLASS_NAME: Record<string, string> = { hard: 'Hard', 'hard+long': 'Hard + long', long: 'Long', easy: 'Easy', nodata: 'No HR data', 'run-nodata': 'No HR data', other: 'Not training' };
 export const GROUP_NAME: Record<string, string> = { run: 'Running', walk: 'Walking', cycle: 'Cycling', swim: 'Swimming', cardio: 'Cardio', strength: 'Strength', intervals: 'Intervals', sport: 'Sport', recovery: 'Yoga and stretching', other: 'Other' };
 export const STRUCTURE_NAME: Record<string, string> = { steady: 'Steady', progressive: 'Progressive', variable: 'Variable', 'run-walk': 'Run–walk', intervals: 'Intervals', race: 'Race', unknown: 'Unknown structure' };

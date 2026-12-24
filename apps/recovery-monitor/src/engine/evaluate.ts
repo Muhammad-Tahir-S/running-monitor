@@ -1,25 +1,39 @@
-// Marker evaluation: personal noise floors, event-study recovery curves with seeded bootstrap CIs,
-// a distributed-lag regression cross-check, time to baseline, reliability tiers and recovery gaps.
+// Marker evaluation on continuous load (METHOD §6–§7): recency-weighted baselines, a rolling normal range, marker
+// qualification on all history plus a time split, recency-weighted response estimates with a change check, and
+// response curves per personal load band.
 import type { Config } from './config';
 import type { DlCoef, MarkerDef, MarkerEval, Session, Tier, Trajectory } from './types';
-import { bootstrapMeanCI, hashString, mean, ols, sd } from './stats';
+import { blockBootstrapDiff, bootstrapMeanCI, hashString, kishN, mean, ols, quantile, rng, sd, weightedMean, wls } from './stats';
+import { isHighBand, type Band } from './load';
 import { DEMANDING } from './sessions';
 import type { EasyRunResult } from './easyrun';
 
 export type Panel = Map<number, Record<string, number>>;
-export const CLASSES = ['hard', 'hard+long', 'long', 'easy'] as const;
+export const BANDS = ['low', 'mid', 'high', 'very-high', 'rest'] as const;
 const RANK: Record<string, number> = { 'hard+long': 4, hard: 3, long: 2, easy: 1 };
 
 export interface EvalContext {
   panel: Panel;
-  sessions: Session[];
   excluded: Set<number>;
   firstDay: number;
   lastDay: number;
+  bands: Map<number, Band>; // effective band of each day's counted load
+  loadUnits: Map<number, number>; // the day's counted load in units of its own high-load cut (P67)
+  breakDay: number; // latest break at or before asOf (−Infinity when none)
+  asOf: number;
   c: Config;
 }
 
-/** One event per day: the most demanding session class of that day. */
+export interface Noise {
+  sd: number;
+  swc: number;
+  sd3: number;
+  n: number;
+  scope: 'window' | 'all-history';
+  typical: number;
+}
+
+/** One event per day: the most demanding session class of that day (legacy charts and older plan logic). */
 export function eventsByDay(sessions: Session[]): Map<number, string> {
   const m = new Map<number, string>();
   for (const s of sessions) {
@@ -30,216 +44,316 @@ export function eventsByDay(sessions: Session[]): Map<number, string> {
   return m;
 }
 
-function isDemanding(cls: string | undefined) {
-  return !!cls && (DEMANDING as string[]).includes(cls);
-}
-
-/** activity group of the session that sets each day's class (see eventsByDay) */
-export function eventGroups(sessions: Session[]): Map<number, string> {
-  const m = new Map<number, [string, string]>();
-  for (const s of sessions) {
-    if (!(s.cls in RANK) || s.counts === false) continue;
-    const cur = m.get(s.day);
-    if (!cur || RANK[s.cls] > RANK[cur[0]]) m.set(s.day, [s.cls, s.group]);
-  }
-  return new Map([...m].map(([d, [, g]]) => [d, g]));
-}
-
 export class MarkerEvaluator {
-  private events: Map<number, string>;
-  private groupsOfDay: Map<number, string>;
-  constructor(private ctx: EvalContext) {
-    this.events = eventsByDay(ctx.sessions);
-    this.groupsOfDay = eventGroups(ctx.sessions);
-  }
+  private baseCache = new Map<string, number>();
+  private noiseCache = new Map<string, Noise>();
+  constructor(public ctx: EvalContext) {}
 
   value(day: number, m: string): number {
     if (this.ctx.excluded.has(day)) return NaN;
     const v = this.ctx.panel.get(day)?.[m];
     return v === undefined ? NaN : v;
   }
-
-  /** Days recently hit by a demanding session are not used for baselines. */
-  affected(day: number, def: MarkerDef): boolean {
-    const a = this.ctx.c.evaluation.affectedAfterDays;
-    for (let k = def.kind === 'daily' ? 0 : 1; k <= a; k++) if (isDemanding(this.events.get(day - k))) return true;
-    return false;
+  isHigh(day: number): boolean {
+    return isHighBand(this.ctx.bands.get(day));
   }
-
+  band(day: number): Band | undefined {
+    return this.ctx.bands.get(day);
+  }
+  /** nights (days) 1–2 after a high-load day are affected; for daily markers days 0–2 */
+  affected(day: number, def: MarkerDef): boolean {
+    const ks = def.kind === 'daily' ? [0, ...this.ctx.c.recency.baselineExcludeAfterHigh] : this.ctx.c.recency.baselineExcludeAfterHigh;
+    return ks.some((k) => this.isHigh(day - k));
+  }
+  /** clean: no high-load day in the prior noiseCleanAfterHighDays days */
   clean(day: number, def: MarkerDef): boolean {
-    const n = this.ctx.c.evaluation.noiseCleanDays;
-    for (let k = def.kind === 'daily' ? 0 : 1; k <= n; k++) if (isDemanding(this.events.get(day - k))) return false;
+    const n = this.ctx.c.recency.noiseCleanAfterHighDays;
+    for (let k = def.kind === 'daily' ? 0 : 1; k <= (def.kind === 'daily' ? n - 1 : n); k++) if (this.isHigh(day - k)) return false;
     return true;
   }
 
+  /** Exponentially weighted mean of prior unaffected nights (10-day half-life, ≥ 5 nights), NaN while building. */
   baseline(day: number, def: MarkerDef): number {
-    const e = this.ctx.c.evaluation;
-    const collect = (span: number) => {
-      const xs: number[] = [];
-      for (let d = day - span; d < day; d++) {
-        if (this.affected(d, def)) continue;
-        const v = this.value(d, def.id);
-        if (Number.isFinite(v)) xs.push(v);
-      }
-      return xs;
-    };
-    let xs = collect(e.baselineDays);
-    if (xs.length < e.baselineMinValues) xs = collect(e.baselineExtendDays);
-    return xs.length >= 3 ? mean(xs) : NaN;
-  }
-
-  noise(def: MarkerDef): { sd: number; sd3: number; n: number; typical: number } {
-    const devs = new Map<number, number>();
-    const vals: number[] = [];
-    for (let d = this.ctx.firstDay; d <= this.ctx.lastDay; d++) {
+    const key = `${def.id}|${day}`;
+    const hit = this.baseCache.get(key);
+    if (hit !== undefined) return hit;
+    const r = this.ctx.c.recency;
+    let s = 0, sw = 0, n = 0;
+    for (let d = day - r.baselineLookbackDays; d < day; d++) {
+      if (this.affected(d, def)) continue;
       const v = this.value(d, def.id);
       if (!Number.isFinite(v)) continue;
-      vals.push(v);
-      if (!this.clean(d, def)) continue;
-      const b = this.baseline(d, def);
-      if (Number.isFinite(b)) devs.set(d, v - b);
+      const w = 0.5 ** ((day - d) / r.baselineHalfLifeDays);
+      s += w * v;
+      sw += w;
+      n++;
+    }
+    const b = n >= r.baselineMinNights ? s / sw : NaN;
+    this.baseCache.set(key, b);
+    return b;
+  }
+
+  /** The normal range as of `asOf` (or over all history): deviations on clean nights. */
+  noise(def: MarkerDef, asOf: number | 'all'): Noise {
+    const key = `${def.id}|${asOf}`;
+    const hit = this.noiseCache.get(key);
+    if (hit) return hit;
+    const r = this.ctx.c.recency;
+    const collect = (from: number, to: number) => {
+      const devs = new Map<number, number>();
+      for (let d = from; d <= to; d++) {
+        const v = this.value(d, def.id);
+        if (!Number.isFinite(v) || !this.clean(d, def)) continue;
+        const b = this.baseline(d, def);
+        if (Number.isFinite(b)) devs.set(d, v - b);
+      }
+      return devs;
+    };
+    const end = asOf === 'all' ? this.ctx.lastDay : asOf;
+    let devs = asOf === 'all' ? collect(this.ctx.firstDay, end) : collect(end - r.noiseWindowDays + 1, end);
+    let scope: Noise['scope'] = asOf === 'all' ? 'all-history' : 'window';
+    if (asOf !== 'all' && devs.size < r.noiseMinCleanNights) {
+      devs = collect(this.ctx.firstDay, end);
+      scope = 'all-history';
     }
     const three: number[] = [];
     for (const [d, x] of devs) if (devs.has(d - 1) && devs.has(d - 2)) three.push((x + devs.get(d - 1)! + devs.get(d - 2)!) / 3);
-    return { sd: sd([...devs.values()]), sd3: sd(three), n: devs.size, typical: mean(vals) };
+    const vals: number[] = [];
+    for (let d = this.ctx.firstDay; d <= end; d++) {
+      const v = this.value(d, def.id);
+      if (Number.isFinite(v)) vals.push(v);
+    }
+    const sdv = sd([...devs.values()]);
+    const out: Noise = { sd: sdv, swc: 0.5 * sdv, sd3: sd(three), n: devs.size, scope, typical: mean(vals) };
+    this.noiseCache.set(key, out);
+    return out;
   }
 
-  /** each session day's mean deviation over nights (days) 1–2 from its clean baseline, with a 95% bootstrap CI */
+  /** The baseline an event on day e is measured against: the night after it (nightly) or the day itself (daily). */
+  eventBase(e: number, def: MarkerDef): number {
+    return this.baseline(def.kind === 'daily' ? e : e + 1, def);
+  }
+  /** Deviation at night (day) k after event e. */
+  devAt(e: number, k: number, def: MarkerDef): number {
+    const b = this.eventBase(e, def);
+    const v = this.value(e + k + (def.kind === 'daily' ? -1 : 0), def.id);
+    return Number.isFinite(b) && Number.isFinite(v) ? v - b : NaN;
+  }
+  /** Mean deviation over nights 1–2 after event e (days 0–1 for daily markers). */
+  dev12(e: number, def: MarkerDef): number {
+    return mean([this.devAt(e, 1, def), this.devAt(e, 2, def)].filter(Number.isFinite));
+  }
+
+  /** Days of a band (not excluded) in [from, to]. */
+  bandDays(pred: (b: Band | undefined) => boolean, from = this.ctx.firstDay, to = this.ctx.lastDay): number[] {
+    const out: number[] = [];
+    for (let d = from; d <= to; d++) if (!this.ctx.excluded.has(d) && pred(this.band(d))) out.push(d);
+    return out;
+  }
+
+  /** Response curves per load band, k = kMin..kMax and the pooled nights 1–2 (k = 1.5), with seeded bootstrap CIs. */
+  trajectories(def: MarkerDef): Trajectory[] {
+    const e = this.ctx.c.evaluation;
+    const out: Trajectory[] = [];
+    for (const band of BANDS) {
+      const days = this.bandDays((b) => b === band);
+      for (let k = e.kMin; k <= e.kMax; k++) {
+        const xs = days.map((d) => this.devAt(d, k, def)).filter(Number.isFinite);
+        const [lo, hi] = bootstrapMeanCI(xs, e.bootstrapReps, hashString(`${def.id}|${band}|${k}`, e.seed));
+        out.push({ marker: def.id, cls: band, k, mean: mean(xs), lo, hi, n: xs.length });
+      }
+      const pooled = days.map((d) => this.dev12(d, def)).filter(Number.isFinite);
+      const [plo, phi] = bootstrapMeanCI(pooled, e.bootstrapReps, hashString(`${def.id}|${band}|pooled12`, e.seed));
+      out.push({ marker: def.id, cls: band, k: 1.5, mean: mean(pooled), lo: plo, hi: phi, n: pooled.length });
+    }
+    return out;
+  }
+
+  /** Pooled nights 1–2 response for a set of event days, with a bootstrap CI. */
   pooledResponse(def: MarkerDef, days: number[], label: string): { mean: number; lo: number; hi: number; n: number } {
     const e = this.ctx.c.evaluation;
-    const xs: number[] = [];
-    for (const d of [...days].sort((a, b) => a - b)) {
-      if (this.ctx.excluded.has(d)) continue;
-      const b0 = this.baseline(d, def);
-      const v = mean([1, 2].map((j) => this.value(d + j, def.id)).filter(Number.isFinite));
-      if (Number.isFinite(b0) && Number.isFinite(v)) xs.push(v - b0);
-    }
+    const xs = [...days].sort((a, b) => a - b).filter((d) => !this.ctx.excluded.has(d)).map((d) => this.dev12(d, def)).filter(Number.isFinite);
     const [lo, hi] = bootstrapMeanCI(xs, e.bootstrapReps, hashString(`${def.id}|${label}|pooled`, e.seed));
     return { mean: mean(xs), lo, hi, n: xs.length };
   }
 
-  trajectories(def: MarkerDef): Trajectory[] {
+  /**
+   * Distributed-lag regression of the marker on load (in units of your high-load cut) at lags 1 and 2 (daily: 0 and
+   * 1), with block fixed effects and Newey–West errors. β12 = the sum of the two lags. Optional day weights (WLS).
+   */
+  dl(def: MarkerDef, from: number, to: number, weight?: (d: number) => number): { beta12: number; se: number; lo: number; hi: number; n: number; coefs: DlCoef[] } | null {
     const e = this.ctx.c.evaluation;
-    const out: Trajectory[] = [];
-    for (const cls of CLASSES) {
-      const days = [...this.events.entries()].filter(([d, c]) => c === cls && !this.ctx.excluded.has(d)).map(([d]) => d).sort((a, b) => a - b);
-      const base = new Map(days.map((d) => [d, this.baseline(d, def)]));
-      for (let k = e.kMin; k <= e.kMax; k++) {
-        const xs: number[] = [];
-        for (const d of days) {
-          const b = base.get(d)!;
-          const v = this.value(d + k, def.id);
-          if (Number.isFinite(b) && Number.isFinite(v)) xs.push(v - b);
-        }
-        const [lo, hi] = bootstrapMeanCI(xs, e.bootstrapReps, hashString(`${def.id}|${cls}|${k}`, e.seed));
-        out.push({ marker: def.id, cls, k, mean: mean(xs), lo, hi, n: xs.length });
-      }
-      // pooled response window: each session's mean deviation over nights (days) 1 and 2, coded k = 1.5
-      const pooled: number[] = [];
-      for (const d of days) {
-        const b = base.get(d)!;
-        const v = [1, 2].map((k) => this.value(d + k, def.id)).filter(Number.isFinite);
-        if (Number.isFinite(b) && v.length) pooled.push(mean(v) - b);
-      }
-      const [plo, phi] = bootstrapMeanCI(pooled, e.bootstrapReps, hashString(`${def.id}|${cls}|pooled12`, e.seed));
-      out.push({ marker: def.id, cls, k: 1.5, mean: mean(pooled), lo: plo, hi: phi, n: pooled.length });
-    }
-    // hard sessions split by activity group (e.g. hard·run vs hard·strength), where there are enough of them
-    const byGroup = new Map<string, number[]>();
-    for (const [d, c] of this.events) {
-      if ((c !== 'hard' && c !== 'hard+long') || this.ctx.excluded.has(d)) continue;
-      const g = this.groupsOfDay.get(d)!;
-      (byGroup.get(g) || byGroup.set(g, []).get(g)!).push(d);
-    }
-    for (const [g, days] of [...byGroup].sort((x, y) => x[0].localeCompare(y[0]))) {
-      if (days.length < e.tierMinSessions || byGroup.size < 2) continue;
-      days.sort((x, y) => x - y);
-      const label = `hard·${g}`;
-      for (const k of [1, 1.5, 2]) {
-        const xs: number[] = [];
-        for (const d of days) {
-          const b0 = this.baseline(d, def);
-          const v = k === 1.5 ? mean([1, 2].map((j) => this.value(d + j, def.id)).filter(Number.isFinite)) : this.value(d + k, def.id);
-          if (Number.isFinite(b0) && Number.isFinite(v)) xs.push(v - b0);
-        }
-        const [lo, hi] = bootstrapMeanCI(xs, e.bootstrapReps, hashString(`${def.id}|${label}|${k}`, e.seed));
-        out.push({ marker: def.id, cls: label, k, mean: mean(xs), lo, hi, n: xs.length });
-      }
-    }
-    return out;
-  }
-
-  /** Distributed-lag regression on all days: indicators for each class at lags 0..4 plus
-   *  fixed effects for consecutive blocks of days; Newey-West standard errors. */
-  distributedLag(def: MarkerDef): DlCoef[] {
-    return [...this.dlModel(def, [[0], [1], [2], [3], [4]]), ...this.dlModel(def, [[0], [1, 2], [3, 4]]).filter((d) => d.lag !== 0)];
-  }
-
-  /** lagGroups: each group becomes one indicator per class (a group of several lags is coded by its mean lag). */
-  private dlModel(def: MarkerDef, lagGroups: number[][]): DlCoef[] {
-    const e = this.ctx.c.evaluation;
-    const lags = lagGroups.map((g) => g.reduce((a, b) => a + b, 0) / g.length);
-    const rowsX: number[][] = [], ys: number[] = [];
-    const blocks = Math.floor((this.ctx.lastDay - this.ctx.firstDay) / e.dlBlockDays) + 1;
-    const usedBlocks = new Set<number>();
+    const lags = def.kind === 'daily' ? [0, 1] : [1, 2];
+    const L = (d: number) => this.ctx.loadUnits.get(d) ?? 0;
     const pre: { d: number; v: number; b: number }[] = [];
-    for (let d = this.ctx.firstDay; d <= this.ctx.lastDay; d++) {
+    for (let d = Math.max(from, this.ctx.firstDay); d <= Math.min(to, this.ctx.lastDay); d++) {
       const v = this.value(d, def.id);
       if (!Number.isFinite(v)) continue;
-      const b = Math.floor((d - this.ctx.firstDay) / e.dlBlockDays);
-      usedBlocks.add(b);
-      pre.push({ d, v, b });
+      pre.push({ d, v, b: Math.floor((d - this.ctx.firstDay) / e.dlBlockDays) });
     }
-    const blockIdx = new Map([...usedBlocks].sort((a, b) => a - b).map((b, i) => [b, i]));
-    for (const { d, v, b } of pre) {
-      const x = new Array(blockIdx.size + CLASSES.length * lags.length).fill(0);
-      x[blockIdx.get(b)!] = 1;
-      CLASSES.forEach((cls, ci) =>
-        lagGroups.forEach((g, li) => {
-          if (g.some((L) => this.events.get(d - L) === cls)) x[blockIdx.size + ci * lags.length + li] = 1;
-        }),
-      );
-      rowsX.push(x);
-      ys.push(v);
-    }
-    void blocks;
-    // drop indicator columns that never fire (they make the system singular)
-    const p = rowsX.length ? rowsX[0].length : 0;
-    const keep: number[] = [];
-    for (let j = 0; j < p; j++) if (rowsX.some((r) => r[j] !== 0)) keep.push(j);
-    const X = rowsX.map((r) => keep.map((j) => r[j]));
-    const fit = ols(X, ys, e.dlHacLag);
-    const out: DlCoef[] = [];
-    if (!fit.ok) return out;
-    CLASSES.forEach((cls, ci) =>
-      lags.forEach((L, li) => {
-        const j = keep.indexOf(blockIdx.size + ci * lags.length + li);
-        if (j < 0 || !(fit.se[j] > 1e-9) || !Number.isFinite(fit.se[j])) return; // not identifiable
-        out.push({ marker: def.id, cls, lag: L, est: fit.beta[j], lo: fit.beta[j] - 1.96 * fit.se[j], hi: fit.beta[j] + 1.96 * fit.se[j] });
-      }),
-    );
-    return out;
+    if (pre.length < 20) return null;
+    const blocks = [...new Set(pre.map((x) => x.b))].sort((a, b) => a - b);
+    const bi = new Map(blocks.map((b, i) => [b, i]));
+    const X = pre.map(({ d, b }) => {
+      const row = new Array(blocks.length + lags.length).fill(0);
+      row[bi.get(b)!] = 1;
+      lags.forEach((g, i) => (row[blocks.length + i] = L(d - g)));
+      return row;
+    });
+    const y = pre.map((x) => x.v);
+    if (!X.some((r) => r[blocks.length] !== 0) || !X.some((r) => r[blocks.length + 1] !== 0)) return null;
+    const fit = weight ? wls(X, y, pre.map((x) => weight(x.d)), e.dlHacLag) : ols(X, y, e.dlHacLag);
+    if (!fit.ok) return null;
+    const i1 = blocks.length, i2 = blocks.length + 1;
+    const beta12 = fit.beta[i1] + fit.beta[i2];
+    const v = fit.V[i1][i1] + fit.V[i2][i2] + 2 * fit.V[i1][i2];
+    const se = Math.sqrt(Math.max(0, v));
+    if (!(se > 1e-9)) return null;
+    const coefs: DlCoef[] = lags.map((g, i) => ({ marker: def.id, cls: 'load', lag: g, est: fit.beta[blocks.length + i], lo: fit.beta[blocks.length + i] - 1.96 * fit.se[blocks.length + i], hi: fit.beta[blocks.length + i] + 1.96 * fit.se[blocks.length + i] }));
+    coefs.push({ marker: def.id, cls: 'load', lag: 1.5, est: beta12, lo: beta12 - 1.96 * se, hi: beta12 + 1.96 * se });
+    return { beta12, se, lo: beta12 - 1.96 * se, hi: beta12 + 1.96 * se, n: pre.length, coefs };
   }
 
-  perSessionDeviation(def: MarkerDef, cls: string, k: number): number[] {
-    const out: number[] = [];
-    for (const [d, c] of this.events) {
-      if (c !== cls || this.ctx.excluded.has(d)) continue;
-      const b = this.baseline(d, def), v = this.value(d + k, def.id);
-      if (Number.isFinite(b) && Number.isFinite(v)) out.push(v - b);
+  /** Nights 1–2 after high and very-high days minus the same after low and rest days, in [from, to]. */
+  contrast(def: MarkerDef, from: number, to: number): { contrast: number; nHigh: number; nLow: number } {
+    const hi = this.bandDays((b) => isHighBand(b), from, to).map((d) => this.dev12(d, def)).filter(Number.isFinite);
+    const lo = this.bandDays((b) => b === 'low' || b === 'rest', from, to).map((d) => this.dev12(d, def)).filter(Number.isFinite);
+    return { contrast: mean(hi) - mean(lo), nHigh: hi.length, nLow: lo.length };
+  }
+
+  /** Out-of-sample R²: deviations regressed on load at the two lags in the earlier half, scored on the later half. */
+  oosR2(def: MarkerDef, split: number): number {
+    const lags = def.kind === 'daily' ? [0, 1] : [1, 2];
+    const L = (d: number) => this.ctx.loadUnits.get(d) ?? 0;
+    const rows = (from: number, to: number) => {
+      const out: { x: number[]; y: number }[] = [];
+      for (let d = from; d <= to; d++) {
+        const v = this.value(d, def.id), b = this.baseline(d, def);
+        if (Number.isFinite(v) && Number.isFinite(b)) out.push({ x: [1, ...lags.map((g) => L(d - g))], y: v - b });
+      }
+      return out;
+    };
+    const tr = rows(this.ctx.firstDay, split - 1), te = rows(split, this.ctx.lastDay);
+    if (tr.length < 20 || te.length < 20) return NaN;
+    const f = ols(tr.map((r) => r.x), tr.map((r) => r.y));
+    if (!f.ok) return NaN;
+    const my = mean(te.map((r) => r.y));
+    let sse = 0, sst = 0;
+    for (const r of te) {
+      const p = r.x.reduce((s, v, i) => s + v * f.beta[i], 0);
+      sse += (r.y - p) ** 2;
+      sst += (r.y - my) ** 2;
     }
-    return out;
+    return sst > 0 ? 1 - sse / sst : NaN;
+  }
+
+  /** The change check (R3): nights 1–2 contrast of the last `recentDays` days against earlier data, as of day t. */
+  changingAt(def: MarkerDef, t: number, sdAll: number): { diff: number; lo: number; hi: number; fires: boolean } {
+    const cc = this.ctx.c.recency.changeCheck;
+    const from = Math.max(this.ctx.firstDay, this.ctx.breakDay);
+    type DayRec = { hi: number; lo: number };
+    const rec = (d: number): DayRec => {
+      const b = this.band(d);
+      const v = this.ctx.excluded.has(d) ? NaN : this.dev12(d, def);
+      return { hi: isHighBand(b) ? v : NaN, lo: b === 'low' || b === 'rest' ? v : NaN };
+    };
+    const early: DayRec[] = [], late: DayRec[] = [];
+    for (let d = from; d <= t; d++) (d > t - cc.recentDays ? late : early).push(rec(d));
+    const stat = (xs: DayRec[]) => mean(xs.map((x) => x.hi)) - mean(xs.map((x) => x.lo));
+    const r = blockBootstrapDiff(early, late, stat, cc.blockDays, cc.reps, hashString(`${def.id}|change|${t}`, this.ctx.c.evaluation.seed));
+    const excl = Number.isFinite(r.lo) && (r.lo > 0 || r.hi < 0);
+    return { ...r, fires: excl && Math.abs(r.diff) >= cc.minStdDiff * sdAll };
   }
 }
 
-const excludesZeroDir = (t: Trajectory | DlCoef, dir: number) => {
-  const lo = 'lo' in t ? t.lo : NaN, hi = 'hi' in t ? t.hi : NaN;
-  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return false;
-  if (dir > 0) return lo > 0;
-  if (dir < 0) return hi < 0;
-  return lo > 0 || hi < 0;
-};
-const est = (t: Trajectory | DlCoef) => ('mean' in t ? t.mean : t.est);
+export const excludesZeroDir = (lo: number, hi: number, dir: number) => (dir > 0 ? lo > 0 : dir < 0 ? hi < 0 : lo > 0 || hi < 0);
+
+/**
+ * Qualify an overnight or daily marker (METHOD §6): the full-history load response, the time split (each half: the
+ * nights 1–2 contrast of high-load against low/rest days, in units of the all-history noise SD), the wrong-direction
+ * test per half, out-of-sample R², then the recency-weighted reported response and the change check.
+ */
+export function qualifyMarker(ev: MarkerEvaluator, def: MarkerDef, coverage: number, nValues: number, traj: Trajectory[]): MarkerEval {
+  const c = ev.ctx.c;
+  const q = c.qualify;
+  const r = c.recency;
+  const asOf = ev.ctx.asOf;
+  const noiseNow = ev.noise(def, asOf);
+  const sdAll = ev.noise(def, 'all').sd;
+  const reasons: string[] = [];
+  // the split: where the cumulative count of high-load days with data reaches half
+  const highWithData = ev.bandDays((b) => isHighBand(b)).filter((d) => Number.isFinite(ev.dev12(d, def)));
+  const S = highWithData.length ? highWithData[Math.floor(highWithData.length / 2)] : ev.ctx.lastDay + 1;
+  const full = ev.dl(def, ev.ctx.firstDay, ev.ctx.lastDay);
+  const fullOk = !!full && def.dir !== 0 && full.beta12 * def.dir > 0 && excludesZeroDir(full.lo, full.hi, def.dir);
+  const half = (from: number, to: number) => {
+    const ct = ev.contrast(def, from, to);
+    const d = ev.dl(def, from, to);
+    return { contrast: sdAll > 0 ? ct.contrast / sdAll : NaN, n: ct.nHigh, betaLo: d?.lo ?? NaN, betaHi: d?.hi ?? NaN };
+  };
+  const early = half(ev.ctx.firstDay, S - 1), late = half(S, ev.ctx.lastDay);
+  const wrong = (h: typeof early) => def.dir !== 0 && Number.isFinite(h.betaLo) && (def.dir > 0 ? h.betaHi < 0 : h.betaLo > 0);
+  const okHalf = (h: typeof early) => Number.isFinite(h.contrast) && h.contrast * def.dir >= q.minStdEffect;
+  let tier: Tier;
+  if (def.dir === 0) {
+    tier = 'too-noisy';
+    reasons.push('context only: research gives no expected direction after training');
+  } else if (coverage < c.evaluation.tierMinCoverage || early.n < q.minHighPerHalf || late.n < q.minHighPerHalf) {
+    tier = 'insufficient';
+    reasons.push(coverage < c.evaluation.tierMinCoverage ? `unvalidated: data on only ${Math.round(coverage * 100)}% of days` : `unvalidated: ${early.n} high-load days with data in your earlier data and ${late.n} in your later data (${q.minHighPerHalf} needed in each)`);
+  } else if (wrong(early) || wrong(late)) {
+    tier = 'too-noisy';
+    reasons.push(`not usable for you: it went the wrong way in your ${wrong(early) ? 'earlier' : 'later'} data`);
+  } else if (fullOk && okHalf(early) && okHalf(late)) {
+    tier = 'dependable';
+    reasons.push(`rises with your load across all your data (95% CI excludes zero), and after high-load days by ${early.contrast.toFixed(2)} SD in your earlier data and ${late.contrast.toFixed(2)} SD in your later data`);
+  } else if (fullOk) {
+    tier = 'supporting';
+    reasons.push(`responds to load across all your data, but not by ${q.minStdEffect} SD in ${okHalf(early) ? 'your later' : 'your earlier'} data`);
+  } else {
+    tier = 'too-noisy';
+    reasons.push('no response distinguishable from its normal variation');
+  }
+  // reported response: recency-weighted, from the last break on; the change check can shorten the half-life
+  let changing = false;
+  if (tier === 'dependable' || tier === 'supporting') {
+    const a = ev.changingAt(def, asOf, sdAll), b = ev.changingAt(def, asOf - r.changeCheck.stepDays, sdAll);
+    changing = a.fires && b.fires;
+    if (changing) reasons.push(`response changing: the last ${Math.round(r.changeCheck.recentDays / 30)} months differ from earlier data, so recent data counts more`);
+  }
+  const H = changing ? r.responseFastHalfLifeDays : r.responseHalfLifeDays;
+  const resp = ev.dl(def, Math.max(ev.ctx.firstDay, ev.ctx.breakDay), ev.ctx.lastDay, (d) => 0.5 ** ((asOf - d) / H));
+  const nOf = (k: number) => traj.find((t) => t.cls === 'high' && t.k === k) ?? null;
+  return {
+    id: def.id,
+    label: def.label,
+    unit: def.unit,
+    kind: def.kind,
+    dir: def.dir,
+    coverage,
+    nValues,
+    typical: noiseNow.typical,
+    noiseSd: noiseNow.sd,
+    swc: noiseNow.swc,
+    sd3: noiseNow.sd3,
+    nHard: highWithData.length,
+    hardK1: nOf(1),
+    hardK2: nOf(2),
+    bestStdEffect: Math.min(early.contrast * def.dir, late.contrast * def.dir),
+    dlAgrees: fullOk,
+    consistency: NaN,
+    tier,
+    reasons,
+    timeToBaseline: Object.fromEntries(['mid', 'high', 'very-high'].map((b) => [b, timeToBaseline(traj, def, b, noiseNow.swc, c.evaluation.kMax, def.kind === 'daily' ? 'day' : 'night')])),
+    response: resp ? { beta12: resp.beta12, lo: resp.lo, hi: resp.hi, std: sdAll > 0 ? resp.beta12 / sdAll : NaN } : null,
+    fullHistory: full ? { beta12: full.beta12, lo: full.lo, hi: full.hi } : null,
+    halves: { early, late, splitDay: S },
+    oosR2: ev.oosR2(def, S),
+    noiseScope: noiseNow.scope,
+    changing,
+    halfLifeUsed: H,
+  };
+}
 
 export function timeToBaseline(traj: Trajectory[], def: MarkerDef, cls: string, swc: number, kMax: number, unit: 'night' | 'day'): string {
   const byK = new Map(traj.filter((t) => t.cls === cls && Number.isInteger(t.k)).map((t) => [t.k, t]));
@@ -255,148 +369,73 @@ export function timeToBaseline(traj: Trajectory[], def: MarkerDef, cls: string, 
   return `${unit} ${last + 1}`;
 }
 
-export function tierMarker(
-  def: MarkerDef,
-  traj: Trajectory[],
-  dl: DlCoef[],
-  noise: { sd: number; sd3: number; n: number; typical: number },
-  coverage: number,
-  nValues: number,
-  consistency: number,
-  c: Config,
-): MarkerEval {
-  const e = c.evaluation;
-  const find = (cls: string, k: number) => traj.find((t) => t.cls === cls && t.k === k) ?? null;
-  const hardK1 = find('hard', 1), hardK2 = find('hard', 2);
-  const nHard = Math.max(hardK1?.n ?? 0, hardK2?.n ?? 0);
-  const nHL = Math.max(find('hard+long', 1)?.n ?? 0, find('hard+long', 2)?.n ?? 0);
-  const swc = 0.5 * noise.sd;
-  const reasons: string[] = [];
-  const minN = e.tierMinSessions;
-  const stdOf = (cls: string) => {
-    let b = 0;
-    for (const k of [1, 1.5, 2]) {
-      const t = find(cls, k);
-      if (!t || t.n < minN || !Number.isFinite(noise.sd) || noise.sd <= 0) continue;
-      if (!excludesZeroDir(t, def.dir)) continue;
-      b = Math.max(b, Math.abs(t.mean) / noise.sd);
-    }
-    return b;
-  };
-  const bestFromHard = stdOf('hard'), bestHL = stdOf('hard+long');
-  const best = Math.max(bestFromHard, bestHL);
-  const dlStd = (cls: string) => {
-    let b = 0;
-    for (const d of dl) if (d.cls === cls && [1, 1.5, 2].includes(d.lag) && excludesZeroDir(d, def.dir) && noise.sd > 0) b = Math.max(b, Math.abs(d.est) / noise.sd);
-    return b;
-  };
-  const dlHard = dlStd('hard'), dlHL = dlStd('hard+long');
-  const dlAgrees = Math.max(dlHard, dlHL) >= e.supportingMinStdEffect;
-  const S = e.supportingMinStdEffect, Dp = e.dependableMinStdEffect;
-  // a significant move the opposite way to what research expects after hard sessions
-  // (one pre-specified test: the pooled nights 1–2 response, to avoid flagging chance results)
-  const pooledHard = find('hard', 1.5);
-  const contra = def.dir !== 0 && !!pooledHard && pooledHard.n >= minN && (def.dir > 0 ? pooledHard.hi < 0 : pooledHard.lo > 0);
-  const signOk = !pooledHard || !Number.isFinite(pooledHard.mean) || def.dir === 0 || pooledHard.mean * def.dir >= 0;
-  let tier: Tier;
-  if (coverage < e.tierMinCoverage || nHard < minN) {
-    tier = 'insufficient';
-    reasons.push(coverage < e.tierMinCoverage ? `data on only ${Math.round(coverage * 100)}% of days` : `only ${nHard} hard sessions with data`);
-  } else if (contra) {
-    tier = 'too-noisy';
-    reasons.push(`over nights 1–2 after hard sessions it went ${def.dir > 0 ? 'down' : 'up'}, the opposite of what research expects, so it is not usable as a recovery marker for you`);
-  } else if (def.dir !== 0 && bestFromHard >= Dp && dlHard >= Dp) {
-    tier = 'dependable';
-    reasons.push(`moves as expected after hard sessions by ${bestFromHard.toFixed(2)} × its normal noise (session-by-session, 95% CI excludes zero)`, `the all-days regression agrees (${dlHard.toFixed(2)} × noise)`);
-  } else if (def.dir !== 0 && (best >= S || dlHard >= S || (dlHL >= S && signOk))) {
-    tier = 'supporting';
-    const parts: string[] = [];
-    if (bestFromHard >= S) parts.push(`after hard sessions ${bestFromHard.toFixed(2)} × noise (session-by-session)`);
-    if (bestHL >= S) parts.push(`after hard+long sessions ${bestHL.toFixed(2)} × noise (session-by-session)`);
-    if (dlHard >= S) parts.push(`after hard sessions ${dlHard.toFixed(2)} × noise (regression)`);
-    if (dlHL >= S) parts.push(`after hard+long sessions ${dlHL.toFixed(2)} × noise (regression)`);
-    reasons.push(`a real but weaker or single-method response: ${parts.join('; ')}`);
-  } else if (def.dir === 0 && ((bestFromHard >= Dp && dlHard >= Dp) || (bestHL >= Dp && dlHL >= Dp))) {
-    tier = 'supporting';
-    reasons.push(`changes after ${bestFromHard >= Dp ? 'hard' : 'hard+long'} sessions in both methods, but research gives no expected direction`);
-  } else {
-    tier = 'too-noisy';
-    reasons.push('no response distinguishable from its normal variation');
+/** Two-sample bootstrap CI of a difference of means (each sample resampled independently, seeded). */
+export function diffCI(a: number[], b: number[], reps: number, seed: number, alpha = 0.05): [number, number] {
+  if (a.length < 2 || b.length < 2) return [NaN, NaN];
+  const r = rng(seed);
+  const ds = new Array<number>(reps);
+  for (let k = 0; k < reps; k++) {
+    let sa = 0, sb = 0;
+    for (let i = 0; i < a.length; i++) sa += a[Math.floor(r() * a.length)];
+    for (let i = 0; i < b.length; i++) sb += b[Math.floor(r() * b.length)];
+    ds[k] = sa / a.length - sb / b.length;
   }
-  const unit = def.kind === 'daily' ? 'day' : 'night';
-  const ttb: Record<string, string> = {};
-  for (const cls of ['hard', 'hard+long', 'long']) ttb[cls] = timeToBaseline(traj, def, cls, swc, e.kMax, unit);
-  return {
-    id: def.id,
-    label: def.label,
-    unit: def.unit,
-    kind: def.kind,
-    dir: def.dir,
-    coverage,
-    nValues,
-    typical: noise.typical,
-    noiseSd: noise.sd,
-    swc,
-    sd3: noise.sd3,
-    nHard,
-    hardK1,
-    hardK2,
-    bestStdEffect: best,
-    dlAgrees,
-    consistency,
-    tier,
-    reasons,
-    timeToBaseline: ttb,
-  };
+  return [quantile(ds, alpha / 2), quantile(ds, 1 - alpha / 2)];
 }
 
-/** Tier for the run-level easy-run marker, from days-since-demanding bins. */
-export function tierEasyRun(def: MarkerDef, er: EasyRunResult, coverage: number, c: Config): MarkerEval {
+/**
+ * The easy-run marker (METHOD §6): readings 1–2 days after a high-load day against readings 3+ days after, with the
+ * same time split and tier rules (contrast = the difference in mean z). It can raise amber only, never red.
+ */
+export function qualifyEasyRun(def: MarkerDef, er: EasyRunResult, coverage: number, c: Config): MarkerEval {
+  const q = c.qualify;
+  const reads = er.readings ?? [];
+  const near = (r: (typeof reads)[number]) => r.daysSince >= 1 && r.daysSince <= 2;
+  const nearDays = reads.filter(near).map((r) => r.day);
+  const S = nearDays.length ? nearDays[Math.floor(nearDays.length / 2)] : Infinity;
+  const part = (xs: typeof reads) => {
+    const a = xs.filter(near).map((r) => r.z), b = xs.filter((r) => r.daysSince >= 3).map((r) => r.z);
+    const [lo, hi] = diffCI(a, b, c.evaluation.bootstrapReps, hashString(`easyrun|${xs.length}|${a.length}`, c.evaluation.seed));
+    return { contrast: mean(a) - mean(b), n: a.length, betaLo: lo, betaHi: hi };
+  };
+  const all = part(reads), early = part(reads.filter((r) => r.day < S)), late = part(reads.filter((r) => r.day >= S));
   const reasons: string[] = [];
-  const swc = 0.5 * er.noiseSd;
-  let best = 0;
-  for (const b of er.bins) {
-    if (b.bin === '5+' || b.n < 5) continue;
-    if (Number.isFinite(b.lo) && b.lo > 0) best = Math.max(best, b.mean / er.noiseSd);
-  }
-  const nNear = er.bins.filter((b) => b.bin !== '5+').reduce((s, b) => s + b.n, 0);
   let tier: Tier;
-  if (er.runs < 15 || nNear < c.evaluation.tierMinSessions) {
+  const fullOk = Number.isFinite(all.betaLo) && all.betaLo > 0;
+  if (early.n < q.minHighPerHalf || late.n < q.minHighPerHalf) {
     tier = 'insufficient';
-    reasons.push(er.runs < 15 ? `only ${er.runs} easy runs could be modelled` : `only ${nNear} easy runs within 4 days of a demanding session`);
-  } else if (best >= c.evaluation.dependableMinStdEffect) {
+    reasons.push(`unvalidated: ${early.n} easy runs within 2 days of a high-load day in your earlier data and ${late.n} in your later data (${q.minHighPerHalf} needed in each)`);
+  } else if (early.betaHi < 0 || late.betaHi < 0) {
+    tier = 'too-noisy';
+    reasons.push(`not usable for you: it went the wrong way in your ${early.betaHi < 0 ? 'earlier' : 'later'} data`);
+  } else if (fullOk && early.contrast >= q.minStdEffect && late.contrast >= q.minStdEffect) {
     tier = 'dependable';
-    reasons.push(`easy runs after demanding sessions run ${best.toFixed(2)} × noise higher (95% CI excludes zero)`);
-  } else if (best > 0) {
+    reasons.push(`easy runs 1–2 days after high-load days run ${all.contrast.toFixed(2)} SD higher (95% CI excludes zero), in both halves of your data`);
+  } else if (fullOk) {
     tier = 'supporting';
-    reasons.push('a small but real rise after demanding sessions');
+    reasons.push('a real rise after high-load days, but not in both halves of your data');
   } else {
     tier = 'too-noisy';
     reasons.push('no rise distinguishable from run-to-run variation');
   }
   const k1 = er.bins.find((b) => b.bin === '1'), k2 = er.bins.find((b) => b.bin === '2');
-  const toTraj = (b: typeof k1, k: number): Trajectory | null => (b ? { marker: def.id, cls: 'demanding', k, mean: b.mean, lo: b.lo, hi: b.hi, n: b.n } : null);
+  const toTraj = (b: typeof k1, k: number): Trajectory | null => (b ? { marker: def.id, cls: 'high', k, mean: b.mean, lo: b.lo, hi: b.hi, n: b.n } : null);
+  const swc = 0.5 * er.noiseSd;
   let last = 0;
   for (const b of er.bins) if (b.bin !== '5+' && b.mean > swc && b.lo > 0) last = b.bin === '1' ? 1 : b.bin === '2' ? 2 : 4;
-  const ttb = last === 0 ? 'never outside normal range' : last === 4 ? 'raised at 3–4 days' : `day ${last + 1}`;
   return {
     id: def.id, label: def.label, unit: def.unit, kind: def.kind, dir: def.dir,
     coverage, nValues: er.runs, typical: NaN, noiseSd: er.noiseSd, swc, sd3: NaN,
-    nHard: nNear, hardK1: toTraj(k1, 1), hardK2: toTraj(k2, 2), bestStdEffect: best, dlAgrees: false,
-    consistency: NaN, tier, reasons, timeToBaseline: { demanding: ttb },
+    nHard: all.n, hardK1: toTraj(k1, 1), hardK2: toTraj(k2, 2), bestStdEffect: Math.min(early.contrast, late.contrast), dlAgrees: fullOk,
+    consistency: NaN, tier, reasons, timeToBaseline: { high: last === 0 ? 'never outside normal range' : last === 4 ? 'raised at 3–4 days' : `day ${last + 1}` },
+    response: { beta12: all.contrast, lo: all.betaLo, hi: all.betaHi, std: all.contrast },
+    fullHistory: { beta12: all.contrast, lo: all.betaLo, hi: all.betaHi },
+    halves: { early, late, splitDay: S },
+    oosR2: NaN,
+    noiseScope: 'window',
+    changing: false,
+    halfLifeUsed: c.recency.responseHalfLifeDays,
   };
 }
 
-export function consistencyOf(ev: MarkerEvaluator, def: MarkerDef): number {
-  if (def.dir === 0) return NaN;
-  const k1 = ev.perSessionDeviation(def, 'hard', 1);
-  if (k1.length < 5) return NaN;
-  return k1.filter((x) => x * def.dir > 0).length / k1.length;
-}
-
-export function sessionsOfClass(sessions: Session[], cls: string, excluded: Set<number>): number {
-  const ev = eventsByDay(sessions);
-  return [...ev.entries()].filter(([d, c]) => c === cls && !excluded.has(d)).length;
-}
-
-export { est, excludesZeroDir };
+export { DEMANDING, weightedMean, kishN };

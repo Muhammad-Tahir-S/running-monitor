@@ -84,43 +84,21 @@ This is the specification an independent reviewer should check the code against.
 - **HRV** = mean of ln(SDNN) and mean of ln(RMSSD) over the night's readings.
 - Wrist temperature and breathing disturbances are assigned by end day. Apple resting HR and walking HR are daily.
 
-## 5. Baseline, noise and smallest worthwhile change (`evaluate.ts`)
+## 5. Baselines and the normal range (`evaluate.ts`, config `recency`)
 
-- **Affected days**: day 0 to day `affectedAfterDays` after any demanding session. They are never used in a baseline.
-- **Baseline** for day d = median of the marker on the previous `baselineDays` days that are neither affected nor excluded. If there are fewer than `baselineMinValues` such days, the window is extended to `baselineExtendDays`.
-- **Clean days** for noise are ≥ `noiseCleanDays` after any demanding session and not excluded.
-- **Noise SD** = SD of (value − baseline) on clean days. Smallest worthwhile change (SWC) = 0.5 × noise SD. `sd3` = SD of 3-day rolling means of those deviations.
+- **Load bands** come first (§3, `load.ts`): each day's load from the activities that count, as a percentile of your own training days. "High-load day" below means a high or very-high band day.
+- **Baseline** for day d = the exponentially weighted mean of prior nights in [d − `baselineLookbackDays`, d) with weight 0.5^((d − night)/`baselineHalfLifeDays`), leaving out excluded nights and nights `baselineExcludeAfterHigh` (1–2) after a high-load day (daily markers: days 0–2). It needs `baselineMinNights` nights; otherwise there is no baseline ("building baseline").
+- **Normal range** as of day t: deviations (value − baseline) on clean nights — no high-load day in the previous `noiseCleanAfterHighDays` — over the last `noiseWindowDays` days. Fewer than `noiseMinCleanNights`: all history, marked `noiseScope: all-history`. Noise SD = their SD; smallest worthwhile change (SWC) = 0.5 × noise SD; sd3 = SD of 3-consecutive-clean-night means. The status uses the range as of the last day; historical readings use the range as of their own day. Qualification standardises with the all-history SD.
 
-## 6. Response to each session type
+## 6. Which markers work for you (`qualifyMarker`, config `qualify`)
 
-1. **Session by session (event study).**
-   - For every session of type c (one per day, not excluded), the deviation on day d+k is value(d+k) − baseline(d), for k = `kMin`…`kMax`.
-   - Mean across sessions, with a 95% percentile bootstrap interval (`bootstrapReps` resamples).
-   - A pooled response is also computed: each session's mean deviation over nights 1–2 (coded k = 1.5).
-2. **All days at once (distributed-lag regression).**
-   - Model: deviation(d) on indicators "a session of type c happened at lag L" for each type and L = 0…4, plus a fixed effect for each `dlBlockDays`-day block (slow drift).
-   - Newey-West standard errors with lag `dlHacLag`.
-   - A second model pools lags 1–2 and 3–4.
-   - Overlapping sessions are separated here. If the design is collinear (for example a perfectly regular weekly schedule), the regression returns no coefficient rather than a wrong one.
+For every marker with an expected direction (`dir` in `markers.ts`; markers without one are context only):
 
-## 7. Tiers: which markers you can depend on
-
-All effects are expressed in units of the marker's own noise SD. "Directional" means the 95% interval excludes zero on the side research expects (`dir` in `markers.ts`). Markers with no expected direction are tested two-sided.
-
-The first rule that applies decides the tier:
-
-1. **Not enough data**: coverage below `tierMinCoverage`, or fewer than `tierMinSessions` hard sessions with values.
-2. **Too noisy (wrong direction)**: the pooled nights 1–2 response after hard sessions has an interval excluding zero on the *opposite* side.
-3. **Dependable**: a directional marker, after *hard* sessions, with
-   - a session-by-session effect ≥ `dependableMinStdEffect` (k = 1, 1–2 pooled or 2), **and**
-   - a regression effect ≥ `dependableMinStdEffect` (lag 1, 1–2 or 2).
-4. **Supporting**: a directional marker with
-   - a session-by-session effect ≥ `supportingMinStdEffect` after hard or hard+long sessions, or
-   - a hard regression effect ≥ that, or
-   - a hard+long regression effect ≥ that, provided the pooled hard response is not on the wrong side.
-
-   A no-direction marker is supporting if both methods show ≥ `dependableMinStdEffect` for the same session type.
-5. **Too noisy**: everything else.
+1. **All history**: OLS of the marker on load at lags 1 and 2 (daily markers: 0 and 1), where load is the day's counted load in units of your high-load cut (the 67th percentile of all your counted training days), with fixed effects for `evaluation.dlBlockDays`-day blocks and Newey–West errors (lag `dlHacLag`). The response β12 = the sum of the two lags, its SE from their covariance. Condition: β12 in the expected direction with a 95% CI excluding zero.
+2. **Event contrast**: the mean deviation over nights 1–2 after high-load days minus the same after low and rest days, in all-history SD units. (Deviation at night k after day e = value(e + k) − baseline(e + 1); daily markers use days 0–1 and baseline(e).)
+3. **Time split** at the day where the high-load days with data reach half: earlier and later halves, each with its own contrast and its own regression.
+4. **Tier** (first match): *unvalidated* (`insufficient`) when coverage is below `evaluation.tierMinCoverage` or a half has fewer than `minHighPerHalf` high-load days; *not usable for you* (shown as too noisy) when either half's regression goes the wrong way with a CI excluding zero; *dependable* when the all-history condition holds and both halves reach `minStdEffect` in the expected direction; *supporting* when the all-history condition holds and one half falls short; otherwise *too noisy*.
+5. **Out-of-sample R²**: deviations regressed on the two lagged loads in the earlier half, scored on the later half. It feeds the status's confidence line.
 
 **Easy-run HR at matched speed** (`easyrun.ts`) is compared like for like.
 
@@ -128,41 +106,60 @@ The first rule that applies decides the tier:
 - **Reference**: earlier units of the same family in the last `refDays` days that were ≥ `refMinDaysAfter` days after a high or very-high load day; if fewer than `minRef`, `refFallbackDays`; still fewer: no reading.
 - **Model**: OLS HR = α + β·speed + γ·°C on the reference (without γ when the run or any reference has no temperature). β is kept within its `slopeCi` range from all units of the family in the previous 365 days (≥ `minSlopeRuns`), else within `betaPrior`; when clamped, α and γ are refitted with β fixed. No calendar trend term.
 - **Reading** = HR − expected; noise = max(`minNoise`, SD of the reference residuals); z = reading ÷ noise. Every run is scored only from earlier runs.
-- Readings are binned by days since the last demanding session (1, 2, 3–4, 5+); `noiseSd` is the SD of readings ≥ `cleanAfterDays` after one. It is **dependable** if any bin with ≥ 5 runs has an effect ≥ `dependableMinStdEffect` × noise with an interval excluding zero (from at least 15 readings).
+- Readings are binned by days since the last high-load day (1, 2, 3–4, 5+); `noiseSd` is the SD of readings ≥ `cleanAfterDays` after one. Qualification compares the z of readings 1–2 days after a high-load day with readings 3+ days after (bootstrap CI of the difference), with the same split and tiers as above. It can raise amber only (§9).
 
-## 8. Recovery gaps
 
-For each demanding type with ≥ `recovery.minSessionsForPersonal` sessions, easy days needed = the largest k (1…) at which any dependable marker is still out of range:
+## 7. Recency: what counts more recently, and why (config `recency`; review R4)
 
-- overnight markers: mean beyond SWC in the expected direction, with the interval excluding zero;
-- easy-run HR: the bin mean beyond SWC, with its lower bound above zero.
+| Quantity | Recency | Config |
+|---|---|---|
+| Baseline level of each marker | 10-day half-life over prior nights, nights 1–2 after high-load days left out, ≥ 5 nights | `recency.baselineHalfLifeDays`, `baselineMinNights`, `baselineExcludeAfterHigh` |
+| Normal range (noise SD, SWC, 3-night SD) | rolling 90 days of clean nights (≥ 20), else all history, marked | `recency.noiseWindowDays`, `noiseMinCleanNights` |
+| Response to load (slope, recovery nights per band) | 365-day half-life, never shorter than 180; 120 when the change check fires; effective n ≥ 8, shrunk to the research default | `recency.responseHalfLifeDays`, `responseMinHalfLifeDays`, `responseFastHalfLifeDays`, `responseMinEffN`, `shrinkPriorN` |
+| Which markers are dependable | all history plus the time split (§6) | `recency.qualification`, `qualify.*` |
+| HRmax | 24 months, 2nd-highest validated peak, age prior | `anchors.hrMaxDays` |
+| Resting HR | median of the last 60 days | `anchors.restDays` |
+| LTHR, critical speed, threshold power | best qualifying efforts of the last 180 days, else 365 with lower confidence | `anchors.thresholdDays`, `thresholdFallbackDays` |
+| Easy ceiling, easy speed per structure | last 90 days (180 with fewer than 6 sessions) | `anchors.easyDays`, `easyFallbackDays`, `easyMinSessions` |
+| Easy-run reference (like-for-like peers) | last 90 days (180 fallback), no trend term | `easyRun.refDays`, `refFallbackDays` |
+| Typical duration | last 90 days | `classify.typicalWindowDays` |
+| Load bands | last 90 days of training days | `load.bandDays` |
+| Strength sRPE-to-TRIMP factor | last 180 days, ≥ 10 rated sessions | `load.factorDays`, `factorMinSessions` |
 
-The result is clipped to 1…`maxEasyDays`. Session types with fewer sessions use `defaultEasyDays`, and so does every type when no marker is dependable (there is nothing to measure recovery with).
+- **Weights** for responses: an event (or regression row) on day e gets 0.5^((asOf − e)/H). Weighted regressions scale rows by √w; weighted means are Σw·x/Σw; effective n is Kish's (Σw)²/Σw².
+- **Change check** (`recency.changeCheck`), for dependable and supporting markers: the nights 1–2 contrast of the last `recentDays` days against earlier data (weights 1), with a `blockDays`-day moving-block bootstrap CI of the difference (`reps`, seeded per marker and day). It fires when the CI excludes zero and |difference| ≥ `minStdDiff` × the all-history SD, as of the last day and as of `stepDays` earlier (two consecutive weekly checks). Then that marker's response uses `responseFastHalfLifeDays`, and the screen says so. It never changes qualification.
+- **Breaks** (`breaks.ts`, `recency.reset`): a change of the most-used watch hardware between months (`onDeviceChange`), a gap of more than `gapDays` days without sleeping HR and breathing rate, or a change of resting or max HR of more than `anchorChangeFrac` between monthly checkpoints that both have at least medium confidence. Responses use data from the latest break on; before it, data only gives the prior.
+
+Why the response to load is not more recent: in the review's rolling-origin test every faster-forgetting scheme predicted next-night sleeping HR worse (RMSE 2.398 all history, 2.404 with a 365-day half-life, 2.430 with 60 days), the response per unit of load did not change over 18 months, and nightly markers are noisy. Recency enters through the slow 365-day weighting, the change check and the resets. `npm run validate` re-runs that comparison on any export.
+
+## 8. Recovery days (`recovery.ts`, config `recovery`)
+
+For each load band (mid, high, very high) and each counted activity with such days (the main activity always):
+
+- **Events**: days of that band whose load is at least `qualify.groupShare` from that activity, not excluded, on or after the latest break.
+- **Personal estimate**: for each dependable overnight marker and night k = 1…4, the weighted mean deviation across events; the last k with a mean beyond SWC in the expected direction (0 if none; not estimable without a dependable marker).
+- **Reported easy days**: the research default (`defaultEasyDays`: mid 1, high 2, very high 3; strength `strengthEasyDays`, the 48-hour spacing rule) when the estimate is missing or the effective n is below `recency.responseMinEffN`; otherwise round((n_eff × personal + `shrinkPriorN` × prior) / (n_eff + `shrinkPriorN`)), clipped to `minEasyDays`…`maxEasyDays`, where the prior is the default, or after a break the same estimate from before it. Source: "your data" from `yoursMinNEff`, "blend" below.
+- **Which activities count**: the main activity always; another counts once its own high-load days (≥ `groupShare` of the day's load, and no day within `evaluation.groupCleanDays` on which the other counted activities alone reach the mid-load cut) move a dependable overnight marker over nights 1–2 by at least `qualify.minStdEffect` × the all-history SD in the expected direction, CI excluding zero, from at least `minHighPerHalf` days. Counted load is the load of counting activities. With no dependable marker every activity counts.
+- **Recovery window**: each high or very-high day up to the last day sets an earliest hard day = its day + the easy days of its band and activity + 1; the latest binds. Mid days set no window.
 
 ## 9. Today (`status.ts`)
 
-**Flags.** For each dependable or supporting overnight marker:
+**Readings.** For each dependable or supporting overnight marker (and each unvalidated one with at least `qualify.unvalidatedMinNights` nights): z = (mean of the last `windowNights` values − the baseline before them) × direction ÷ sd3 of the normal range. Caution at `amberZ`, back off at `redZ`. The easy-run reading is its latest z within `runLookbackDays`: amber at `runAmberZ` at most, *corroborated* only when a dependable or supporting overnight marker is at `runCorroborateZ` or more, otherwise noted and not acted on.
 
-z = (mean of the last `windowNights` values − baseline) × direction ÷ sd3.
+**Possible illness.** The latest night's wrist temperature at least `exclusions.illnessTempC` above its 28-night median (with menstrual-cycle data, the median of the same phase, §4a) **and** sleeping HR or breathing rate at z ≥ `status.illnessZ`, whatever their tier.
 
-- Caution at `amberZ`; back off at `redZ`.
-- Easy-run HR uses the latest reading in `runLookbackDays` (its z). It is amber at `runAmberZ` at most, never red, and it is *corroborated* only when a dependable or supporting overnight marker is at `runCorroborateZ` or more; otherwise it is noted, not acted on.
+**Advice** (`decideStatus`, a pure function). First match wins:
 
-**Illness screen.** Latest wrist temperature ≥ `illnessTempC` above its 28-night median, with sleeping HR, breathing rate, resting HR or HRV in caution or worse.
+1. no overnight data at all, or fewer than `degrade.newUserNights` nights → no readiness call ("building baseline");
+2. possible illness → no hard training;
+3. **red** when ≥ 2 dependable overnight markers are at `redZ` or more, or one is at `redZ` today and was yesterday too; unvalidated markers never make red;
+4. **amber** inside the recovery window (with the date); when a dependable overnight marker is at `amberZ` or more (a single red-level reading that did not repeat counts here); when an unvalidated marker is at `qualify.unvalidatedZ` on two consecutive readings; or when the easy-run reading is at `runAmberZ` or more and an overnight marker is at `runCorroborateZ` or more;
+5. no dependable marker with a recent reading → no readiness call ("go by how you feel");
+6. otherwise → clear.
 
-**Recovery window.** Each demanding session sets an earliest hard day = its day + its easy days + 1; the latest of these binds, so an earlier hard+long session can outlast a later long one.
+Every status lists the markers used with their z-scores and a **confidence line** from the best out-of-sample R² among them: below `status.confidence.lowR2` (or none), "Your markers explain little of night-to-night variation; treat this as a nudge."; otherwise "Your markers follow your training load moderately well (up to x% …)".
 
-**Advice** (`decideStatus`, a pure function). Only dependable markers can make the day red; supporting markers out of range are listed as "watch". The first rule that matches decides:
-
-1. illness → no hard training;
-2. **red** when ≥ 2 dependable overnight markers are at `redZ` or more, or one is at `redZ` today and was yesterday too;
-3. **amber** inside the recovery window (with the date); or when dependable overnight markers are at `amberZ` or more (a single red-level reading that did not repeat counts here); or when the easy-run reading is at `runAmberZ` or more *and* an overnight marker is at `runCorroborateZ` or more;
-4. no dependable marker with a reading in the last `windowNights` nights → no readiness call ("go by how you feel"). The easy-run reading does not count as a reading here: it cannot decide alone;
-5. otherwise → clear.
-
-Every status lists the markers used with their z-scores and a confidence line ("Your markers explain little of night-to-night variation; treat this as a nudge.").
-
-**Volume gate.** For each of the last two complete weeks, each dependable overnight marker's weekly mean must be within SWC of its baseline. If there is no dependable overnight marker, the gate fails ("nothing to gate on").
+**Volume gate.** For each of the last two complete weeks, each dependable overnight marker's weekly mean must be within SWC of its baseline. With no dependable overnight marker the gate fails ("nothing to gate on").
 
 ## 10. Plan tracking (`plan.ts`)
 
@@ -173,7 +170,7 @@ Every status lists the markers used with their z-scores and a confidence line ("
   - after today → upcoming;
   - today, or on/before today but after the export's last day → today / **awaiting data** (flagged: load a newer export);
   - covered by the export: matching workouts found → **done** if every checkable target is met, **off target** otherwise; none found → **missed** (key/trial days done a day early or late → moved a day). Key and trial days also need a hard session. Rest days are done when no training is recorded.
-- **Next 21 days from today**: key and trial days are checked against the last demanding session and its easy-day gap, and against the earliest hard date.
+- **Next 21 days from today**: key and trial days are checked against the binding high-load day and the easy days of its band and activity (a planned key or trial session counts as a high-load day of its activity, a planned long one as mid), and against the earliest hard date. "Hard effort" accepts sessions labelled hard or hard by your rating, or on a high-load day. Older analyses use their class-based gaps.
 
 ## 11. Known limits
 

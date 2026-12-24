@@ -14,7 +14,7 @@ const TIER_ORDER = ['dependable', 'supporting', 'too-noisy', 'insufficient'];
 const TIER_GROUP: Record<string, string> = {
   dependable: 'Dependable: these set your advice',
   supporting: "Supporting: shown as 'Watch'",
-  'too-noisy': 'Too noisy: ignored',
+  'too-noisy': 'Too noisy or not usable for you: ignored',
   insufficient: 'Not enough data',
 };
 
@@ -223,16 +223,57 @@ function monthTicks(x0: number, x1: number) {
   return out;
 }
 
+/** The time split: each half's nights 1–2 response after high-load days, in SD of the normal range, against the
+ * 0.15 SD bar; and the all-history response with its 95% range. */
+function Halves({ e, unit, decimals }: { e: MarkerEval; unit: string; decimals: number }) {
+  const h = e.halves!;
+  const bar = 0.15;
+  const W = (x: number) => `${Math.min(100, Math.max(0, (Math.abs(x) / 1) * 100))}%`;
+  const row = (name: string, x: { contrast: number; n: number }) => (
+    <div className="half-row" key={name}>
+      <span className="foot">{name}</span>
+      <span className="half-bar" aria-hidden>
+        <i style={{ width: Number.isFinite(x.contrast) ? W(x.contrast) : '0%', background: Number.isFinite(x.contrast) && x.contrast * e.dir >= bar ? 'var(--good)' : 'var(--axis)' }} />
+      </span>
+      <span className="num foot">
+        {Number.isFinite(x.contrast) ? `${x.contrast >= 0 ? '+' : '−'}${Math.abs(x.contrast).toFixed(2)} SD` : '—'} · {x.n} high-load days
+      </span>
+    </div>
+  );
+  return (
+    <div className="halves">
+      <span className="eyebrow">Does it hold up over time?</span>
+      {row('Earlier data', h.early)}
+      {row('Later data', h.late)}
+      {e.fullHistory && (
+        <p className="foot">
+          All your data: {e.fullHistory.beta12 >= 0 ? '+' : '−'}
+          {Math.abs(e.fullHistory.beta12).toFixed(decimals)} {unit} per high-load day (95% range {e.fullHistory.lo.toFixed(decimals)} to {e.fullHistory.hi.toFixed(decimals)}). Dependable needs the range to exclude zero and both halves to reach {bar} SD.
+        </p>
+      )}
+      {Number.isFinite(e.oosR2 ?? NaN) && <p className="foot">Explains {Math.max(0, Math.round((e.oosR2 ?? 0) * 100))}% of night-to-night variation in your later data, from a fit on the earlier data.</p>}
+    </div>
+  );
+}
+
 export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onBack?: () => void }) {
   const def = markerById(e.id);
   const asOf = a.generatedFor.asOf;
   const st = a.status as unknown as Status;
   const flag = st.flags.find((f) => f.marker === e.id);
   const unitWord = def.kind === 'daily' ? 'day' : 'night';
-  const counts: Record<string, number> = {};
-  for (const x of a.sessions) if (x.counts !== false) counts[x.cls] = (counts[x.cls] ?? 0) + 1;
-  const [cls, setCls] = useState('hard');
   const traj = a.trajectories.filter((t) => t.marker === e.id);
+  // schema 3: response curves per load band (compared with low-load days); older analyses: per session class
+  const byBand = traj.some((t) => t.cls === 'high' || t.cls === 'very-high');
+  const counts: Record<string, number> = {};
+  if (byBand) for (const d of a.dayLoads ?? []) counts[d.band] = (counts[d.band] ?? 0) + 1;
+  else for (const x of a.sessions) if (x.counts !== false) counts[x.cls] = (counts[x.cls] ?? 0) + 1;
+  const [cls0, setCls] = useState(byBand ? 'high' : 'hard');
+  const cls = byBand && !['high', 'very-high', 'mid'].includes(cls0) ? 'high' : cls0;
+  const BAND_NAME: Record<string, string> = { high: 'High load', 'very-high': 'Very high load', mid: 'Mid load' };
+  const BAND_CLS: Record<string, string> = { high: 'hard', 'very-high': 'hard+long', mid: 'long' };
+  const colorOf = (k: string) => clsVar(byBand ? BAND_CLS[k] ?? 'hard' : k);
+  const nameOf = (k: string) => (byBand ? BAND_NAME[k] : CLASS_NAME[k]) ?? k;
   const dl = a.dl.filter((d) => d.marker === e.id && Number.isInteger(d.lag) && d.lag >= 0);
   const pooled = traj.filter((t) => t.k === 1.5);
   const last = a.daily.slice(-150);
@@ -255,6 +296,7 @@ export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onB
           <TierTag tier={e.tier} />
         </div>
         <p>{tidy(e.reasons[0] ?? '', asOf)}.</p>
+        {e.changing && <p className="foot warn-text">Response changing: using the last ~4 months more.</p>}
         {e.reasons.slice(1).map((t) => (
           <p key={t} className="foot">
             {tidy(t, asOf)}.
@@ -281,7 +323,7 @@ export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onB
       <section className="card">
         <div className="card-head">
           <h3>What happens after a session</h3>
-          {def.kind !== 'run' && <p className="sub">Change from your usual, averaged over every session of that kind. Easy sessions are the grey dashed comparison.</p>}
+          {def.kind !== 'run' && <p className="sub">{byBand ? 'Change from your usual after days of each load band (your own last 90 days). Low-load days are the grey dashed comparison.' : 'Change from your usual, averaged over every session of that kind. Easy sessions are the grey dashed comparison.'}</p>}
         </div>
         {def.kind !== 'run' ? (
           <>
@@ -289,24 +331,25 @@ export function MarkerDetail({ a, e, onBack }: { a: Analysis; e: MarkerEval; onB
               label="Session type"
               value={cls}
               onChange={setCls}
-              items={['hard', 'hard+long', 'long'].map((c) => ({ id: c, label: CLASS_NAME[c], count: counts[c] ?? 0, color: clsVar(c) }))}
+              items={(byBand ? ['high', 'very-high', 'mid'] : ['hard', 'hard+long', 'long']).map((c) => ({ id: c, label: nameOf(c), count: counts[c] ?? 0, color: colorOf(c) }))}
             />
             <ResponseChart
               rows={traj}
               cls={cls}
-              color={clsVar(cls)}
-              compare="easy"
+              color={colorOf(cls)}
+              compare={byBand ? 'low' : 'easy'}
               unit={`${e.unit} vs your usual`}
               decimals={def.decimals}
               band={e.swc}
               xLabel={(k, narrow) => (narrow ? (k === 0 ? 'S' : k < 0 ? `−${-k}` : String(k)) : k === 0 ? 'Session' : k < 0 ? `${-k} before` : `${unitWord[0].toUpperCase() + unitWord.slice(1)} ${k}`)}
               xCaption={`${unitWord}s after the session (S = session day)`}
-              ariaLabel={`${e.label}: average change after ${CLASS_NAME[cls]} sessions, with easy sessions for comparison`}
+              ariaLabel={`${e.label}: average change after ${nameOf(cls)} ${byBand ? 'days' : 'sessions'}, with ${byBand ? 'low-load days' : 'easy sessions'} for comparison`}
             />
             <div className="bigstat">
-              <span className="eyebrow">Back to normal after {CLASS_NAME[cls].toLowerCase()} sessions</span>
+              <span className="eyebrow">Back to normal after {nameOf(cls).toLowerCase()} {byBand ? 'days' : 'sessions'}</span>
               <b>{backStat(e.timeToBaseline[cls])}</b>
             </div>
+            {e.halves && <Halves e={e} unit={e.unit} decimals={def.decimals} />}
           </>
         ) : (
           <EasyRunChart a={a} />
@@ -489,6 +532,10 @@ function runSeries(a: Analysis, from: number, pts: { x: number; y: number | null
 }
 
 /* ───────────────────────── Recovery ───────────────────────── */
+const LEGACY_OF: Record<string, string> = { high: 'hard', 'very-high': 'hard+long', mid: 'long' };
+const legacyBandOf = (cls: string) => (cls === 'hard+long' ? 'very-high' : cls === 'long' ? 'mid' : 'high');
+/** strength is the main activity and no marker is dependable: the spacing rule applies */
+const strengthFirst = (a: Analysis) => a.primaryGroup === 'strength' && !a.evaluation.some((e) => e.tier === 'dependable');
 const COEF_LABEL: Record<string, string> = {
   intercept: 'Starting value (bpm)',
   per_kmh: 'per km/h of speed',
@@ -500,7 +547,7 @@ const COEF_LABEL: Record<string, string> = {
 };
 
 export function Recovery({ a }: { a: Analysis }) {
-  const cfg = a.config as { recovery: { maxEasyDays: number; minSessionsForPersonal: number } };
+  const cfg = a.config as { recovery: { maxEasyDays: number } };
   const er = a.easyRun as EasyRun;
   const asOf = a.generatedFor.asOf;
   return (
@@ -512,17 +559,19 @@ export function Recovery({ a }: { a: Analysis }) {
         </div>
         <ul className="gaprows">
           {a.recoveryGaps.map((g) => {
-            const mine = g.source === 'your data';
-            const few = g.detail.match(/only (\d+) /)?.[1];
+            const band = g.band ?? legacyBandOf(g.cls ?? 'hard');
+            const bandWord = band === 'very-high' ? 'very high' : band;
+            const title = g.key ? `After a ${bandWord}-load ${(GROUP_NAME[g.group] ?? g.group).toLowerCase()} day` : `After ${CLASS_NAME[g.cls ?? '']?.toLowerCase() ?? g.cls}`;
+            const chip = g.source === 'your data' ? 'your data' : g.source === 'blend' ? `blend: ${g.nEvents} of your sessions + research` : 'research default';
             return (
-              <li key={g.cls}>
+              <li key={g.key ?? g.cls}>
                 <div className="gap-main">
-                  <ClassTag cls={g.cls} label={`After ${CLASS_NAME[g.cls]?.toLowerCase() ?? g.cls}`} />
+                  <ClassTag cls={LEGACY_OF[band] ?? 'hard'} label={title} />
                   <div className="gap-num">
                     <b className="num">{g.easyDays}</b> <span>easy {g.easyDays === 1 ? 'day' : 'days'}</span>
                   </div>
                   <div className="daydots" aria-label={`Session, then ${plural(g.easyDays, 'easy day')}, then hard is OK`}>
-                    <i className="dd s" style={{ background: clsVar(g.cls) }} />
+                    <i className="dd s" style={{ background: clsVar(LEGACY_OF[band] ?? 'hard') }} />
                     {Array.from({ length: g.easyDays }, (_, i) => (
                       <i key={i} className="dd e" />
                     ))}
@@ -530,7 +579,10 @@ export function Recovery({ a }: { a: Analysis }) {
                       <Icon name="check" size={12} />
                     </span>
                   </div>
-                  <span className={mine ? 'src good-text' : 'src muted'}>{mine ? 'From your data' : `Research default${few ? `: only ${few} ${CLASS_NAME[g.cls].toLowerCase()} sessions so far` : ''}`}</span>
+                  <span className={g.source === 'your data' ? 'src good-text' : 'src muted'}>
+                    <Chip tone={g.source === 'your data' ? 'good' : g.source === 'blend' ? 'neutral' : 'pending'}>{chip}</Chip>
+                    {g.prior === 'pre-break' && <span className="foot"> · prior from before your latest break</span>}
+                  </span>
                 </div>
                 <Disclosure summary="Why">
                   <p className="foot">{tidy(g.detail, asOf)}.</p>
@@ -539,9 +591,17 @@ export function Recovery({ a }: { a: Analysis }) {
             );
           })}
         </ul>
+        {strengthFirst(a) && <p className="foot pad">Your overnight markers don't track your lifting; the spacing rule applies: 2 easy days after a high-load strength day.</p>}
+        {(a.breaks ?? []).map((br) => (
+          <p key={br.day + br.kind} className="foot pad">
+            {br.kind === 'device' ? `Your watch changed in ${isoFromDay(br.day).slice(0, 7)}; responses re-learned from then.` : br.kind === 'gap' ? `A long gap in your overnight data ended on ${fmtDate(isoFromDay(br.day), asOf)}; responses re-learned from then.` : `${br.detail}; responses re-learned from then.`}
+          </p>
+        ))}
         <Disclosure summary="How this is worked out">
           <p className="foot">
-            The number is the last night (or day) on which any dependable marker is still out of its normal range after that kind of session: its average change is beyond half its usual variation in the expected direction, and its 95% range excludes zero. At least 1, at most {cfg.recovery.maxEasyDays}. A session type with fewer than {cfg.recovery.minSessionsForPersonal} sessions uses the research default.
+            {a.recoveryGaps.some((g) => g.key)
+              ? `For each load band (your day's load against your own last 90 days of training) and activity: the last night on which a dependable marker is still beyond half its usual variation after such days, with recent events counting more (365-day half-life). Your estimate is blended with the research default (mid 1, high 2, very high 3 easy days; strength 2) weighted by how many events you have, at least 1 and at most ${cfg.recovery.maxEasyDays}. Fewer than 8 effective events: the research default.`
+              : `The number is the last night (or day) on which any dependable marker is still out of its normal range after that kind of session: its average change is beyond half its usual variation in the expected direction, and its 95% range excludes zero. At least 1, at most ${cfg.recovery.maxEasyDays}.`}
           </p>
         </Disclosure>
       </section>

@@ -9,6 +9,7 @@ const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Me HKCharacteristicTypeIdentifierDateOfBirth="1990-05-17" HKCharacteristicTypeIdentifierBiologicalSex="HKBiologicalSexFemale" HKCharacteristicTypeIdentifierBloodType="HKBloodTypeNotSet"/>
 <Record type="HKCategoryTypeIdentifierMenstrualFlow" ${WATCH} startDate="2026-02-01 07:00:00 +0100" endDate="2026-02-01 07:00:00 +0100" value="HKCategoryValueMenstrualFlowMedium"/>
 <Record type="HKCategoryTypeIdentifierMenstrualFlow" ${WATCH} startDate="2026-02-02 07:00:00 +0100" endDate="2026-02-02 07:00:00 +0100" value="HKCategoryValueMenstrualFlowUnspecified"/>
+<Record type="HKQuantityTypeIdentifierHeartRate" ${WATCH} unit="count/min" startDate="2026-02-02 08:00:00 +0100" endDate="2026-02-02 08:00:00 +0100" value="61"/>
 <Record type="HKQuantityTypeIdentifierCyclingPower" ${WATCH} unit="W" startDate="2026-02-02 08:00:00 +0100" endDate="2026-02-02 08:00:01 +0100" value="180"/>
 </HealthData>`;
 
@@ -29,6 +30,10 @@ describe('export parser', () => {
     const raw = await parse(xml);
     expect(raw.records.MenstrualFlow.cat).toEqual(['Medium', 'Unspecified']);
     expect(raw.records.CyclingPower.v).toEqual([180]);
+  });
+  it('reads the watch hardware even though it contains a comma', async () => {
+    const raw = await parse(xml);
+    expect(raw.audit.devicesByMonth['2026-02']).toEqual({ 'Watch7,1 11.0': 1 });
   });
   it('leaves the profile empty when <Me> is missing or blank', async () => {
     const raw = await parse(xml.replace(/<Me [^>]*\/>/, '<Me HKCharacteristicTypeIdentifierDateOfBirth="" HKCharacteristicTypeIdentifierBiologicalSex="HKBiologicalSexNotSet"/>'));

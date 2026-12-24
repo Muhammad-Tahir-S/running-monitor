@@ -45,3 +45,11 @@ describe('upgradeAnalysis', () => {
     expect(isLegacy(cur)).toBe(false);
   });
 });
+
+describe('upgradeAnalysis: class-based recovery gaps', () => {
+  it('maps old class rows to load bands of the main activity', () => {
+    const a = upgradeAnalysis(v1());
+    expect(a.recoveryGaps[0]).toMatchObject({ key: 'high·run', band: 'high', group: 'run', easyDays: 2, cls: 'hard', source: 'research default' });
+    expect((a.status as { recovery: { lastDemanding: { band: string } } }).recovery.lastDemanding.band).toBe('high');
+  });
+});

@@ -20,6 +20,7 @@ export function renderReport(a: Analysis): string {
   L.push(`Engine ${a.engineVersion} · config ${a.configHash} · input fingerprint ${a.inputFingerprint}`, '');
   L.push('## Today', '', `**${st.recommendation.level.toUpperCase()}: ${st.recommendation.text}**`, '');
   for (const r of st.recommendation.reasons) L.push(`- ${r}`);
+  if ((st.recommendation as { confidence?: string }).confidence) L.push('', `_${(st.recommendation as { confidence?: string }).confidence}_`);
   L.push('', '| Marker | Level | Detail |', '| --- | --- | --- |');
   for (const f of st.flags) L.push(`| ${f.label} | ${f.level} | ${f.detail} |`);
   L.push('', `Illness screen: ${st.illness.detail}.`);
@@ -35,10 +36,14 @@ export function renderReport(a: Analysis): string {
     const d = (a.markers.find((m) => m.id === e.id)?.decimals ?? 1) as number;
     L.push(`| ${e.label} | ${e.tier} | ${Math.round(e.coverage * 100)}% | ${n(e.noiseSd, d)} ${e.unit} | ${traj(e.hardK1, d)} | ${traj(e.hardK2, d)} | ${e.timeToBaseline.hard ?? e.timeToBaseline.demanding ?? '–'} | ${e.reasons.join('; ')} |`);
   }
-  L.push('', '## Recovery gaps', '', '| After a… | Easy days before the next hard session | Source | Detail |', '| --- | --- | --- | --- |');
-  for (const g of a.recoveryGaps) L.push(`| ${g.cls} | ${g.easyDays} | ${g.source} | ${g.detail} |`);
+  L.push('', '## Recovery days', '', '| After a… | Easy days before the next hard session | Source | Detail |', '| --- | --- | --- | --- |');
+  for (const g of a.recoveryGaps) L.push(`| ${g.key ? `${g.band}-load ${g.group} day` : g.cls} | ${g.easyDays} | ${g.source} | ${g.detail} |`);
   L.push('', '## Personal reference values', '');
   L.push(`- Maximum heart rate ${n(a.refs.hrMax, 0)} bpm (${a.refs.hrMaxNote}); resting ${n(a.refs.hrRest, 0)} bpm; fast running from ${n(a.refs.fastKmh, 2)} km/h.`);
+  if (a.anchors) {
+    const A = a.anchors.latest;
+    L.push(`- Threshold heart rate (running) ${n(A.lthr.run.value, 0)} bpm (${A.lthr.run.confidence}: ${A.lthr.run.detail}); easy ceiling ${n(A.easyCeiling.run.value, 0)} bpm; critical speed ${n(A.cs.value, 2)} km/h (${A.cs.confidence}); walk/run split ${n(A.walkRunSplit.value, 2)} km/h.`);
+  }
   L.push('', '## Sessions', '');
   const by = au.sessions.byClass as Record<string, number>;
   L.push(`${au.sessions.total} sessions, ${au.sessions.running} with running: ${Object.entries(by).map(([k, v]) => `${k} ${v}`).join(', ')}.`);

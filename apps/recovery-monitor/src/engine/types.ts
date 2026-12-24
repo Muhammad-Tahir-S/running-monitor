@@ -166,6 +166,8 @@ export interface Session {
   hardByRating?: boolean;
   /** the anchors checkpoint (month end) used for this session */
   anchorsAsOf?: string;
+  /** the personal load band of the session's day (counted load) */
+  dayBand?: string;
   /** sport / structure / intensity / duration (absent for non-training sessions and older analyses) */
   label?: import('./taxonomy').SessionLabel;
   /** one entry per workout in the session, for checking plan targets */
@@ -248,6 +250,16 @@ export interface MarkerEval {
   tier: Tier;
   reasons: string[];
   timeToBaseline: Record<string, string>;
+  /** the reported response to load: recency-weighted, from the last break; β12 = nights 1–2 per "high day for you" */
+  response?: { beta12: number; lo: number; hi: number; std: number } | null;
+  /** the qualification's unweighted all-history response */
+  fullHistory?: { beta12: number; lo: number; hi: number } | null;
+  /** time split: nights 1–2 contrast (high vs low/rest load days) in SD units, high days with data, and the half's DL CI */
+  halves?: { early: { contrast: number; n: number; betaLo: number; betaHi: number }; late: { contrast: number; n: number; betaLo: number; betaHi: number }; splitDay: number };
+  oosR2?: number; // out-of-sample R² of the load model, earlier half → later half
+  noiseScope?: 'window' | 'all-history';
+  changing?: boolean; // the change check fired on both of the last two weekly checks
+  halfLifeUsed?: number;
 }
 
 export interface Flag {
@@ -298,7 +310,10 @@ export interface Analysis {
   trajectories: Trajectory[];
   dl: DlCoef[];
   easyRun: Record<string, unknown>;
-  recoveryGaps: { cls: string; easyDays: number; source: string; detail: string }[];
+  /** schema 3: easy days per load band and activity (`key` = band·group); older analyses: per class (`cls`) */
+  recoveryGaps: import('./recovery').RecoveryGap[];
+  /** breaks in the data: responses are re-learned from the latest one */
+  breaks?: import('./breaks').Break[];
   /** the activity group with the most training minutes */
   primaryGroup?: string;
   /** per activity group: do its hard/long sessions move the dependable markers (and so count as recovery load)? */

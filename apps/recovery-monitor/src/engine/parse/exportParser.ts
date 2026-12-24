@@ -66,7 +66,8 @@ function shortType(t: string): string {
 
 const emptySeries = (): Series => ({ t: [], t2: [], v: [], off: [], src: [] });
 
-const DEV_RE = /name:([^,]*),[^>]*?model:([^,]*), hardware:([^,]*), software:([^,>]*)/;
+// hardware strings contain a comma themselves ("Watch7,1"), so the hardware part is matched lazily up to ", software:"
+const DEV_RE = /name:([^,]*),[^>]*?model:([^,]*), hardware:(.*?), software:([^,>]*)/;
 
 /** Seconds of day from a beat time such as "9:19:03.49 pm" or "21:19:03.49". */
 function beatSeconds(s: string): number {

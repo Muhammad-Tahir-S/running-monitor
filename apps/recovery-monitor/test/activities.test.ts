@@ -19,15 +19,15 @@ async function run(xml: string): Promise<Analysis> {
   return analyze(await parseExport(chunks(), { totalBytes: bytes.length, isZip: false }));
 }
 const W = 'sourceName="Test’s Apple Watch" device="&lt;&lt;HKDevice: 0x0&gt;, name:Apple Watch, manufacturer:Apple Inc., model:Watch, hardware:Watch7,1, software:11.0&gt;"';
-/** A 60-minute ride rated effort 8 (so it is hard) that changes nothing in the body, `offset` days from every hard run. */
+/** A 90-minute ride rated effort 8 (a high-load day of its own) that changes nothing in the body, `offset` days from every hard run. */
 function withRides(xml: string, offset: number): string {
   const dates = [...xml.matchAll(/HKWorkoutActivityTypeRunning" duration="40"[^>]*startDate="(\d{4}-\d\d-\d\d) 07:00:00/g)].map((m) => m[1]);
   const add = dates.flatMap((d) => {
     const x = new Date(Date.parse(d + 'T00:00:00Z') + offset * 864e5).toISOString().slice(0, 10);
-    const st = `${x} 17:00:00 +0100`, en = `${x} 18:00:00 +0100`;
+    const st = `${x} 17:00:00 +0100`, en = `${x} 18:30:00 +0100`;
     return [
-      `<Workout workoutActivityType="HKWorkoutActivityTypeCycling" duration="60" durationUnit="min" ${W} startDate="${st}" endDate="${en}">`,
-      `<WorkoutStatistics type="HKQuantityTypeIdentifierHeartRate" startDate="${st}" endDate="${en}" average="125" minimum="90" maximum="150" unit="count/min"/>`,
+      `<Workout workoutActivityType="HKWorkoutActivityTypeCycling" duration="90" durationUnit="min" ${W} startDate="${st}" endDate="${en}">`,
+      `<WorkoutStatistics type="HKQuantityTypeIdentifierHeartRate" startDate="${st}" endDate="${en}" average="132" minimum="90" maximum="150" unit="count/min"/>`,
       `</Workout>`,
       `<Record type="HKQuantityTypeIdentifierWorkoutEffortScore" ${W} unit="appleEffortScore" startDate="${st}" endDate="${en}" value="8"/>`,
     ];
@@ -55,7 +55,7 @@ describe('which activities count toward recovery', () => {
     const xml = synthExport({ seed: 11, days: 300 }).replace(/HKWorkoutActivityTypeRunning" duration="40"/g, (m) => (i++ % 2 ? m.replace('Running', 'Cycling') : m));
     const a = await run(xml);
     expect(cycle(a).counts).toBe(true);
-    expect(cycle(a).reason).toMatch(/move night_hr/);
+    expect(cycle(a).reason).toMatch(/move night_(hr|resp)/);
     consistent(a);
   });
   it('rejects an activity that does nothing, away from other training', async () => {
@@ -99,7 +99,7 @@ describe('review fixes', () => {
     expect(distKmOf({ sum: '5', unit: 'km' })).toBe(5);
     expect(Number.isNaN(distKmOf({ sum: '5', unit: 'furlong' }))).toBe(true);
   });
-  it('lets an earlier hard+long session outlast a later long one', () => {
+  it('lets an earlier hard+long session outlast a later long one (older class-based gaps)', () => {
     const gaps = [
       { cls: 'hard+long', easyDays: 3, source: 'research default', detail: '' },
       { cls: 'long', easyDays: 1, source: 'research default', detail: '' },

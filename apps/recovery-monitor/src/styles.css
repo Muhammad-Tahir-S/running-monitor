@@ -3051,3 +3051,24 @@ button.fig {
 .tag .lt-sep {
   color: var(--text-3);
 }
+.halves {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+.half-row {
+  display: grid;
+  grid-template-columns: 7.5em 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+.half-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line-2);
+  overflow: hidden;
+}
+.half-bar i {
+  display: block;
+  height: 100%;
+}

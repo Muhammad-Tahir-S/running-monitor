@@ -121,7 +121,7 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
             </span>
           }
         >
-          <p className="foot">{tidy(st.illness.detail, asOf)}. Flags wrist temperature up together with sleeping heart rate, breathing rate, resting heart rate or HRV.</p>
+          <p className="foot">{tidy(st.illness.detail, asOf)}. Flags wrist temperature up together with sleeping heart rate or breathing rate.</p>
         </Disclosure>
         <Disclosure
           summary={
@@ -165,8 +165,11 @@ function reasons(a: Analysis, st: Status): Reason[] {
   }
   const r = st.recovery;
   if (r.lastDemanding && r.daysUntil > 0) {
-    const g = a.recoveryGaps.find((x) => x.cls === r.lastDemanding!.cls);
-    out.push({ icon: 'cal', tone: 'plain', text: `${CLASS_NAME[r.lastDemanding.cls] ?? r.lastDemanding.cls} session ${fmtDate(r.lastDemanding.date, asOf)}: ${plural(r.easyDaysNeeded, 'easy day')} before the next (${g?.source === 'your data' ? 'from your data' : 'research default'})` });
+    const ld = r.lastDemanding;
+    const g = ld.band ? a.recoveryGaps.find((x) => x.key === `${ld.band}·${ld.group}`) : a.recoveryGaps.find((x) => x.cls === ld.cls);
+    const what = ld.band ? `${ld.band === 'very-high' ? 'Very high' : ld.band[0].toUpperCase() + ld.band.slice(1)}-load ${(GROUP_NAME[ld.group ?? ''] ?? ld.group ?? '').toLowerCase()} day` : `${CLASS_NAME[ld.cls] ?? ld.cls} session`;
+    const src = g?.source === 'your data' ? 'from your data' : g?.source === 'blend' ? 'your data blended with research' : 'research default';
+    out.push({ icon: 'cal', tone: 'plain', text: `${what} ${fmtDate(ld.date, asOf)}: ${plural(r.easyDaysNeeded, 'easy day')} before the next (${src})` });
   }
   if (st.recommendation.level === 'none') out.push({ icon: 'eye', tone: 'muted', text: tidy(cap(st.recommendation.reasons[0] ?? ''), asOf) });
   for (const f of st.flags.filter((x) => x.tier !== 'dependable' && (x.level === 'amber' || x.level === 'red'))) {
@@ -183,7 +186,12 @@ function headline(st: Status, asOf: string, today: string): string {
   if (st.recommendation.level === 'red') return 'Your markers say you may not be ready';
   if (off.length) return `${off.length === 1 ? 'A dependable marker is' : 'Dependable markers are'} off your normal`;
   const r = st.recovery;
-  if (r.lastDemanding && r.earliestHard && r.earliestHard > today) return `Recovering from ${isoDiff(today, r.lastDemanding.date) === 0 ? "today's" : weekdayLong(r.lastDemanding.date) + "'s"} ${(CLASS_NAME[r.lastDemanding.cls] ?? r.lastDemanding.cls).toLowerCase()} session`;
+  if (r.lastDemanding && r.earliestHard && r.earliestHard > today) {
+    const when = isoDiff(today, r.lastDemanding.date) === 0 ? "today's" : weekdayLong(r.lastDemanding.date) + "'s";
+    const ld = r.lastDemanding;
+    const sport: Record<string, string> = { run: 'run', cycle: 'ride', swim: 'swim', strength: 'strength session', walk: 'walk', cardio: 'session', intervals: 'session', sport: 'session', other: 'session' };
+    return ld.band ? `Recovering from ${when} ${ld.band === 'very-high' ? 'very high' : ld.band}-load ${sport[ld.group ?? ''] ?? 'session'}` : `Recovering from ${when} ${(CLASS_NAME[ld.cls] ?? ld.cls).toLowerCase()} session`;
+  }
   if (st.recommendation.level === 'none') return 'Not enough evidence for a readiness call';
   return 'Recovered, markers in your normal range';
 }

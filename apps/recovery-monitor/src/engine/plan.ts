@@ -4,7 +4,7 @@
 // Deterministic: trackPlan(plan, sessions, gaps, status, today) depends only on its arguments. "Today" is an input,
 // never read from a clock here; the app passes the viewer's local date, the CLI passes the export's last day.
 import type { Session, SessionPart } from './types';
-import type { RecoveryGap, Status } from './status';
+import type { Status } from './status';
 import { dayToIso, isoToDay } from './time';
 import { eventsByDay } from './evaluate';
 import { DEMANDING } from './sessions';
@@ -195,7 +195,12 @@ function checks(t: PlanTargets | undefined, minutes: number | undefined, g: Agg)
   return out;
 }
 
-export function trackPlan(plan: Plan, sessions: Session[], gaps: RecoveryGap[], status: Status, today?: string): PlanResult {
+/** A recovery gap in either shape: band·group (schema 3) or session class (older analyses). */
+export type AnyGap = { key?: string; band?: string; group?: string; cls?: string; easyDays: number };
+
+const groupForActivity = (act: Activity | null, primary: string) => (!act || act === 'any' ? primary : (GROUPS as string[]).includes(act) ? act : groupOf(act));
+
+export function trackPlan(plan: Plan, sessions: Session[], gaps: AnyGap[], status: Status, today?: string): PlanResult {
   const asOf = status.asOfDay;
   const todayDay = today ? isoToDay(today) : asOf;
   const byDay = new Map<number, Session[]>();
@@ -208,7 +213,9 @@ export function trackPlan(plan: Plan, sessions: Session[], gaps: RecoveryGap[], 
       ...s.types.filter((t) => t !== 'Running').map((t, _i, arr) => ({ type: t, min: (s.totalMin - s.runMin) / arr.length, km: NaN, hrAvg: NaN, hrMax: NaN, movingKmh: NaN, fastMin: 0, effort: NaN, trimp: NaN, hrHist: [] })),
     ];
   const partsOn = (d: number) => (byDay.get(d) || []).flatMap(partsOf);
-  const hardOn = (d: number) => (byDay.get(d) || []).some((s) => s.cls === 'hard' || s.cls === 'hard+long');
+  // hard: by the session label (hard, or hard by your rating) or a high-load day; older analyses: by class
+  const hardOn = (d: number) =>
+    (byDay.get(d) || []).some((s) => (s.label ? s.label.intensity === 'hard' || s.label.intensity === 'hard-rated' || s.dayBand === 'high' || s.dayBand === 'very-high' : s.cls === 'hard' || s.cls === 'hard+long'));
   const describe = (parts: SessionPart[]) =>
     parts.length ? parts.map((p) => `${p.type.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} ${Math.round(p.min)} min`).join(', ') : 'nothing recorded';
 
@@ -241,22 +248,31 @@ export function trackPlan(plan: Plan, sessions: Session[], gaps: RecoveryGap[], 
 
   // spacing of upcoming key sessions (from the later of today and the data's last day)
   const from = Math.max(todayDay, asOf);
-  const events = eventsByDay(sessions);
-  const gapOf = (cls: string) => gaps.find((g) => g.cls === cls)?.easyDays ?? 2;
-  let prev: { day: number; cls: string; label: string } | null = null;
-  const lastDem = [...events.entries()].filter(([d, c]) => d <= asOf && (DEMANDING as string[]).includes(c)).sort((a, b) => b[0] - a[0])[0];
-  if (lastDem) prev = { day: lastDem[0], cls: lastDem[1], label: `your ${lastDem[1]} session on ${dayToIso(lastDem[0])}` };
+  const primary = (gaps.find((g) => g.cls === 'hard' && g.group)?.group ?? sessions.filter((s) => s.cls !== 'other')[0]?.group) ?? 'run';
+  // a planned key or trial session is a high-load day of its activity; a long one very high if also key, else mid
+  const bandFor = (kind: PlanKind) => (kind === 'long' ? 'mid' : 'high');
+  const legacyCls = (band: string) => (band === 'very-high' ? 'hard+long' : band === 'mid' ? 'long' : 'hard');
+  const gapOf = (band: string, group: string) =>
+    gaps.find((g) => g.key === `${band}·${group}`)?.easyDays ?? gaps.find((g) => g.key === `${band}·${primary}`)?.easyDays ?? gaps.find((g) => g.cls === legacyCls(band))?.easyDays ?? 2;
+  let prev: { day: number; band: string; group: string; label: string } | null = null;
+  const ld = status.recovery.lastDemanding;
+  if (ld?.band) prev = { day: isoToDay(ld.date), band: ld.band, group: ld.group ?? primary, label: `your ${ld.band === 'very-high' ? 'very high' : ld.band}-load day on ${ld.date}` };
+  else {
+    const events = eventsByDay(sessions);
+    const lastDem = [...events.entries()].filter(([d, c]) => d <= asOf && (DEMANDING as string[]).includes(c)).sort((a, b) => b[0] - a[0])[0];
+    if (lastDem) prev = { day: lastDem[0], band: lastDem[1] === 'hard+long' ? 'very-high' : lastDem[1] === 'long' ? 'mid' : 'high', group: primary, label: `your ${lastDem[1]} session on ${dayToIso(lastDem[0])}` };
+  }
   for (const t of tracked) {
     const d = isoToDay(t.date);
     if (d < from || d > from + 21) continue;
     if (t.kind === 'key' || t.kind === 'trial') {
       if (prev) {
         const easyBetween = d - prev.day - 1;
-        const need = gapOf(prev.cls);
+        const need = gapOf(prev.band, prev.group);
         if (easyBetween < need) t.warnings.push(`only ${easyBetween} easy day(s) after ${prev.label}; your data suggests ${need}`);
       }
       if (status.recovery.earliestHard && d < isoToDay(status.recovery.earliestHard)) t.warnings.push(`before your earliest hard date (${status.recovery.earliestHard})`);
-      prev = { day: d, cls: 'hard', label: `the planned ${t.title} on ${t.date}` };
+      prev = { day: d, band: bandFor(t.kind), group: groupForActivity(t.activity ?? defaultActivity(t.kind), primary), label: `the planned ${t.title} on ${t.date}` };
     } else if (t.kind === 'long' && prev && d - prev.day - 1 < 1) t.warnings.push(`long run the day after ${prev.label}`);
   }
 

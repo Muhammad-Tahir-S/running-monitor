@@ -97,10 +97,10 @@ export function bootstrapMeanCI(xs: number[], reps: number, seed: number, alpha 
 
 /** Ordinary least squares with optional Newey-West (HAC) standard errors.
  *  X is row-major (n rows, p cols). Returns beta, se, residuals. Rows must be in time order for HAC. */
-export function ols(X: number[][], y: number[], hacLag = 0): { beta: number[]; se: number[]; resid: number[]; ok: boolean } {
+export function ols(X: number[][], y: number[], hacLag = 0): { beta: number[]; se: number[]; resid: number[]; V: number[][]; ok: boolean } {
   const n = X.length;
   const p = n ? X[0].length : 0;
-  if (n <= p || p === 0) return { beta: [], se: [], resid: [], ok: false };
+  if (n <= p || p === 0) return { beta: [], se: [], resid: [], V: [], ok: false };
   const XtX: number[][] = Array.from({ length: p }, () => new Array(p).fill(0));
   const Xty = new Array(p).fill(0);
   for (let i = 0; i < n; i++) {
@@ -114,7 +114,7 @@ export function ols(X: number[][], y: number[], hacLag = 0): { beta: number[]; s
   }
   for (let a = 0; a < p; a++) for (let b = 0; b < a; b++) XtX[a][b] = XtX[b][a];
   const inv = invertSPD(XtX);
-  if (!inv) return { beta: [], se: [], resid: [], ok: false };
+  if (!inv) return { beta: [], se: [], resid: [], V: [], ok: false };
   const beta = inv.map((row) => row.reduce((s, v, j) => s + v * Xty[j], 0));
   const resid = X.map((xi, i) => y[i] - xi.reduce((s, v, j) => s + v * beta[j], 0));
   // meat of the sandwich
@@ -136,7 +136,78 @@ export function ols(X: number[][], y: number[], hacLag = 0): { beta: number[]; s
   }
   const V = matMul(matMul(inv, S), inv);
   const se = V.map((row, a) => Math.sqrt(Math.max(row[a], 0)));
-  return { beta, se, resid, ok: true };
+  return { beta, se, resid, V, ok: true };
+}
+
+/** Weighted least squares: rows scaled by √w, then OLS (with the same HAC option). Residuals are on the scaled rows. */
+export function wls(X: number[][], y: number[], w: number[], hacLag = 0) {
+  const r = w.map((x) => Math.sqrt(Math.max(0, x)));
+  return ols(X.map((row, i) => row.map((v) => v * r[i])), y.map((v, i) => v * r[i]), hacLag);
+}
+
+/** Kish effective sample size (Σw)² / Σw². */
+export function kishN(w: number[]): number {
+  let s = 0, s2 = 0;
+  for (const x of w) {
+    s += x;
+    s2 += x * x;
+  }
+  return s2 > 0 ? (s * s) / s2 : 0;
+}
+
+export function weightedMean(xs: number[], w: number[]): number {
+  let s = 0, sw = 0;
+  for (let i = 0; i < xs.length; i++)
+    if (Number.isFinite(xs[i]) && w[i] > 0) {
+      s += w[i] * xs[i];
+      sw += w[i];
+    }
+  return sw > 0 ? s / sw : NaN;
+}
+
+/** Percentile bootstrap CI of a weighted mean: resample items (with their weights), take the weighted mean. */
+export function bootstrapWeightedMeanCI(xs: number[], w: number[], reps: number, seed: number, alpha = 0.05): [number, number] {
+  const idx = xs.map((_, i) => i).filter((i) => Number.isFinite(xs[i]) && w[i] > 0);
+  if (idx.length < 2) return [NaN, NaN];
+  const r = rng(seed);
+  const means = new Array<number>(reps);
+  for (let b = 0; b < reps; b++) {
+    let s = 0, sw = 0;
+    for (let i = 0; i < idx.length; i++) {
+      const j = idx[Math.floor(r() * idx.length)];
+      s += w[j] * xs[j];
+      sw += w[j];
+    }
+    means[b] = s / sw;
+  }
+  return [quantile(means, alpha / 2), quantile(means, 1 - alpha / 2)];
+}
+
+/**
+ * Moving-block bootstrap CI of a difference of two statistics computed on two periods. Each period is a list of
+ * days (in order) with values; blocks of `block` consecutive days are drawn with replacement within each period,
+ * independently, until the period's length is reached. `stat` maps a resampled period to a number.
+ */
+export function blockBootstrapDiff<T>(a: T[], b: T[], stat: (xs: T[]) => number, block: number, reps: number, seed: number, alpha = 0.05): { diff: number; lo: number; hi: number } {
+  const diff = stat(b) - stat(a);
+  if (a.length < block || b.length < block) return { diff, lo: NaN, hi: NaN };
+  const r = rng(seed);
+  const draw = (xs: T[]) => {
+    const out: T[] = [];
+    const starts = xs.length - block + 1;
+    while (out.length < xs.length) {
+      const s0 = Math.floor(r() * starts);
+      for (let i = 0; i < block && out.length < xs.length; i++) out.push(xs[s0 + i]);
+    }
+    return out;
+  };
+  const ds: number[] = [];
+  for (let k = 0; k < reps; k++) {
+    const d = stat(draw(b)) - stat(draw(a));
+    if (Number.isFinite(d)) ds.push(d);
+  }
+  if (ds.length < reps / 2) return { diff, lo: NaN, hi: NaN };
+  return { diff, lo: quantile(ds, alpha / 2), hi: quantile(ds, 1 - alpha / 2) };
 }
 
 function matMul(A: number[][], B: number[][]): number[][] {

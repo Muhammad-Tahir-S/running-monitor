@@ -45,3 +45,30 @@ describe('decideStatus', () => {
     expect(d.confidence).toMatch(/nudge/);
   });
 });
+
+describe('illness screen', async () => {
+  const { illnessScreen } = await import('../src/engine/status');
+  it('needs wrist temperature up together with sleeping HR or breathing rate', () => {
+    expect(illnessScreen(0.6, [{ marker: 'night_hr', label: 'Sleeping heart rate', z: 1.3 }], c).flag).toBe(true);
+    expect(illnessScreen(0.6, [{ marker: 'apple_rhr', label: 'Apple resting heart rate', z: 2.5 }], c).flag).toBe(false);
+    expect(illnessScreen(0.4, [{ marker: 'night_hr', label: 'Sleeping heart rate', z: 2 }], c).flag).toBe(false);
+  });
+});
+
+describe('plan spacing with load bands', async () => {
+  const { trackPlan, validatePlan } = await import('../src/engine/plan');
+  const plan = validatePlan({ name: 'p', days: [{ date: '2026-03-11', kind: 'key', title: 'Intervals' }] });
+  const base = { asOf: '2026-03-10', asOfDay: Math.round(Date.parse('2026-03-10T00:00:00Z') / 864e5), flags: [], illness: { flag: false, detail: '' }, recommendation: { level: 'green', text: '', reasons: [] }, volumeGate: { ok: true, detail: [] } };
+  it('warns about a key session the day after a high-load run (band gaps)', () => {
+    const status = { ...base, recovery: { lastDemanding: { date: '2026-03-10', cls: 'hard', band: 'high', group: 'run' }, easyDaysNeeded: 2, earliestHard: null, daysUntil: 0 } };
+    const r = trackPlan(plan, [], [{ key: 'high·run', band: 'high', group: 'run', easyDays: 2 }], status as never, '2026-03-10');
+    expect(r.upcoming[0].warnings[0]).toMatch(/only 0 easy day\(s\).*suggests 2/);
+  });
+  it('does the same with older class-based gaps', () => {
+    const status = { ...base, recovery: { lastDemanding: null, easyDaysNeeded: 0, earliestHard: null, daysUntil: 0 } };
+    const day = base.asOfDay;
+    const sessions = [{ id: 1, day, date: '2026-03-10', cls: 'hard', counts: true, group: 'run', parts: [], types: ['Running'] }];
+    const r = trackPlan(plan, sessions as never, [{ cls: 'hard', easyDays: 2 }], status as never, '2026-03-10');
+    expect(r.upcoming[0].warnings[0]).toMatch(/only 0 easy day\(s\).*suggests 2/);
+  });
+});

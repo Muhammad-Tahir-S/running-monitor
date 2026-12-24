@@ -2,8 +2,8 @@
 // config hash written into the analysis, so results stay traceable.
 import { hashString } from './stats';
 
-export const ENGINE_VERSION = '0.8.0';
-export const SCHEMA_VERSION = 2;
+export const ENGINE_VERSION = '0.9.0';
+export const SCHEMA_VERSION = 3;
 
 export const defaultConfig = {
   sessions: {
@@ -96,6 +96,9 @@ export const defaultConfig = {
     durationTol: 0.3,
     minPeers: 3,
   },
+  degrade: {
+    newUserNights: 14, // fewer nights with overnight data than this: "building baseline", no readiness call
+  },
   nights: {
     sessionGapMin: 90,
     minAsleepH: 3,
@@ -108,23 +111,42 @@ export const defaultConfig = {
     illnessOtherSd: 1.0, // ... and sleeping HR, breathing rate or resting HR at least this many SDs above theirs
   },
   evaluation: {
-    baselineDays: 14,
-    baselineExtendDays: 28,
-    baselineMinValues: 4,
-    affectedAfterDays: 2, // nights 1..2 after a demanding session are not used for baselines
-    noiseCleanDays: 4, // noise is measured on days at least this far from any demanding session
-    kMin: -2,
+    kMin: -2, // response curves from 2 nights before to 4 nights after a load-band day
     kMax: 4,
     bootstrapReps: 2000,
     seed: 20261220,
-    dlHacLag: 3,
-    dlBlockDays: 28,
-    tierMinCoverage: 0.4,
-    tierMinSessions: 8,
-    dependableMinStdEffect: 0.25,
-    supportingMinStdEffect: 0.15,
-    groupCleanDays: 2, // an activity is tested only on days with no counted demanding session this many days either side
+    dlHacLag: 3, // distributed-lag regressions: Newey–West errors with lag 3 ...
+    dlBlockDays: 28, // ... and fixed effects for 28-day blocks
+    tierMinCoverage: 0.4, // a marker needs values on 40% of days
+    groupCleanDays: 2, // an activity is tested only on days with no other counted high-load day this many days either side
     maxGroupPasses: 3, // re-evaluations after adding an activity to the counted set
+  },
+  qualify: {
+    // which markers work for you (METHOD §6): all history plus a time split
+    minStdEffect: 0.15, // each half: nights 1–2 after high-load days at least 0.15 SD above low/rest days, expected direction
+    minHighPerHalf: 8, // each half needs 8 high-load days with data, else "unvalidated"
+    groupShare: 0.6, // a load-band day belongs to an activity that supplies at least 60% of its load
+    groupBusyCut: 'p33' as 'p33' | 'p67', // an activity is tested away from days where other counted activities alone reach this cut (mid load)
+    unvalidatedMinNights: 14, // an unvalidated marker with 14+ nights can still raise amber (never red) ...
+    unvalidatedZ: 2.0, // ... at z 2.0 on two consecutive readings
+  },
+  recency: {
+    // the only recency knobs for baselines and responses (METHOD §7; review R4)
+    baselineHalfLifeDays: 10, // baseline level: exponentially weighted mean of prior nights, 10-day half-life ...
+    baselineMinNights: 5, // ... at least 5 nights ...
+    baselineLookbackDays: 70, // ... over the last 70 days (weights beyond 7 half-lives are under 1%) ...
+    baselineExcludeAfterHigh: [1, 2], // ... leaving out nights 1–2 after high and very-high load days
+    noiseWindowDays: 90, // normal range: SD of deviations on clean nights over the last 90 days ...
+    noiseMinCleanNights: 20, // ... at least 20, else all history (marked)
+    noiseCleanAfterHighDays: 3, // clean: no high-load day in the prior 3 days
+    responseHalfLifeDays: 365, // response to load: 365-day half-life ...
+    responseMinHalfLifeDays: 180, // ... never shorter than 180 ...
+    responseFastHalfLifeDays: 120, // ... except 120 when the change check fires
+    responseMinEffN: 8, // personal response estimates need an effective n of 8 events
+    shrinkPriorN: 10, // shrinkage towards the research default (or the pre-break estimate), weight 10
+    changeCheck: { recentDays: 180, minStdDiff: 0.15, blockDays: 14, reps: 2000, consecutive: 2, stepDays: 7 },
+    reset: { gapDays: 56, onDeviceChange: true, anchorChangeFrac: 0.05 },
+    qualification: 'all-history+split',
   },
   easyRun: {
     // Easy-run heart rate, like for like (METHOD §5): each steady easy run, or the run bouts of each run–walk pattern,
@@ -142,9 +164,12 @@ export const defaultConfig = {
     cleanAfterDays: 3, // noise and the days-since bins: runs this many days or more after a demanding day are "clean"
   },
   recovery: {
-    minSessionsForPersonal: 10, // below this, the research default is used
-    defaultEasyDays: { hard: 2, 'hard+long': 3, long: 1 } as Record<string, number>,
+    // easy days after each load band, per activity (METHOD §8): research defaults (Stanley 2013), shrunk towards your data
+    defaultEasyDays: { mid: 1, high: 2, 'very-high': 3 } as Record<string, number>,
+    strengthEasyDays: { mid: 1, high: 2, 'very-high': 2 } as Record<string, number>, // the 48 h spacing rule
     maxEasyDays: 4,
+    minEasyDays: 1,
+    yoursMinNEff: 30, // "your data" from an effective n of 30; "blend" from 8
   },
   status: {
     windowNights: 3,
@@ -154,6 +179,8 @@ export const defaultConfig = {
     runAmberZ: 1.5, // the easy-run reading can raise amber (never red), and only ...
     runCorroborateZ: 0.8, // ... when an overnight marker is at least this far up too
     runLookbackDays: 7,
+    illnessZ: 1.2, // possible illness: wrist temperature up and sleeping HR or breathing rate at z 1.2 or more
+    confidence: { lowR2: 0.1 }, // below this out-of-sample R², the status says it is a nudge
   },
   performance: {
     gridGapSec: 10, // seconds a sample value is held on the 1-s grid when the next one is missing
@@ -236,6 +263,13 @@ export const defaultConfig = {
 };
 
 export type Config = typeof defaultConfig;
+
+/** Checks the config's own constraints; the analysis refuses to run on an inconsistent config. */
+export function validateConfig(c: Config): void {
+  const r = c.recency;
+  if (r.responseHalfLifeDays < r.responseMinHalfLifeDays) throw new Error(`config: recency.responseHalfLifeDays (${r.responseHalfLifeDays}) is below its floor responseMinHalfLifeDays (${r.responseMinHalfLifeDays})`);
+  if (r.responseFastHalfLifeDays > r.responseHalfLifeDays) throw new Error('config: recency.responseFastHalfLifeDays must not exceed responseHalfLifeDays');
+}
 
 export function configHash(c: Config): string {
   return hashString(JSON.stringify(c)).toString(16);

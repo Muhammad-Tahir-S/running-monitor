@@ -33,6 +33,11 @@ export interface SynthOptions {
   hiit?: { peak: number; trough: number }; // a HIIT workout on Fridays: 4 rises of heart rate to `peak`, falls to `trough`
   race?: { day: number; km: number; kmh: number; hr: number }; // one continuous race run (evening), with speed
   easyLongDays?: number[]; // on these days the easy run is a 50-minute steady run (needs `speed`)
+  /** sleeping HR rises the next night by perTrimp × the day's TRIMP (rest 55, max 190, male coefficients); `halves`
+   * sets a different factor for each half of the export; `changeDay`/`after` switches the factor from that day */
+  loadResponse?: { perTrimp: number; halves?: [number, number]; changeDay?: number; after?: number };
+  deviceChangeDay?: number; // the watch hardware string changes from this day
+  gapDays?: [number, number]; // no overnight or daily marker data in this day range (inclusive)
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -148,6 +153,16 @@ export function synthExport(o: SynthOptions = {}): string {
     if (rated) out.push(`<Record type="HKQuantityTypeIdentifierWorkoutEffortScore" ${W} unit="appleEffortScore" startDate="${stamp(start)}" endDate="${stamp(end)}" value="${effort}"/>`);
   };
 
+  const trimpOf = (hrs: number[], stepSec: number) => {
+    let t = 0;
+    for (const h of hrs) {
+      const x = Math.min(1, Math.max(0, (h - 55) / (190 - 55)));
+      t += (stepSec / 60) * 0.64 * x * Math.exp(1.92 * x);
+    }
+    return t;
+  };
+  const dayTrimp = new Map<number, number>();
+  const addTrimp = (d: number, t: number) => dayTrimp.set(d, (dayTrimp.get(d) ?? 0) + t);
   for (let d = 0; d < days; d++) {
     if (o.speed && o.dayAfterHard && hard.has(d - 1) && o.sport !== 'lift') emitSpeedRun(t0 + d * 864e5 + 18 * 3600_000, easyPlan('steady', d), d, false, 3);
     const dow = new Date(t0 + d * 864e5 + 3600_000).getUTCDay();
@@ -184,6 +199,7 @@ export function synthExport(o: SynthOptions = {}): string {
           if (st === 'int4x4walk3') hard.add(d);
           p = easyPlan(st, d);
         }
+        if (o.loadResponse) addTrimp(d, trimpOf(p.h.filter((_, i) => i % 5 === 0), 5));
         emitSpeedRun(start, p, d, rated, isHard || st === 'int4x4walk3' ? 8 : 3);
       } else {
         const mins = isHard ? (lift ? 55 : 40) : lift ? 45 : 35;
@@ -198,6 +214,7 @@ export function synthExport(o: SynthOptions = {}): string {
           out.push(`<Record type="HKQuantityTypeIdentifierHeartRate" ${W} unit="count/min" startDate="${stamp(start + s * 1000)}" endDate="${stamp(start + s * 1000)}" value="${h}"/>`);
         }
         const avg = hr.reduce((a, b) => a + b, 0) / hr.length;
+        if (o.loadResponse) addTrimp(d, trimpOf(hr, 5));
         out.push(
           `<Workout workoutActivityType="HKWorkoutActivityType${lift ? 'TraditionalStrengthTraining' : 'Running'}" duration="${mins}" durationUnit="min" ${W} startDate="${stamp(start)}" endDate="${stamp(start + mins * 60000)}">`,
           `<MetadataEntry key="HKIndoorWorkout" value="0"/>`,
@@ -263,10 +280,13 @@ export function synthExport(o: SynthOptions = {}): string {
     // the night that ends on the morning of day d+1
     const sleepStart = dayStart + 23 * 3600_000, sleepEnd = sleepStart + 7.5 * 3600_000;
     const after = (k: number) => hard.has(d + 1 - k);
-    const bumpHr = (after(1) ? b1 : 0) + (after(2) ? b2 : 0);
+    const lr = o.loadResponse;
+    const factor = !lr ? 0 : lr.changeDay !== undefined && d >= lr.changeDay ? (lr.after ?? lr.perTrimp) : lr.halves ? lr.halves[d < days / 2 ? 0 : 1] : lr.perTrimp;
+    const bumpHr = (after(1) ? b1 : 0) + (after(2) ? b2 : 0) + factor * (dayTrimp.get(d) ?? 0);
     const bumpResp = after(1) ? respBump : 0;
     const nightHr = 55 + 1.5 * gauss();
     const nightResp = 15 + 0.3 * gauss();
+    if (o.gapDays && d >= o.gapDays[0] && d <= o.gapDays[1]) continue;
     out.push(
       `<Record type="HKCategoryTypeIdentifierSleepAnalysis" ${W} startDate="${stamp(sleepStart)}" endDate="${stamp(sleepEnd)}" value="HKCategoryValueSleepAnalysisAsleepCore">`,
       `<MetadataEntry key="HKTimeZone" value="Africa/Lagos"/>`,
@@ -282,5 +302,13 @@ export function synthExport(o: SynthOptions = {}): string {
     out.push(`<Record type="HKQuantityTypeIdentifierRestingHeartRate" ${W} unit="count/min" startDate="${stamp(dayStart + 864e5)}" endDate="${stamp(dayStart + 864e5 + 3600_000)}" value="${Math.round(60 + 3 * gauss())}"/>`);
   }
   out.push('</HealthData>');
+  if (o.deviceChangeDay !== undefined) {
+    // a new watch from that day: every record and workout from then on carries the new hardware string
+    const from = stamp(t0 + o.deviceChangeDay * 864e5).slice(0, 10);
+    for (let i = 0; i < out.length; i++) {
+      const m = /startDate="(\d{4}-\d\d-\d\d)/.exec(out[i]);
+      if (m && m[1] >= from) out[i] = out[i].replace('hardware:Watch7,1', 'hardware:Watch9,1');
+    }
+  }
   return out.join('\n');
 }

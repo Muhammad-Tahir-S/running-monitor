@@ -7,7 +7,9 @@ import { assembleSessions, classifySessions, runGps, trainingLoad, watchHr, DEMA
 import { buildNights, dailyValues } from './nights';
 import { easyRunAnalysis } from './easyrun';
 import { MARKERS, markerById } from './markers';
-import { MarkerEvaluator, consistencyOf, eventsByDay, sessionsOfClass, tierEasyRun, tierMarker, type Panel } from './evaluate';
+import { MarkerEvaluator, eventsByDay, excludesZeroDir, qualifyEasyRun, qualifyMarker, type Panel } from './evaluate';
+import { detectBreaks } from './breaks';
+import { dayGroups, recoveryGaps as recoveryGaps_ } from './recovery';
 import { computeStatus, type RecoveryGap } from './status';
 import { trackPlan, validatePlan, type Plan } from './plan';
 import { dayToIso, monthKey, weekStart } from './time';
@@ -20,7 +22,7 @@ import { speedDomain } from './zones';
 import { labelSessions } from './taxonomy';
 import { compareSession, type Comparison } from './compare';
 import { buildPowerSeries } from './runseries';
-import { dayLoads as buildDayLoads, effectiveBand, ewma, isHighBand, sessionLoads, type DayLoad } from './load';
+import { dayLoads as buildDayLoads, effectiveBand, isHighBand, sessionLoads, type Band, type DayLoad } from './load';
 import { detectStructure, type Structure } from './structure';
 import { localDay } from './time';
 
@@ -198,121 +200,111 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     }
   }
   for (const s of sessions) s.excluded = excluded.has(s.day);
-  // 5–7. evaluate markers and recovery gaps. Which activity groups count as recovery load is itself decided from
-  // the data: the main activity (most minutes) always counts; another group counts once its hard or long sessions
-  // move a dependable marker (pooled nights 1–2, in the expected direction, CI excluding zero, at least the
-  // "supporting" effect size). Only "clean" days are tested: no counted demanding session of another activity from
-  // two days before to two days after, so a group is never credited with the main activity's effect. Passes repeat
-  // until no group is added (at most `maxGroupPasses`), so the result stays deterministic.
+  // 5–7. evaluate markers, responses and recovery days (METHOD §6–§8). Which activity groups count as recovery load
+  // is itself decided from the data: the main activity (most minutes) always counts; another group counts once its
+  // own high-load days (≥ groupShare of the day's load, no other counted group's high-load day within groupCleanDays)
+  // move a dependable marker. Passes repeat until no group is added (at most maxGroupPasses).
   const span = lastDay - firstDay + 1;
   const training = sessions.filter((s) => s.cls !== 'other');
   const minutesBy = new Map<string, number>();
   for (const s of training) minutesBy.set(s.group, (minutesBy.get(s.group) || 0) + s.groupMin);
   const primaryGroup = [...minutesBy].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0]?.[0] ?? 'run';
   const counted = new Set<string>([primaryGroup]);
-  // daily loads and personal bands (Phase 5 recomputes them with only the groups that count)
-  let dayLoadList: DayLoad[] = buildDayLoads([...earlierSessions, ...sessions], firstDay, lastDay, (s) => s.group !== 'recovery', c);
-  const bandOn = () => new Map(dayLoadList.map((x) => [x.day, effectiveBand(x)]));
-  let bandMap = bandOn();
+  const allForLoad = [...earlierSessions, ...sessions];
+  const asOfDay = lastDay;
+  // breaks: responses are re-learned from the latest one
+  const breaks = detectBreaks(raw, panel, anchors, firstDay, lastDay, c);
+  const breakDay = breaks.filter((x) => x.day <= asOfDay).reduce((m, x) => Math.max(m, x.day), -Infinity);
+  // bands of the total load (for testing which groups count) and of the counted load (for everything else)
+  const totalDays = buildDayLoads(allForLoad, firstDay, lastDay, (s) => s.group !== 'recovery', c);
+  const totalBands = new Map(totalDays.map((x) => [x.day, effectiveBand(x)]));
+  // the busy cut of each day; NaN while there are too few earlier training days for a percentile
+  const totalCut = new Map(totalDays.map((x) => [x.day, x.band === 'unknown' ? NaN : x.cut[c.qualify.groupBusyCut]]));
+  const groupLoad = new Map<number, Map<string, number>>();
+  for (const s of allForLoad) {
+    const l = s.load?.load ?? 0;
+    if (!(l > 0) || s.group === 'recovery') continue;
+    const m = groupLoad.get(s.day) ?? new Map<string, number>();
+    m.set(s.group, (m.get(s.group) ?? 0) + l);
+    groupLoad.set(s.day, m);
+  }
+  let dayLoadList: DayLoad[] = [];
+  let bandMap = new Map<number, Band>();
+  const loadUnits = new Map<number, number>();
+  const rebuildLoads = () => {
+    dayLoadList = buildDayLoads(allForLoad, firstDay, lastDay, (s) => counted.has(s.group) && s.group !== 'recovery', c);
+    bandMap = new Map(dayLoadList.map((x) => [x.day, effectiveBand(x)]));
+    // load in units of your high-load cut: one constant cut (the 67th percentile of all your counted training days),
+    // so the same physiological load has the same size in every period (a moving 90-day cut weakened the response)
+    loadUnits.clear();
+    const p67 = quantile(dayLoadList.filter((x) => x.countedLoad > 0).map((x) => x.countedLoad), c.load.bandPct.high);
+    if (p67 > 0) for (const x of dayLoadList) if (x.countedLoad > 0) loadUnits.set(x.day, x.countedLoad / p67);
+  };
   /** days since the last high or very-high load day, strictly before `day` */
   const daysSinceHigh = (day: number) => {
     for (let k = 1; k <= day - firstDay; k++) if (isHighBand(bandMap.get(day - k))) return k;
     return Infinity;
   };
-  void bandOn;
   const runPass = () => {
     for (const s of sessions) s.counts = counted.has(s.group);
+    rebuildLoads();
     const er = easyRunAnalysis(sessions, workoutsById, series, structures, excluded, c, (s) => (s.label ? s.label.intensity === 'easy' : s.cls === 'easy'), daysSinceHigh);
-    for (const r of er.residualByRun) put(r.day, 'easy_hr', r.resid);
-    // 6. evaluate every marker
-    const ev = new MarkerEvaluator({ panel, sessions, excluded, firstDay, lastDay, c });
+    for (const r of er.readings) put(r.day, 'easy_hr', r.resid);
+    const ev = new MarkerEvaluator({ panel, excluded, firstDay, lastDay, bands: bandMap, loadUnits, breakDay, asOf: asOfDay, c });
     const evaluation: MarkerEval[] = [];
     const trajectories: Trajectory[] = [];
     const dl: Analysis['dl'] = [];
     let mi = 0;
     for (const def of MARKERS) {
       onStep?.(0.3 + (0.5 * mi++) / MARKERS.length, `Testing ${def.label ?? def.id}`);
-      let nValues = 0;
-      for (let d = firstDay; d <= lastDay; d++) if (Number.isFinite(panel.get(d)?.[def.id] ?? NaN)) nValues++;
+      let nValues = 0, firstVal = lastDay;
+      for (let d = firstDay; d <= lastDay; d++)
+        if (Number.isFinite(panel.get(d)?.[def.id] ?? NaN)) {
+          if (!nValues) firstVal = d;
+          nValues++;
+        }
       if (def.kind === 'run') {
         const runDays = new Set(sessions.filter((s) => s.cls !== 'other' && s.group === 'run').map((s) => s.day)).size;
-        evaluation.push(tierEasyRun(def, er, runDays ? er.runs / runDays : 0, c));
+        evaluation.push(qualifyEasyRun(def, er, runDays ? er.runs / runDays : 0, c));
         continue;
       }
-      const noise = ev.noise(def);
       const traj = ev.trajectories(def);
-      const dlc = ev.distributedLag(def);
       trajectories.push(...traj);
-      dl.push(...dlc);
-      let firstVal = lastDay;
-      for (let d = firstDay; d <= lastDay; d++) if (Number.isFinite(panel.get(d)?.[def.id] ?? NaN)) {
-        firstVal = d;
-        break;
-      }
-      evaluation.push(tierMarker(def, traj, dlc, noise, nValues / (lastDay - firstVal + 1), nValues, consistencyOf(ev, def), c));
+      const full = ev.dl(def, firstDay, lastDay);
+      if (full) dl.push(...full.coefs);
+      evaluation.push(qualifyMarker(ev, def, nValues / (lastDay - firstVal + 1), nValues, traj));
     }
-    // 7. recovery gaps: easy days each session class needs, from dependable markers (or research defaults)
-    const recoveryGaps: RecoveryGap[] = [];
-    for (const cls of DEMANDING) {
-      const n = sessionsOfClass(sessions, cls, excluded);
-      const def0 = c.recovery.defaultEasyDays[cls] ?? 2;
-      if (n < c.recovery.minSessionsForPersonal) {
-        recoveryGaps.push({ cls, easyDays: def0, source: 'research default', detail: `only ${n} ${cls} sessions; using the default of ${def0}` });
-        continue;
-      }
-      const dependable = evaluation.filter((x) => x.tier === 'dependable');
-      if (!dependable.length) {
-        recoveryGaps.push({ cls, easyDays: def0, source: 'research default', detail: `no dependable marker to measure recovery with; using the default of ${def0}` });
-        continue;
-      }
-      let need = 0;
-      const why: string[] = [];
-      for (const e of dependable) {
-        const def = markerById(e.id);
-        if (def.kind === 'run') {
-          if (cls === 'long') continue;
-          for (const b of er.bins) {
-            if (b.bin === '5+' || b.n < 5) continue;
-            const k = b.bin === '1' ? 1 : b.bin === '2' ? 2 : 3;
-            if (b.mean > e.swc && b.lo > 0 && k > need) {
-              need = k;
-              why.push(`${e.label} still up ${b.mean.toFixed(1)} bpm at ${b.bin} day(s)`);
-            }
-          }
-          continue;
-        }
-        for (const t of trajectories.filter((t) => t.marker === e.id && t.cls === cls && t.k >= 1 && Number.isInteger(t.k))) {
-          const out = def.dir === 0 ? Math.abs(t.mean) > e.swc : t.mean * def.dir > e.swc;
-          const sig = def.dir > 0 ? t.lo > 0 : def.dir < 0 ? t.hi < 0 : t.lo > 0 || t.hi < 0;
-          if (out && sig && t.k > need) {
-            need = t.k;
-            why.push(`${e.label} outside normal range at ${def.kind === 'daily' ? 'day' : 'night'} ${t.k}`);
-          }
-        }
-      }
-      const easyDays = Math.min(c.recovery.maxEasyDays, Math.max(1, need));
-      recoveryGaps.push({ cls, easyDays, source: 'your data', detail: why.length ? why.join('; ') : 'no dependable marker stayed outside its normal range; minimum of 1 easy day' });
-    }
-    return { er, ev, evaluation, trajectories, dl, recoveryGaps };
+    const groupOfDay = dayGroups(allForLoad, (g) => counted.has(g) && g !== 'recovery');
+    const recoveryGaps = recoveryGaps_(ev, evaluation, markerById, dayLoadList, groupOfDay, counted, primaryGroup, breakDay, asOfDay, c);
+    return { er, ev, evaluation, trajectories, dl, recoveryGaps, groupOfDay };
   };
   let pass = runPass();
-  const groupTests: { group: string; sessions: number; clean: number; counts: boolean; reason: string; responses: { marker: string; mean: number; lo: number; hi: number; n: number; std: number }[] }[] = [];
-  const isDem = (cls: string) => (DEMANDING as string[]).includes(cls);
+  const groupTests: NonNullable<Analysis['groupTests']> = [];
   const why = new Map<string, string>();
+  const totalGroupOfDay = dayGroups(allForLoad, (g) => g !== 'recovery');
+  const highOf = (g: string) => [...totalBands].filter(([d, b]) => isHighBand(b) && totalGroupOfDay.get(d)?.group === g && totalGroupOfDay.get(d)!.share >= c.qualify.groupShare).map(([d]) => d).sort((x, y) => x - y);
   const testGroups = () => {
     groupTests.length = 0;
     let added = false;
     for (const g of [...minutesBy.keys()].sort()) {
-      const days = [...new Set(training.filter((s) => s.group === g && isDem(s.cls)).map((s) => s.day))].sort((x, y) => x - y);
-      // days with a counted demanding session of another activity: their effects overlap g's nights 1–2
-      const busy = new Set(sessions.filter((s) => s.counts && s.group !== g && isDem(s.cls)).map((s) => s.day));
+      const days = highOf(g);
+      // days on which the other counted groups' load alone reaches the mid-load cut: their effects overlap g's nights 1–2
+      const busy = new Set<number>();
+      for (const [d, m] of groupLoad) {
+        let other = 0;
+        for (const [gg, l] of m) if (gg !== g && counted.has(gg)) other += l;
+        const cut = totalCut.get(d);
+        // before there are enough training days for a cut, any load from another counted group counts as busy
+        if (other > 0 && (cut === undefined || !Number.isFinite(cut) || other >= cut)) busy.add(d);
+      }
       const w = c.evaluation.groupCleanDays;
       const cleanDays = days.filter((d) => !Array.from({ length: 2 * w + 1 }, (_, i) => i - w).some((k) => busy.has(d + k)));
       const responses = pass.evaluation
         .filter((e) => e.tier === 'dependable' && markerById(e.id).kind !== 'run')
         .map((e) => {
           const r = pass.ev.pooledResponse(markerById(e.id), g === primaryGroup ? days : cleanDays, `group:${g}`);
-          return { marker: e.id, ...r, std: e.noiseSd > 0 ? r.mean / e.noiseSd : NaN };
+          const sdAll = pass.ev.noise(markerById(e.id), 'all').sd;
+          return { marker: e.id, ...r, std: sdAll > 0 ? r.mean / sdAll : NaN };
         });
       if (g === primaryGroup) {
         groupTests.push({ group: g, sessions: days.length, clean: days.length, counts: true, reason: 'your main activity', responses });
@@ -320,11 +312,11 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
       }
       const moves = responses.filter((r) => {
         const dir = markerById(r.marker).dir;
-        return r.n >= c.evaluation.tierMinSessions && (dir > 0 ? r.lo > 0 : dir < 0 ? r.hi < 0 : r.lo > 0 || r.hi < 0) && Math.abs(r.std) >= c.evaluation.supportingMinStdEffect;
+        return r.n >= c.qualify.minHighPerHalf && excludesZeroDir(r.lo, r.hi, dir) && r.std * dir >= c.qualify.minStdEffect;
       });
       if (moves.length && !counted.has(g)) {
         counted.add(g);
-        why.set(g, `its hard or long sessions move ${moves.map((m) => m.marker).join(', ')}`);
+        why.set(g, `its high-load days move ${moves.map((m) => m.marker).join(', ')}`);
         added = true;
       }
       groupTests.push({
@@ -332,11 +324,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
         sessions: days.length,
         clean: cleanDays.length,
         counts: counted.has(g),
-        reason: counted.has(g)
-          ? (why.get(g) ?? '')
-          : cleanDays.length < c.evaluation.tierMinSessions
-            ? `only ${cleanDays.length} hard or long sessions away from your other training so far`
-            : 'its hard or long sessions do not move your dependable markers',
+        reason: counted.has(g) ? (why.get(g) ?? '') : cleanDays.length < c.qualify.minHighPerHalf ? `only ${cleanDays.length} high-load days away from your other training so far` : 'its high-load days do not move your dependable markers',
         responses,
       });
     }
@@ -344,24 +332,29 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   };
   // once added, a group stays counted for this analysis; the reported tests always match the sessions' flags
   for (let i = 0; i < c.evaluation.maxGroupPasses && testGroups(); i++) pass = runPass();
-  for (const s of sessions) s.counts = counted.has(s.group);
-  for (const t of groupTests) t.counts = counted.has(t.group);
-  // With no dependable marker nothing can be measured, so no activity can earn its place by evidence. Rather than
-  // treat hard sessions of other activities as free, every training activity then counts, and recovery uses the
-  // research-default easy days (see the recovery gaps above).
+  // With no dependable marker nothing can be measured, so no activity can earn its place by evidence: every training
+  // activity then counts, and recovery uses the research-default easy days.
   const noEvidence = !pass.evaluation.some((e) => e.tier === 'dependable');
   if (noEvidence) {
-    for (const s of sessions) s.counts = s.group !== 'recovery';
+    let changed = false;
+    for (const g of minutesBy.keys())
+      if (!counted.has(g) && g !== 'recovery') {
+        counted.add(g);
+        changed = true;
+      }
+    if (changed) pass = runPass();
     for (const t of groupTests)
       if (!t.counts) {
         t.counts = true;
         t.reason = 'no marker is dependable yet, so every activity counts, with research-default easy days';
       }
   }
-  const { er, ev, evaluation, trajectories, dl, recoveryGaps } = pass;
+  for (const s of sessions) s.counts = counted.has(s.group);
+  for (const t of groupTests) t.counts = counted.has(t.group);
+  const { er, ev, evaluation, trajectories, dl, recoveryGaps, groupOfDay } = pass;
+  for (const s of allForLoad) s.dayBand = bandMap.get(s.day);
   // 8. status and plan
-  const asOfDay = lastDay;
-  const status = computeStatus(ev, evaluation, sessions, er, recoveryGaps, asOfDay, c);
+  const status = computeStatus(ev, evaluation, sessions, er, recoveryGaps, asOfDay, c, { bands: bandMap, groupOfDay, primaryGroup });
   let planRes: Analysis['plan'] = null;
   if (planInput) planRes = trackPlan(validatePlan(planInput), sessions, recoveryGaps, status) as unknown as Analysis['plan'];
   // 9. weekly and monthly summaries
@@ -529,6 +522,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     dl,
     easyRun: { ...er },
     recoveryGaps,
+    breaks,
     primaryGroup,
     groupTests,
     status: status as unknown as Record<string, unknown>,
