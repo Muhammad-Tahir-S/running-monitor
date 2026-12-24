@@ -1,6 +1,6 @@
 // Your profile: every personal value the rules are scaled by, with where it came from and how far to trust it.
 import { useState, type ReactNode } from 'react';
-import { appRating, useInputs } from '../app/inputs';
+import { appRating, hasProfile, useInputs } from '../app/inputs';
 import type { Analysis, PersonalValue } from '../engine/types';
 import type { Anchors } from '../engine/anchors';
 import { familyName, fixed, fmtDate } from './format';
@@ -105,7 +105,7 @@ export function CorrectProfile() {
         <button className="textbtn" onClick={() => setOpen(true)}>
           Not right? Correct it
         </button>
-        {api.inputs.profile && ' · corrected here, applies at the next update'}
+        {hasProfile(api.inputs) && ' · corrected here, applies at the next update'}
       </span>
     );
   return (

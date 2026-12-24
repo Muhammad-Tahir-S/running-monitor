@@ -6,7 +6,7 @@ import type { Analysis } from '../engine/types';
 import type { UserInputs } from '../engine/analyze';
 import type { Plan } from '../engine/plan';
 import { hashString } from '../engine/stats';
-import { ENGINE_VERSION } from '../engine/config';
+import { ENGINE_VERSION, SCHEMA_VERSION } from '../engine/config';
 import { upgradeAnalysis } from './compat';
 
 // The publishable key is meant to be public; access is enforced by row-level security in the database.
@@ -55,33 +55,93 @@ export async function signOut(): Promise<void> {
 }
 
 /**
- * The latest analysis for this user made by this engine version; failing that, the newest made by any version
- * (shown until the next export is loaded). Each engine version has its own row, so a preview build never replaces
- * what the stable app shows.
+ * Where analyses live (review I5). The stable app (engine 0.4, schema 1) reads public.analyses_v2 and, when it has no
+ * row of its own version, falls back to the newest row of ANY version there, which it cannot render. So this build
+ * (schema ≥ 4) never writes to analyses_v2: its analyses go to public.analyses_v3 (migration 0005), which the stable
+ * app never reads. Rows that earlier preview builds (engines 0.5.0–0.10.1, schemas 2–3) left in analyses_v2 are moved
+ * to analyses_v3 and removed from analyses_v2, so the stable app falls back to its own row (or none) again.
+ */
+export const ANALYSIS_TABLE = 'analyses_v3';
+export const LEGACY_TABLE = 'analyses_v2';
+/** Engine versions only preview builds of methodology v2 ever wrote to analyses_v2 (the stable app is 0.4.0). */
+export const PREVIEW_V2_VERSIONS = ['0.5.0', '0.6.0', '0.7.0', '0.8.0', '0.9.0', '0.10.0', '0.10.1'];
+
+/** A missing table (migration not applied yet): PostgREST says PGRST205, Postgres 42P01. */
+export const isMissingTable = (e: unknown) => {
+  const x = e as { code?: string; message?: string } | null;
+  return !!x && (x.code === 'PGRST205' || x.code === '42P01' || /does not exist|could not find the table/i.test(x.message ?? ''));
+};
+
+/** An analysis this build can render: schema at most its own (a later build's analysis is never shown here). */
+const renderable = (r: unknown): r is Analysis => !!r && typeof r === 'object' && (Number((r as Analysis).schemaVersion) || 1) <= SCHEMA_VERSION;
+
+/**
+ * The latest analysis for this user made by this engine version; failing that, the newest this build can render:
+ * from analyses_v3, then analyses_v2 (older engines, upgraded), then the original table.
  */
 export async function loadAnalysis(): Promise<Analysis | null> {
-  const mine = await sb().from('analyses_v2').select('result').eq('engine_version', ENGINE_VERSION).maybeSingle();
-  if (mine.error) throw mine.error;
-  if (mine.data) return upgradeAnalysis(mine.data.result as Analysis);
-  const any = await sb().from('analyses_v2').select('result').order('as_of', { ascending: false }).order('updated_at', { ascending: false }).limit(1).maybeSingle();
-  if (any.error) throw any.error;
-  if (any.data) return upgradeAnalysis(any.data.result as Analysis);
+  const v3 = await sb().from(ANALYSIS_TABLE).select('result').eq('engine_version', ENGINE_VERSION).maybeSingle();
+  const v3ok = !v3.error;
+  if (v3.error && !isMissingTable(v3.error)) throw v3.error;
+  if (v3ok && v3.data && renderable(v3.data.result)) return upgradeAnalysis(v3.data.result as Analysis);
+  if (v3ok) {
+    const any3 = await sb().from(ANALYSIS_TABLE).select('result').lte('schema_version', SCHEMA_VERSION).order('as_of', { ascending: false }).order('updated_at', { ascending: false }).limit(1).maybeSingle();
+    if (any3.error) throw any3.error;
+    if (any3.data && renderable(any3.data.result)) return upgradeAnalysis(any3.data.result as Analysis);
+  }
+  const any2 = await sb().from(LEGACY_TABLE).select('result').order('as_of', { ascending: false }).order('updated_at', { ascending: false }).limit(1).maybeSingle();
+  if (any2.error) throw any2.error;
+  if (any2.data && renderable(any2.data.result)) return upgradeAnalysis(any2.data.result as Analysis);
   const old = await sb().from('analyses').select('result').maybeSingle();
   if (old.error) throw old.error;
-  return old.data?.result ? upgradeAnalysis(old.data.result as Analysis) : null;
+  return old.data?.result && renderable(old.data.result) ? upgradeAnalysis(old.data.result as Analysis) : null;
 }
 
-/** The in-app inputs (profile corrections, ratings). A missing table (migration 0004 not applied) gives {}. */
-export async function loadInputs(): Promise<UserInputs> {
+/** Moves preview rows (engines 0.5.0–0.10.1) out of analyses_v2 into analyses_v3, so the stable app no longer picks
+ * them up. Best effort: a row is removed from analyses_v2 only after it is in analyses_v3. */
+export async function retirePreviewRows(user_id: string): Promise<number> {
+  const c = sb();
+  const rows = await c.from(LEGACY_TABLE).select('engine_version,as_of,config_hash,export_id,result,updated_at').in('engine_version', PREVIEW_V2_VERSIONS);
+  if (rows.error || !rows.data?.length) return 0;
+  let moved = 0;
+  for (const r of rows.data as { engine_version: string; as_of: string; config_hash: string; export_id: number | null; result: Analysis; updated_at: string }[]) {
+    const have = await c.from(ANALYSIS_TABLE).select('as_of').eq('engine_version', r.engine_version).maybeSingle();
+    if (have.error) return moved;
+    if (!have.data) {
+      const ins = await c.from(ANALYSIS_TABLE).upsert({ user_id, engine_version: r.engine_version, schema_version: Number(r.result?.schemaVersion) || 1, as_of: r.as_of, config_hash: r.config_hash, export_id: r.export_id, result: r.result, updated_at: r.updated_at });
+      if (ins.error) return moved;
+    }
+    const del = await c.from(LEGACY_TABLE).delete().eq('engine_version', r.engine_version);
+    if (del.error) return moved;
+    moved++;
+  }
+  return moved;
+}
+
+/** The in-app inputs (profile corrections, ratings); {} when the account has none, null when it could not be read
+ * (offline, or migration 0004 not applied), so the caller never mistakes "unknown" for "empty" (review I6). */
+export async function loadInputs(): Promise<UserInputs | null> {
   try {
     const { data, error } = await sb().from('user_inputs').select('profile,efforts').maybeSingle();
-    if (error || !data) return {};
+    if (error) return null;
+    if (!data) return {};
     const out: UserInputs = {};
-    if (data.profile && Object.keys(data.profile).length) out.profile = data.profile as UserInputs['profile'];
-    if (Array.isArray(data.efforts) && data.efforts.length) out.efforts = data.efforts as UserInputs['efforts'];
+    const p = data.profile as Record<string, unknown> | null;
+    if (p && typeof p === 'object' && Object.keys(p).length) {
+      const prof: NonNullable<UserInputs['profile']> = {};
+      if (typeof p.dob === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.dob)) prof.dob = p.dob;
+      if (p.sex === 'male' || p.sex === 'female') prof.sex = p.sex;
+      if (typeof p.at === 'string') prof.at = p.at;
+      if (Object.keys(prof).length) out.profile = prof;
+    }
+    // ratings are validated element by element (review M13): an ISO start, an effort of 1–10
+    if (Array.isArray(data.efforts)) {
+      const ok = (data.efforts as unknown[]).filter((e): e is { start: string; effort: number; at?: string } => !!e && typeof e === 'object' && typeof (e as { start?: unknown }).start === 'string' && Number.isFinite(Date.parse((e as { start: string }).start)) && Number.isInteger((e as { effort?: unknown }).effort) && (e as { effort: number }).effort >= 1 && (e as { effort: number }).effort <= 10);
+      if (ok.length) out.efforts = ok.map((e) => ({ start: e.start, effort: e.effort, ...(typeof e.at === 'string' ? { at: e.at } : {}) }));
+    }
     return out;
   } catch {
-    return {};
+    return null;
   }
 }
 
@@ -136,7 +196,7 @@ export async function saveAnalysis(
   a: Analysis,
   file?: { name: string; size: number },
   onProgress?: (done: number, detail: string) => void,
-): Promise<{ replacedLatest: boolean; uploaded: { days: number; sessions: number } }> {
+): Promise<{ replacedLatest: boolean; accountRow: 'saved' | 'kept-newer' | 'unavailable'; uploaded: { days: number; sessions: number } }> {
   const c = sb();
   const meta = { user_id, input_fingerprint: a.inputFingerprint, as_of: a.generatedFor.asOf, engine_version: a.engineVersion, config_hash: a.configHash };
   const ex = await c
@@ -147,20 +207,27 @@ export async function saveAnalysis(
   if (ex.error) throw ex.error;
   const export_id = ex.data.id as number;
 
-  const cur = await c.from('analyses_v2').select('as_of').eq('engine_version', meta.engine_version).maybeSingle();
-  if (cur.error) throw cur.error;
-  const replacedLatest = !cur.data || cur.data.as_of <= meta.as_of;
+  // the latest-analysis row goes to analyses_v3 only, never analyses_v2 (review I5); without migration 0005 it is
+  // not stored in the account (the caller says so), and everything else still syncs
+  let accountRow: 'saved' | 'kept-newer' | 'unavailable' = 'saved';
+  const cur = await c.from(ANALYSIS_TABLE).select('as_of').eq('engine_version', meta.engine_version).maybeSingle();
+  if (cur.error && !isMissingTable(cur.error)) throw cur.error;
+  if (cur.error) accountRow = 'unavailable';
+  const replacedLatest = accountRow !== 'unavailable' && (!cur.data || cur.data.as_of <= meta.as_of);
+  if (accountRow !== 'unavailable' && !replacedLatest) accountRow = 'kept-newer';
   if (replacedLatest) {
-    const r = await c.from('analyses_v2').upsert({
+    const r = await c.from(ANALYSIS_TABLE).upsert({
       user_id,
       as_of: meta.as_of,
       engine_version: meta.engine_version,
+      schema_version: Number(a.schemaVersion) || 1,
       config_hash: meta.config_hash,
       export_id,
       result: a,
       updated_at: new Date().toISOString(),
     });
     if (r.error) throw r.error;
+    await retirePreviewRows(user_id);
   }
 
   // only rows whose content changed since the last upload are sent
@@ -221,7 +288,7 @@ export async function saveAnalysis(
     { onConflict: 'user_id,as_of,engine_version,config_hash', ignoreDuplicates: true },
   );
   if (log.error) throw log.error;
-  return { replacedLatest, uploaded: { days: days.length, sessions: sessions.length } };
+  return { replacedLatest, accountRow, uploaded: { days: days.length, sessions: sessions.length } };
 }
 
 export interface AdviceRow {

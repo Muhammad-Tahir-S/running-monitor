@@ -3,7 +3,7 @@
 import { hashString } from './stats';
 
 export const ENGINE_VERSION = '0.11.0';
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const defaultConfig = {
   sessions: {

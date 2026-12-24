@@ -57,9 +57,20 @@ export type StepReport = (done: number, label: string) => void;
 
 /** Corrections and ratings the person made in the app (METHOD §10). They change the result, so they are hashed. */
 export interface UserInputs {
-  profile?: { dob?: string; sex?: 'male' | 'female' }; // overrides the export, source 'you'
-  efforts?: { start: string; effort: number }[]; // workout start (ISO) → 1–10; fills unrated workouts only
+  profile?: { dob?: string; sex?: 'male' | 'female'; at?: string }; // overrides the export, source 'you'
+  efforts?: { start: string; effort: number; at?: string }[]; // workout start (ISO) → 1–10; fills unrated workouts only
   races?: { day: string; km?: number }[]; // from journal race entries
+}
+
+/** The inputs as the engine sees them: sync times (`at`) removed, an empty profile dropped. Only these are hashed. */
+export function engineInputs(inputs?: UserInputs): UserInputs | undefined {
+  if (!inputs) return undefined;
+  const out: UserInputs = {};
+  const p = inputs.profile;
+  if (p && (p.dob || p.sex)) out.profile = { ...(p.dob ? { dob: p.dob } : {}), ...(p.sex ? { sex: p.sex } : {}) };
+  if (inputs.efforts?.length) out.efforts = inputs.efforts.map((e) => ({ start: e.start, effort: e.effort }));
+  if (inputs.races?.length) out.races = inputs.races;
+  return out;
 }
 
 /** Canonical JSON (keys sorted) so the same inputs always hash the same. */
@@ -68,10 +79,11 @@ function canonical(x: unknown): string {
   if (x && typeof x === 'object') return `{${Object.keys(x as object).sort().map((k) => `${JSON.stringify(k)}:${canonical((x as Record<string, unknown>)[k])}`).join(',')}}`;
   return JSON.stringify(x ?? null);
 }
-export const inputsHash = (inputs?: UserInputs) => hashString(canonical(inputs ?? {})).toString(16);
+export const inputsHash = (inputs?: UserInputs) => hashString(canonical(engineInputs(inputs) ?? {})).toString(16);
 
-export function analyze(raw: RawData, config: Config = defaultConfig, planInput?: unknown, onStep?: StepReport, inputs?: UserInputs): Analysis {
+export function analyze(raw: RawData, config: Config = defaultConfig, planInput?: unknown, onStep?: StepReport, inputsIn?: UserInputs): Analysis {
   const c = config;
+  const inputs = engineInputs(inputsIn);
   validateConfig(c);
   // corrections from the app win over the export's profile
   const me = { dob: inputs?.profile?.dob ?? raw.me?.dob ?? null, sex: inputs?.profile?.sex ?? raw.me?.sex ?? null };

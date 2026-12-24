@@ -4,7 +4,7 @@ import type { Status } from './engine/status';
 import { trackPlan, validatePlan, type Plan, type PlanResult } from './engine/plan';
 import { load, save } from './app/storage';
 import { isLegacy, upgradeAnalysis } from './app/compat';
-import { InputsContext, withRating, type InputsApi } from './app/inputs';
+import { InputsContext, syncInputs, withProfile, withRating, type InputsApi } from './app/inputs';
 import type { UserInputs } from './engine/analyze';
 import type { Progress } from './app/runAnalysis';
 import { cloudEnabled, currentSession, onAuthChange, loadAnalysis, loadInputs, loadPlan, saveAnalysis, saveInputs, savePlan, signOut } from './app/cloud';
@@ -157,11 +157,13 @@ export default function App() {
       const savedInputs = (await load<UserInputs>(key('inputs'))) ?? {};
       setInputs(savedInputs);
       if (user !== 'local') {
-        const remoteInputs = await loadInputs();
-        if (remoteInputs.profile || remoteInputs.efforts) {
-          setInputs(remoteInputs);
-          await save(key('inputs'), remoteInputs);
-        }
+        // merge with the account, never replace; push what this device has that the account lacks (review I6)
+        const pending = !!(await load<boolean>(key('inputsPending')));
+        const r = await syncInputs(savedInputs, pending, { load: loadInputs, save: (x) => saveInputs(user.id, x) });
+        setInputs(r.inputs);
+        await save(key('inputs'), r.inputs);
+        await save(key('inputsPending'), r.pending);
+        if (r.error) setLoadErr(r.error);
       }
       const saved = await load<Analysis>(key('analysis'));
       let best: Analysis | null = saved ?? null;
@@ -228,12 +230,23 @@ export default function App() {
   async function storeInputs(next: UserInputs) {
     setInputs(next);
     await save(key('inputs'), next);
-    if (user && user !== 'local') await saveInputs(user.id, next).catch(() => undefined);
+    if (user && user !== 'local') {
+      // read-merge-write, so a rating made on another device since this one loaded is kept; a failure is said, not
+      // swallowed, and the change is pushed at the next load (review I6)
+      const r = await syncInputs(next, true, { load: loadInputs, save: (x) => saveInputs(user.id, x) });
+      setInputs(r.inputs);
+      await save(key('inputs'), r.inputs);
+      await save(key('inputsPending'), r.pending);
+      if (r.pending) {
+        toast(r.error ?? 'Saved on this device only: your account could not be reached. It will sync next time.');
+        return;
+      }
+    }
     toast('Saved. It applies the next time you update your data.');
   }
   const inputsApi: InputsApi = {
     inputs,
-    setProfile: (p) => storeInputs({ ...inputs, profile: p && Object.keys(p).length ? p : undefined }),
+    setProfile: (p) => storeInputs(withProfile(inputs, p)),
     rate: (start, effort) => storeInputs(withRating(inputs, start, effort)),
   };
   /** races from the journal, passed to the analysis as race days */
@@ -255,8 +268,14 @@ export default function App() {
       setBusy({ phase: 'saving', done: 0, detail: 'Saving to your account' });
       const r = await saveAnalysis(user.id, res, file ? { name: file.name, size: file.size } : undefined, (done, detail) => setBusy({ phase: 'saving', done, detail }));
       setBusy(null);
-      toast(r.replacedLatest ? `Updated: data to ${fmtDate(res.generatedFor.asOf, today)}. Your other devices will load it.` : 'Saved. Your account already had newer data, so that stays as the main view.');
-      if (!r.replacedLatest) {
+      toast(
+        r.accountRow === 'unavailable'
+          ? `Updated on this device: data to ${fmtDate(res.generatedFor.asOf, today)}. Your account needs a database update (migration 0005) before this version's results can sync to your other devices.`
+          : r.replacedLatest
+            ? `Updated: data to ${fmtDate(res.generatedFor.asOf, today)}. Your other devices will load it.`
+            : 'Saved. Your account already had newer data, so that stays as the main view.',
+      );
+      if (r.accountRow === 'kept-newer') {
         const remote = await loadAnalysis();
         if (remote) setA(upgradeAnalysis(remote));
       }

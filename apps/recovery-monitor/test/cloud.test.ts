@@ -18,6 +18,7 @@ function table(name: string) {
       maybeSingle: () => Promise.resolve({ data: null, error: null }),
       eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }),
       range: (a: number, b: number) => Promise.resolve({ data: (stored[name] ?? []).slice(a, b + 1), error: null }),
+      in: () => Promise.resolve({ data: [], error: null }),
     }),
   });
   return q;
@@ -26,14 +27,14 @@ vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ from: table, au
 
 const COLS: Record<string, string[]> = {
   exports: ['user_id', 'input_fingerprint', 'as_of', 'engine_version', 'config_hash', 'file_name', 'file_bytes'],
-  analyses_v2: ['user_id', 'export_id', 'as_of', 'engine_version', 'config_hash', 'result', 'updated_at'],
+  analyses_v3: ['user_id', 'export_id', 'as_of', 'engine_version', 'schema_version', 'config_hash', 'result', 'updated_at'],
   daily_facts: ['user_id', 'day', 'facts', 'hash', 'export_id'],
   sessions: ['user_id', 'started_at', 'day', 'cls', 'run_min', 'run_km', 'hr_avg', 'trimp', 'detail', 'hash', 'export_id'],
   advice_log: ['user_id', 'as_of', 'engine_version', 'config_hash', 'level', 'advice', 'reasons', 'flags', 'export_id'],
 };
 const REQUIRED: Record<string, string[]> = {
   exports: ['user_id', 'input_fingerprint', 'as_of', 'engine_version', 'config_hash'],
-  analyses_v2: ['user_id', 'as_of', 'engine_version', 'config_hash', 'result'],
+  analyses_v3: ['user_id', 'as_of', 'engine_version', 'schema_version', 'config_hash', 'result'],
   daily_facts: ['user_id', 'day', 'facts'],
   sessions: ['user_id', 'started_at', 'day', 'cls', 'detail'],
   advice_log: ['user_id', 'as_of', 'engine_version', 'config_hash', 'level', 'advice', 'reasons', 'flags'],
@@ -46,7 +47,7 @@ describe.skipIf(!existsSync(SAMPLE))('saveAnalysis payloads', () => {
     const a = JSON.parse(readFileSync(SAMPLE, 'utf8'));
     await saveAnalysis('u-1', a, { name: 'export.zip', size: 1 });
     const tables = new Set(calls.map((c) => c.table));
-    expect([...tables].sort()).toEqual(['advice_log', 'analyses_v2', 'daily_facts', 'exports', 'sessions']);
+    expect([...tables].sort()).toEqual(['advice_log', 'analyses_v3', 'daily_facts', 'exports', 'sessions']);
     for (const c of calls) {
       for (const r of c.rows) {
         for (const k of Object.keys(r)) expect(COLS[c.table]).toContain(k);
@@ -59,7 +60,7 @@ describe.skipIf(!existsSync(SAMPLE))('saveAnalysis payloads', () => {
     expect(new Set(days.map((d) => d.day)).size).toBe(days.length);
     const ses = calls.filter((c) => c.table === 'sessions').flatMap((c) => c.rows);
     expect(new Set(ses.map((d) => d.started_at)).size).toBe(ses.length);
-    expect(JSON.stringify(calls.find((c) => c.table === 'analyses_v2')!.rows[0]).length).toBeLessThan(2_000_000);
+    expect(JSON.stringify(calls.find((c) => c.table === 'analyses_v3')!.rows[0]).length).toBeLessThan(2_000_000);
   });
   it('uploads nothing again when the same analysis is saved twice', async () => {
     const { saveAnalysis } = await import('../src/app/cloud');
@@ -89,7 +90,7 @@ describe('user inputs', () => {
     expect(saved[0]).toMatchObject({ user_id: 'u-1', profile: { sex: 'female' }, efforts: [{ start: '2026-03-01T07:00:00.000Z', effort: 6 }] });
     expect(await mod.loadInputs()).toEqual({ profile: { sex: 'female' }, efforts: [{ start: '2026-03-01T07:00:00.000Z', effort: 6 }] });
     client.from = (t: string) => (t === 'user_inputs' ? { select: () => ({ maybeSingle: () => Promise.reject(new Error('relation "user_inputs" does not exist')) }) } : orig(t));
-    expect(await mod.loadInputs()).toEqual({});
+    expect(await mod.loadInputs()).toBeNull(); // unknown, not empty: the app must not overwrite the account from it
     client.from = orig;
   });
 });
