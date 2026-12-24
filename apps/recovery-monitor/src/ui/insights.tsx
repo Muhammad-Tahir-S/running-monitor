@@ -6,7 +6,7 @@ import type { Analysis, MarkerEval, Trajectory } from '../engine/types';
 import type { Status } from '../engine/status';
 import { markerById } from '../engine/markers';
 import { CLASS_NAME, GROUP_NAME, clsVar, familyName, compactLabel, dayFromIso, fixed, fmtDate, fmtMonth, isLn, isoFromDay, lnToPct, percent, plural, signed, tidy, deviation, levelWord, type Level } from './format';
-import { Chip, ClassTag, Disclosure, FilterChips, Icon, TierTag, useMedia } from './kit';
+import { Chip, ClassTag, Disclosure, FilterChips, Icon, InfoTip, TierTag, useMedia } from './kit';
 import { Bars, Forest, ResponseChart, TimeChart } from './charts';
 import { MiniBand, flagScale, shortLabel } from './today';
 import type { Go } from './route';
@@ -15,34 +15,34 @@ const TIER_ORDER = ['dependable', 'supporting', 'too-noisy', 'insufficient'];
 const TIER_GROUP: Record<string, string> = {
   dependable: 'Dependable: these set your advice',
   supporting: "Supporting: shown as 'Watch'",
-  'too-noisy': 'Too noisy or not usable for you: ignored',
+  'too-noisy': 'Too noisy: ignored',
   insufficient: 'Not enough data',
 };
 
 const hardResp = (m: MarkerEval) => (markerById(m.id).kind === 'run' ? m.hardK2 : m.hardK1);
 
 function whenWord(kind: string) {
-  return kind === 'run' ? '2 days after hard sessions' : kind === 'daily' ? 'the day after hard sessions' : 'the night after hard sessions';
+  return kind === 'run' ? 'day 2' : kind === 'daily' ? 'day 1' : 'night 1';
 }
 function backWord(s?: string) {
   if (!s) return '';
-  if (s === 'never outside normal range') return 'stays in its normal range';
+  if (s === 'never outside normal range') return 'stays in range';
   if (s.startsWith('not back')) return s;
-  return `back to normal by ${s}`;
+  return `back ${s.replace(/^by /, '')}`;
 }
 function fmtVal(v: number, unit: string, d: number) {
   return isLn(unit) ? `${signed(lnToPct(v), 0)}%` : `${signed(v, d)} ${unit}`;
 }
 
-/** One plain line per marker, from stored fields only. */
+/** One short line per marker, from stored fields only. */
 function plainLine(m: MarkerEval): string {
   const def = markerById(m.id);
   const r = hardResp(m);
-  if (!r || !Number.isFinite(r.mean)) return 'Not enough hard sessions with data to measure yet';
+  if (!r || !Number.isFinite(r.mean)) return 'Too few hard sessions with data';
   const clear = !(r.lo <= 0 && r.hi >= 0);
   if (!clear && m.tier === 'supporting' && m.reasons[0]) return tidy(m.reasons[0]);
-  if (!clear) return `No clear change ${whenWord(def.kind)}`;
-  const back = backWord(m.timeToBaseline?.hard);
+  if (!clear) return `No clear change, ${whenWord(def.kind)}`;
+  const back = backWord(m.timeToBaseline?.high ?? m.timeToBaseline?.hard);
   return `${fmtVal(r.mean, m.unit, def.decimals)} ${whenWord(def.kind)}${back ? ' · ' + back : ''}`;
 }
 
@@ -63,11 +63,14 @@ export function Markers({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
   return (
     <div className={wide ? 'twopane' : 'stack'}>
       <div className="stack">
+        <TodayNumbers a={a} />
         <KeyFindings a={a} evals={evals} go={go} />
         <section className="card">
-          <div className="card-head">
-            <h3>{a.dayLoads ? 'How much each marker moves after a high-load day' : 'How much each marker moves after a hard session'}</h3>
-            <p className="sub">{a.dayLoads ? 'The night after a high-load day, relative to its usual night-to-night variation. Dependable also needs the response to hold in both halves of your data. Open a marker for the evidence.' : 'Relative to its usual night-to-night variation. Tiers also need a second method to agree. Open a marker for the evidence.'}</p>
+          <div className="card-head row-between">
+            <h3>Response size</h3>
+            <InfoTip title="Response size">
+              The night after a {a.dayLoads ? 'high-load day' : 'hard session'}, in units of the marker's usual night-to-night variation. Dots: average change in the expected direction (filled = dependable). Lines: 95% range. Dependable also needs the response to hold in both halves of your data.
+            </InfoTip>
           </div>
           <Forest
             rows={evals
@@ -84,7 +87,6 @@ export function Markers({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
             guide={(a.config as { qualify?: { minStdEffect: number }; evaluation: { dependableMinStdEffect?: number } }).qualify?.minStdEffect ?? (a.config as { evaluation: { dependableMinStdEffect?: number } }).evaluation.dependableMinStdEffect ?? 0.15}
             onPick={(mid) => go({ section: 'recovery', sub: 'markers', id: mid })}
           />
-          <p className="foot">Dots: average change in the expected direction, in units of usual variation (filled = dependable). Lines: 95% range.</p>
         </section>
         <section className="card flush">
           {TIER_ORDER.map((t) => {
@@ -111,7 +113,7 @@ export function Markers({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
                   <Disclosure
                     summary={
                       <span className="group-label inline">
-                        {TIER_GROUP[t]} <span className="muted">· Show {plural(list.length, 'marker')}</span>
+                        {TIER_GROUP[t]} <span className="muted">· {list.length}</span>
                       </span>
                     }
                   >
@@ -139,53 +141,81 @@ export function Markers({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
   );
 }
 
-function KeyFindings({ a, evals, go }: { a: Analysis; evals: MarkerEval[]; go: Go }) {
-  const by = (t: string) => evals.filter((e) => e.tier === t);
-  const chips = (list: MarkerEval[]) => (
-    <span className="namechips">
-      {list.map((m) => (
-        <button key={m.id} className="namechip" onClick={() => go({ section: 'recovery', sub: 'markers', id: m.id })}>
-          {shortLabel(m.label)}
-        </button>
-      ))}
-    </span>
-  );
-  const resp = a.conclusions.filter((c) => c.id.startsWith('resp-'));
-  const dep = by('dependable'), sup = by('supporting'), noisy = by('too-noisy'), few = by('insufficient');
+/** The numbers behind today's status (moved from the Today page, round 4): each dependable marker's 3-night z and the
+ * decision's reasons, verbatim. */
+function TodayNumbers({ a }: { a: Analysis }) {
+  const st = a.status as unknown as Status;
+  const rec = st.recommendation;
+  const used = rec.used ?? [];
+  if (!rec.reasons.length && !used.length) return null;
   return (
     <section className="card">
       <div className="card-head">
-        <h3>What responds to your training</h3>
+        <h3>Today's reading</h3>
+        {rec.confidence && <p className="sub">{rec.confidence}</p>}
       </div>
-      <div className="findings">
-        <div>
-          <p>
-            <b>{dep.length ? `${plural(dep.length, 'marker')} you can depend on.` : 'No marker is dependable yet.'}</b> {dep.length ? 'These set your daily advice.' : 'More hard sessions with watch data will help.'}
-          </p>
-          {chips(dep)}
+      {used.length > 0 && (
+        <div className="kv-grid">
+          {used.map((u) => (
+            <div key={u.marker}>
+              <span>{compactLabel(markerById(u.marker)?.label ?? u.marker)}</span>
+              <b className="num">z {signed(u.z, 1)}</b>
+            </div>
+          ))}
         </div>
-        {sup.length > 0 && (
-          <div>
-            <p>
-              <b>{plural(sup.length, 'supporting marker')}</b>, with a weaker or one-method response. Shown as "Watch".
-            </p>
-            {chips(sup)}
-          </div>
-        )}
-        <p className="foot">
-          {noisy.length ? `${plural(noisy.length, 'marker')} too noisy to act on` : ''}
-          {noisy.length && few.length ? '; ' : ''}
-          {few.length ? `${few.length} without enough data` : ''}
-          {noisy.length || few.length ? '.' : ''}
-        </p>
-        {resp.length > 0 && (
-          <ul className="foot list">
-            {resp.map((c) => (
-              <li key={c.id}>{tidy(c.text, a.generatedFor.asOf)}</li>
-            ))}
-          </ul>
-        )}
+      )}
+      <ul className="foot list tight">
+        {rec.reasons.map((t) => (
+          <li key={t}>{tidy(t, a.generatedFor.asOf)}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function KeyFindings({ a, evals, go }: { a: Analysis; evals: MarkerEval[]; go: Go }) {
+  const by = (t: string) => evals.filter((e) => e.tier === t);
+  const dep = by('dependable'), sup = by('supporting'), noisy = by('too-noisy'), few = by('insufficient');
+  const list = [...dep, ...sup];
+  const v = (m: MarkerEval, r?: Trajectory | null) => (r && Number.isFinite(r.mean) ? fmtVal(r.mean, m.unit, markerById(m.id).decimals).replace(/ .*$/, '') : '—');
+  const counts = [`${dep.length} dependable`, sup.length ? `${sup.length} supporting` : '', noisy.length ? `${noisy.length} noisy` : '', few.length ? `${few.length} too little data` : ''].filter(Boolean).join(' · ');
+  return (
+    <section className="card flush">
+      <div className="card-head pad">
+        <h3>What responds to your training</h3>
+        <p className="sub">{counts}</p>
       </div>
+      {list.length > 0 ? (
+        <div className="table-wrap">
+          <table className="data compact">
+            <thead>
+              <tr>
+                <th>After a hard day</th>
+                <th className="num">Night 1</th>
+                <th className="num">Night 2</th>
+                <th className="num">Back</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((m) => (
+                <tr key={m.id}>
+                  <td>
+                    <button type="button" className="rowbtn" onClick={() => go({ section: 'recovery', sub: 'markers', id: m.id })}>
+                      {compactLabel(m.label)}
+                    </button>
+                    {m.tier !== 'dependable' && <span className="muted foot"> · supporting</span>}
+                  </td>
+                  <td className="num">{v(m, m.hardK1)}</td>
+                  <td className="num">{v(m, m.hardK2)}</td>
+                  <td className="num">{backStat(m.timeToBaseline?.high ?? m.timeToBaseline?.hard).replace('Stays in range', 'in range')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="foot pad">No marker is dependable yet. More hard sessions with watch data will help.</p>
+      )}
     </section>
   );
 }
@@ -507,15 +537,18 @@ function EasyRunChart({ a }: { a: Analysis }) {
         ariaLabel="Easy-run heart rate above what the model expects, by days since a demanding session"
       />
       <p className="foot">
-        Run-to-run variation: {fixed(er.noiseSd, 1)} bpm.{' '}
-        {er.readings
-          ? <>Each run is compared only with your earlier runs of the same kind (steady with steady, each run–walk pattern with its own pattern), at least {cfgEasy(a).refMinDaysAfter} days after a demanding session, in the last {cfgEasy(a).refDays} days ({cfgEasy(a).refFallbackDays} when there are fewer than {cfgEasy(a).minRef}).</>
-          : <>Older analysis: one model for all easy runs. Update your data for like-for-like comparisons.</>}
+        Run-to-run variation {fixed(er.noiseSd, 1)} bpm
+        {!er.readings && ' · older analysis: update for like-for-like'}
+        {er.readings && (
+          <InfoTip title="Like-for-like">
+            Each run is compared only with your earlier runs of the same kind (steady with steady, each run–walk pattern with its own), at least {cfgEasy(a).refMinDaysAfter} days after a demanding session, in the last {cfgEasy(a).refDays} days ({cfgEasy(a).refFallbackDays} with fewer than {cfgEasy(a).minRef}).
+          </InfoTip>
+        )}
       </p>
       {er.families && er.families.length > 0 && (
         <p className="foot">
-          {er.families.map((f) => `${familyName(f.family)}: ${f.scored} of ${f.runs} runs scored`).join(' · ')}
-          {er.readings?.some((r) => r.betaClamped) && <> · <Chip tone="neutral">speed slope limited on some runs</Chip></>}
+          {er.families.map((f) => `${familyName(f.family)} ${f.scored}/${f.runs}`).join(' · ')} runs scored
+          {er.readings?.some((r) => r.betaClamped) && ' · speed slope limited on some'}
         </p>
       )}
     </>
@@ -571,15 +604,14 @@ export function Recovery({ a }: { a: Analysis }) {
     <div className="stack">
       <section className="card flush">
         <div className="card-head pad">
-          <h3>Easy days to take after each kind of session</h3>
-          <p className="sub">Before the next hard session. Worked out from how long your dependable markers stay out of range.</p>
+          <h3>Easy days before the next hard session</h3>
         </div>
         <ul className="gaprows">
           {a.recoveryGaps.map((g) => {
             const band = g.band ?? legacyBandOf(g.cls ?? 'hard');
             const bandWord = band === 'very-high' ? 'very high' : band;
             const title = g.key ? `After a ${bandWord}-load ${(GROUP_NAME[g.group] ?? g.group).toLowerCase()} day` : `After ${CLASS_NAME[g.cls ?? '']?.toLowerCase() ?? g.cls}`;
-            const chip = g.source === 'your data' ? 'your data' : g.source === 'blend' ? `blend: ${g.nEvents} of your sessions + research` : 'research default';
+            const chip = g.source === 'your data' ? `your data · ${g.nEvents}` : g.source === 'blend' ? `blend · ${g.nEvents} of yours` : 'research default';
             return (
               <li key={g.key ?? g.cls}>
                 <div className="gap-main">
@@ -598,35 +630,40 @@ export function Recovery({ a }: { a: Analysis }) {
                   </div>
                   <span className={g.source === 'your data' ? 'src good-text' : 'src muted'}>
                     <Chip tone={g.source === 'your data' ? 'good' : g.source === 'blend' ? 'neutral' : 'pending'}>{chip}</Chip>
-                    {g.prior === 'pre-break' && <span className="foot"> · prior from before your latest break</span>}
+                    {g.prior === 'pre-break' && <span className="foot"> · pre-break prior</span>}
                   </span>
                 </div>
                 <Disclosure summary="Why">
-                  <p className="foot">{tidy(g.detail, asOf)}.</p>
+                  <p className="foot">{tidy(g.detail, asOf)}</p>
+                  {g.mornings && g.mornings.length > 0 && <MorningGrid g={g} />}
                 </Disclosure>
               </li>
             );
           })}
         </ul>
-        {strengthFirst(a) && <p className="foot pad">Your overnight markers don't track your lifting; the spacing rule applies: 2 easy days after a high-load strength day.</p>}
+        {strengthFirst(a) && <p className="foot pad">Lifting: 48 h spacing rule (markers don't track it).</p>}
         {(a.breaks ?? []).map((br) => (
           <p key={br.day + br.kind} className="foot pad">
-            {br.kind === 'device' ? `Your watch changed in ${isoFromDay(br.day).slice(0, 7)}; responses re-learned from then.` : br.kind === 'gap' ? `A long gap in your overnight data ended on ${fmtDate(isoFromDay(br.day), asOf)}; responses re-learned from then.` : `${br.detail}; responses re-learned from then.`}
+            {br.kind === 'device' ? `New watch ${isoFromDay(br.day).slice(0, 7)}: re-learned from then` : br.kind === 'gap' ? `Data gap to ${fmtDate(isoFromDay(br.day), asOf)}: re-learned from then` : `${br.detail}: re-learned from then`}
           </p>
         ))}
-        <Disclosure summary="How this is worked out">
+        <Disclosure summary="Method">
           <p className="foot">
             {a.recoveryGaps.some((g) => g.key)
-              ? `For each load band (your day's load against your own last 90 days of training) and activity: the last night on which a dependable marker is still beyond half its usual variation after such days, with recent events counting more (365-day half-life). Your estimate is blended with the research default (mid 1, high 2, very high 3 easy days; strength 2) weighted by how many events you have, at least 1 and at most ${cfg.recovery.maxEasyDays}. Fewer than 8 effective events: the research default.`
-              : `The number is the last night (or day) on which any dependable marker is still out of its normal range after that kind of session: its average change is beyond half its usual variation in the expected direction, and its 95% range excludes zero. At least 1, at most ${cfg.recovery.maxEasyDays}.`}
+              ? `Per load band (your day's load against your last 90 days) and activity, each morning after such days is raised (beyond the smallest worthwhile change, CI above 0), back (one-sided upper bound below it) or unclear. Recovery counts as measured only when every dependable marker is back on every morning to ${(a.config as { evaluation: { kMax: number } }).evaluation.kMax}; then it is blended with the research default (mid 1, high 2, very high 3; strength 2), never below the raised mornings. Otherwise the default stands, or the raised mornings if longer. 1–${cfg.recovery.maxEasyDays} days.`
+              : `The last night on which a dependable marker is still out of its normal range after that kind of session. 1–${cfg.recovery.maxEasyDays} days.`}
           </p>
         </Disclosure>
       </section>
       {a.groupTests && a.groupTests.length > 0 && (
         <section className="card flush">
           <div className="card-head pad">
-            <h3>Which activities count toward recovery</h3>
-            <p className="sub">Every workout is classified within its own activity. An activity counts toward recovery once its hard or long sessions move your dependable markers over the next two nights, tested only on days at least {(a.config as { evaluation: { groupCleanDays?: number } }).evaluation.groupCleanDays ?? 2} days from your other counted hard sessions. Your main activity always counts. With no dependable marker, every activity counts.</p>
+            <div className="row-between">
+              <h3>Activities that count as load</h3>
+              <InfoTip title="Activities">
+                An activity counts once its hard or long sessions move your dependable markers over the next two nights, tested on days at least {(a.config as { evaluation: { groupCleanDays?: number } }).evaluation.groupCleanDays ?? 2} days from other counted hard sessions. Your main activity always counts; with no dependable marker, every activity counts.
+              </InfoTip>
+            </div>
           </div>
           <ul className="grouptests">
             {[...a.groupTests].sort((x, y) => Number(y.counts) - Number(x.counts) || y.sessions - x.sessions).map((g) => (
@@ -650,7 +687,7 @@ export function Recovery({ a }: { a: Analysis }) {
                     const d = markerById(r.marker);
                     return (
                       <span key={r.marker} className="foot">
-                        {shortLabel(d.label)}, nights 1–2 after: {signed(r.mean, d.decimals)} {d.unit} ({signed(r.lo, d.decimals)} to {signed(r.hi, d.decimals)})
+                        {compactLabel(d.label)} {signed(r.mean, d.decimals)} {d.unit} [{signed(r.lo, d.decimals)}, {signed(r.hi, d.decimals)}]
                       </span>
                     );
                   })}
@@ -662,8 +699,8 @@ export function Recovery({ a }: { a: Analysis }) {
       {hasRuns(a) && (
       <section className="card">
         <div className="card-head">
-          <h3>Easy-run heart rate after demanding sessions</h3>
-          <p className="sub">{er.readings ? "Each easy run's heart rate against your earlier runs of the same kind at the same speed and temperature." : "Each easy run's heart rate compared with what a model predicts from speed, time into the run, temperature and humidity."}</p>
+          <h3>Easy-run HR after demanding sessions</h3>
+          <p className="sub">{er.readings ? 'vs your earlier runs of the same kind, speed and temperature' : 'vs a model of speed, time, temperature and humidity'}</p>
         </div>
         <EasyRunChart a={a} />
         <Disclosure summary="Model details">
@@ -681,6 +718,46 @@ export function Recovery({ a }: { a: Analysis }) {
         </Disclosure>
       </section>
       )}
+    </div>
+  );
+}
+
+const STATE_GLYPH: Record<string, string> = { raised: '▲', back: '✓', unclear: '?', 'too-few': '·' };
+/** Each dependable marker's state on mornings 1..kMax after such days (round 4, M9): why a row is measured or not. */
+function MorningGrid({ g }: { g: Analysis['recoveryGaps'][number] }) {
+  const ms = g.mornings ?? [];
+  const ids = [...new Set(ms.map((m) => m.marker))];
+  const ks = [...new Set(ms.map((m) => m.k))].sort((x, y) => x - y);
+  return (
+    <div className="table-wrap">
+      <table className="data compact mgrid" aria-label="Each morning after such days">
+        <thead>
+          <tr>
+            <th>{g.measured ? 'Measured' : 'Not measured'}</th>
+            {ks.map((k) => (
+              <th key={k} className="num">
+                {k}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {ids.map((id) => (
+            <tr key={id}>
+              <td>{compactLabel(markerById(id).label)}</td>
+              {ks.map((k) => {
+                const m = ms.find((x) => x.marker === id && x.k === k);
+                return (
+                  <td key={k} className={`num ms-${m?.state ?? 'too-few'}`} title={m ? `${m.state}: ${signed(m.mean, 2)} [${signed(m.lo, 2)}, ${signed(m.hi, 2)}], n ${m.n}, effective ${m.nEff.toFixed(1)}` : ''}>
+                    {m ? STATE_GLYPH[m.state] : ''}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="foot">Mornings after · ▲ raised · ✓ back · ? unclear · · too few</p>
     </div>
   );
 }

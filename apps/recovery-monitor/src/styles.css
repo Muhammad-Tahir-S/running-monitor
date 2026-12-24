@@ -3416,3 +3416,57 @@ table.data tr.on td {
   flex: 1;
   min-height: 44px;
 }
+.kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0 16px;
+  margin-bottom: 8px;
+}
+.kv-grid b {
+  white-space: nowrap;
+}
+.kv-grid > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  padding: 4px 0;
+  font-size: 13px;
+}
+.list.tight li + li {
+  margin-top: 2px;
+}
+table.data.compact td,
+table.data.compact th {
+  padding: 0 12px;
+  vertical-align: middle;
+}
+table.data.compact td:first-child,
+table.data.compact th:first-child,
+table.data.cmp-table td:first-child,
+table.data.cmp-table th:first-child {
+  padding-left: var(--pad);
+}
+table.data.compact td:last-child,
+table.data.compact th:last-child,
+table.data.cmp-table td:last-child,
+table.data.cmp-table th:last-child {
+  padding-right: var(--pad);
+}
+table.data.compact td {
+  height: 40px;
+}
+.pad {
+  padding-left: var(--pad);
+  padding-right: var(--pad);
+}
+.mgrid .ms-raised {
+  color: var(--warn-text);
+}
+.mgrid .ms-back {
+  color: var(--good-text);
+}
+.mgrid .ms-unclear,
+.mgrid .ms-too-few {
+  color: var(--text-3);
+}

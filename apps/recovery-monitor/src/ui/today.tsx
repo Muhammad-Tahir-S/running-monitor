@@ -67,19 +67,6 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
             </li>
           ))}
         </ul>
-        {st.recommendation.confidence && <p className="foot">{st.recommendation.confidence}</p>}
-        <Disclosure summary="Show the numbers" className="hero-more">
-          <ul className="verbatim">
-            {st.recommendation.reasons.map((t) => (
-              <li key={t}>{t}</li>
-            ))}
-            {(st.recommendation.used ?? []).map((u) => (
-              <li key={'z-' + u.marker}>
-                {shortLabel(markerById(u.marker)?.label ?? u.marker)} z = {u.z.toFixed(1)}
-              </li>
-            ))}
-          </ul>
-        </Disclosure>
       </section>
 
       <Figures a={a} st={st} shown={shown} today={today} go={go} />
@@ -88,7 +75,7 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
       <section className="card flush today-markers" aria-labelledby="mk-h">
         <div className="card-head row-between pad">
           <h3 id="mk-h">Markers</h3>
-          <span className="foot">3-night mean vs your normal</span>
+          <span className="foot">3 nights vs normal</span>
         </div>
         <div className="ltable" role="table" aria-label="Markers against your normal">
           <div className="lt-head num" role="row">
@@ -102,7 +89,7 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
         </div>
         <div className="lt-foot">
           <span className="foot">
-            <i className="mk-band" /> your normal · up = further off · supporting markers don't change the status
+            <i className="mk-band" /> your normal
           </span>
           <button className="textbtn" onClick={() => go({ section: 'recovery', sub: 'markers' })}>
             All {shownEvals(a).length} markers <Icon name="chev" size={16} />
@@ -124,7 +111,7 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
             </span>
           }
         >
-          <p className="foot">{tidy(st.illness.detail, asOf)}. Flags wrist temperature up together with sleeping heart rate or breathing rate.</p>
+          <p className="foot">{tidy(st.illness.detail, asOf)}</p>
         </Disclosure>
         <Disclosure
           summary={
@@ -139,7 +126,6 @@ export function Today({ a, plan, raw, today, go, openUpdate }: { a: Analysis; pl
               <li key={d}>{tidy(d, asOf)}</li>
             ))}
           </ul>
-          <p className="foot">Shows absorbed when every dependable overnight marker stayed in its normal range in each of the last two full weeks.</p>
         </Disclosure>
       </section>
     </div>
@@ -419,11 +405,11 @@ function Week({ a, rows, plan, today, go, openUpdate }: { a: Analysis; rows: Pla
         })}
       </div>
       <div className="strip-key foot">
-        <span><i className="swatch band" /> Recovery days</span>
+        <span><i className="swatch band" /> Recovery</span>
         <span><i className="dot big" style={{ background: 'var(--cls-hard)' }} /> Hard</span>
         <span><i className="dot big" style={{ background: 'var(--cls-long)' }} /> Long</span>
         <span><i className="dot big" style={{ background: 'var(--cls-easy)' }} /> Easy</span>
-        <span><i className="dot big hollow" /> Not counted as load</span>
+        <span><i className="dot big hollow" /> No load</span>
       </div>
       <div className="daydetail">
         <div className="dd-head">
@@ -431,8 +417,7 @@ function Week({ a, rows, plan, today, go, openUpdate }: { a: Analysis; rows: Pla
           {inBand(sel) && <Chip tone="warn">Recovery day</Chip>}
           {sel === r.earliestHard && <Chip tone="good" icon="check">Hard OK</Chip>}
         </div>
-        {selPlan.length === 0 && !plan && <p className="foot">No plan loaded. Add one in Training to see planned sessions here.</p>}
-        {selPlan.length === 0 && plan && <p className="foot">Nothing planned.</p>}
+        {selPlan.length === 0 && selSess.length === 0 && <p className="foot">{plan ? 'Nothing planned' : 'No plan'}</p>}
         {selPlan.map((p) => {
           const chip = statusChip(p, asOf, today);
           const { rx } = splitDetail(p.detail);
@@ -459,7 +444,7 @@ function Week({ a, rows, plan, today, go, openUpdate }: { a: Analysis; rows: Pla
         <div className="callout neutral">
           <Icon name="info" size={18} />
           <span>
-            {plural(pending, 'plan day')} since your last export. Update to see if {pending === 1 ? 'it was' : 'they were'} done.
+            {plural(pending, 'plan day')} after your last export
           </span>
           <button className="textbtn" onClick={openUpdate}>
             Update
@@ -506,7 +491,7 @@ function RatePrompt({ a }: { a: Analysis }) {
   return (
     <div className="callout neutral rate-prompt">
       <Icon name="info" size={18} />
-      <span>Rate your workouts (1–10) in the Workout app after you finish, or in Fitness › Workouts. Unrated strength sessions are counted as effort 5.</span>
+      <span>Rate workouts 1–10 in the Workout app (unrated strength counts as 5).</span>
       <button
         className="textbtn"
         onClick={() => {

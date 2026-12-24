@@ -505,7 +505,7 @@ export function ResponseChart(props: {
         )}
       </>
     ) : (
-      <span className="muted">Dots: average change. Bars: 95% range. Drag across for values.</span>
+      <span className="muted">Dot: mean · bar: 95% range</span>
     );
   const table = {
     head: ['Day', cls, ...(compare ? [compare] : [])],

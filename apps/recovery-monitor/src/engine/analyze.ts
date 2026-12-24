@@ -541,7 +541,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     }
     conclusions.push({
       id: `resp-${e.id}`,
-      text: `${e.label}: ${k1 ? `${fmt(k1.mean, def.decimals)} ${e.unit} the night after hard sessions (95% CI ${fmt(k1.lo, def.decimals)} to ${fmt(k1.hi, def.decimals)}, n = ${k1.n})` : ''}${k2 ? `, ${fmt(k2.mean, def.decimals)} on night 2` : ''}; normal night-to-night noise ${e.noiseSd.toFixed(def.decimals)} ${e.unit}; back in range: ${e.timeToBaseline.hard}.`,
+      text: `${e.label}: ${k1 ? `${fmt(k1.mean, def.decimals)} ${e.unit} the night after hard sessions (95% CI ${fmt(k1.lo, def.decimals)} to ${fmt(k1.hi, def.decimals)}, n = ${k1.n})` : ''}${k2 ? `, ${fmt(k2.mean, def.decimals)} on night 2` : ''}; normal night-to-night noise ${e.noiseSd.toFixed(def.decimals)} ${e.unit}; back in range: ${e.timeToBaseline.high ?? e.timeToBaseline.hard ?? "–"}.`,
       evidence: `trajectories[marker=${e.id}]`,
     });
   }

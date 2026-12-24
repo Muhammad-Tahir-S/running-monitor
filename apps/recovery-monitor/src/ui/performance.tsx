@@ -815,7 +815,7 @@ export function LatestRunCard({ a, go }: { a: Analysis; go: Go }) {
   const figs = [
     { v: fixed(r.distKm, 2), u: 'km' },
     { v: clock(r.durationMin * 60), u: 'time' },
-    { v: pace(r.paceSecKm), u: `/km${r.runningMin !== undefined ? ' running' : ''} · ${fixed(3600 / r.paceSecKm, 1)} km/h` },
+    { v: pace(r.paceSecKm), u: `/km` },
     ...(Number.isFinite(r.hrAvg) ? [{ v: String(Math.round(r.hrAvg)), u: 'bpm avg' }] : []),
   ];
   return (
@@ -831,7 +831,7 @@ export function LatestRunCard({ a, go }: { a: Analysis; go: Go }) {
         <div className="lr-label">
           <LabelTag label={r.label} />
           {p.latest && 'level' in p.latest && (
-            <p className="foot">{p.latest.level === 'none' ? 'No comparable earlier runs of this kind yet.' : `Against ${plural(p.latest.peers, 'earlier run')}: ${p.latest.levelText}.`}</p>
+            <span className="foot">{p.latest.level === 'none' ? 'No similar runs yet' : `vs ${plural(p.latest.peers, 'similar run')}`}</span>
           )}
         </div>
       )}
@@ -847,7 +847,7 @@ export function LatestRunCard({ a, go }: { a: Analysis; go: Go }) {
         <div className="lr-ranks">
           {pc && <Rank label="Pace" pct={pc.betterThanPct} />}
           {ef && <Rank label="Efficiency" pct={ef.betterThanPct} />}
-          <p className="foot">Share of similar runs this one beat · tick = median</p>
+          <p className="foot">% of similar runs beaten · tick = median</p>
         </div>
       )}
     </section>
