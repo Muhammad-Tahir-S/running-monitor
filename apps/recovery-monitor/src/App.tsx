@@ -7,7 +7,7 @@ import { isLegacy, upgradeAnalysis } from './app/compat';
 import { InputsContext, syncInputs, withProfile, withRating, type InputsApi } from './app/inputs';
 import type { UserInputs } from './engine/analyze';
 import type { Progress } from './app/runAnalysis';
-import { cloudEnabled, currentSession, onAuthChange, loadAnalysis, loadInputs, loadPlan, saveAnalysis, saveInputs, savePlan, signOut } from './app/cloud';
+import { cloudEnabled, currentSession, onAuthChange, loadAnalysis, loadInputs, loadPlan, preferRemote, saveAnalysis, saveInputs, savePlan, signOut } from './app/cloud';
 import { deviceToday, fmtDate, isoDiff } from './ui/format';
 import { Icon, Logo, Segmented, Sheet, Toast } from './ui/kit';
 import { SECTIONS, isAuthHash, parseHash, toHash, visibleSubs, type Go, type Route, type Section } from './ui/route';
@@ -192,7 +192,8 @@ export default function App() {
             setPlan(remotePlan);
             await save(key('plan'), remotePlan);
           } else if (savedPlan) await savePlan(user.id, savedPlan);
-          if (remote && (!best || remote.generatedFor.asOf >= best.generatedFor.asOf)) {
+          // an older engine's analysis never replaces this engine's (review round 3, I2)
+          if (remote && preferRemote(best, remote)) {
             best = remote;
             src = 'your account (synced)';
             await save(key('analysis'), remote);

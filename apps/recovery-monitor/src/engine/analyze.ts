@@ -58,8 +58,9 @@ export type StepReport = (done: number, label: string) => void;
 
 /** Corrections and ratings the person made in the app (METHOD §10). They change the result, so they are hashed. */
 export interface UserInputs {
-  profile?: { dob?: string; sex?: 'male' | 'female'; at?: string }; // overrides the export, source 'you'
-  efforts?: { start: string; effort: number; at?: string }[]; // workout start (ISO) → 1–10; fills unrated workouts only
+  // `at` (when set) and `v` (a version counter) are for syncing only; the engine strips them
+  profile?: { dob?: string; sex?: 'male' | 'female'; at?: string; v?: number }; // overrides the export, source 'you'
+  efforts?: { start: string; effort: number; at?: string; v?: number }[]; // workout start (ISO) → 1–10; fills unrated workouts only
   races?: { day: string; km?: number }[]; // from journal race entries
 }
 

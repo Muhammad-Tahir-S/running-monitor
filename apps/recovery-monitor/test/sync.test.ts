@@ -38,11 +38,14 @@ function query(name: string) {
       return Object.assign(Promise.resolve({ data: null, error: null }), { select: () => ({ single: () => Promise.resolve({ data: { id: 7 }, error: null }) }) });
     },
     delete: () => {
+      // filters chain; the delete runs when awaited
+      const fs: [string, unknown][] = [];
       const d: Record<string, unknown> = {
-        eq: (k: string, v: unknown) => {
+        eq: (k: string, v: unknown) => (fs.push([k, v]), d),
+        then: (res: (x: unknown) => unknown, rej?: (e: unknown) => unknown) => {
           writes.push({ table: name, op: 'delete' });
-          db[name] = (db[name] ?? []).filter((r) => r[k] !== v);
-          return Promise.resolve({ data: null, error: null });
+          db[name] = (db[name] ?? []).filter((r) => !fs.every(([k, v]) => r[k] === v));
+          return Promise.resolve({ data: null, error: null }).then(res, rej);
         },
       };
       return d;
@@ -151,5 +154,100 @@ describe('I6: in-app inputs are merged, and save failures are said', () => {
     const { inputsHash } = await import('../src/engine/analyze');
     expect(inputsHash({ profile: { sex: 'male', at: '2026-12-01T00:00:00Z' }, efforts: [{ start: 's', effort: 4, at: 'x' }] })).toBe(inputsHash({ profile: { sex: 'male' }, efforts: [{ start: 's', effort: 4 }] }));
     expect(inputsHash({ profile: { at: '2026-12-01T00:00:00Z' } })).toBe(inputsHash({}));
+  });
+});
+
+describe('round 3, I2: an older engine\'s analysis never replaces this engine\'s on reload', () => {
+  const v2Preview = (asOf: string) => ({ user_id: 'u-1', engine_version: '0.10.1', as_of: asOf, config_hash: 'b', export_id: 2, result: analysis('0.10.1', 3, asOf), updated_at: asOf });
+  it('migration 0005 missing: the account offers the older preview row, and it is not used', async () => {
+    missing.add('analyses_v3');
+    db.analyses_v2 = [v2Preview('2026-12-24')];
+    const { loadAnalysis, preferRemote } = await import('../src/app/cloud');
+    const { ENGINE_VERSION, SCHEMA_VERSION } = await import('../src/engine/config');
+    const remote = await loadAnalysis();
+    expect(remote?.engineVersion).toBe('0.10.1');
+    const local = analysis(ENGINE_VERSION, SCHEMA_VERSION, '2026-12-24') as never;
+    expect(preferRemote(local, remote)).toBe(false);
+    // even with a later date, an older engine never replaces this engine's analysis
+    expect(preferRemote(local, analysis('0.10.1', 3, '2026-12-30') as never)).toBe(false);
+  });
+  it('migration applied but nothing saved to analyses_v3 yet: same', async () => {
+    db.analyses_v3 = [];
+    db.analyses_v2 = [v2Preview('2026-12-24')];
+    const { loadAnalysis, preferRemote } = await import('../src/app/cloud');
+    const { ENGINE_VERSION, SCHEMA_VERSION } = await import('../src/engine/config');
+    const remote = await loadAnalysis();
+    expect(preferRemote(analysis(ENGINE_VERSION, SCHEMA_VERSION, '2026-12-24') as never, remote)).toBe(false);
+  });
+  it('with nothing on this device the older analysis is shown, with the update banner', async () => {
+    db.analyses_v2 = [v2Preview('2026-12-24')];
+    const { loadAnalysis, preferRemote } = await import('../src/app/cloud');
+    const { isLegacy } = await import('../src/app/compat');
+    const remote = await loadAnalysis();
+    expect(preferRemote(null, remote)).toBe(true);
+    expect(isLegacy(remote)).toBe(true);
+  });
+  it('the same engine with later data, or a newer engine on the same day, does replace it', async () => {
+    const { preferRemote } = await import('../src/app/cloud');
+    const { ENGINE_VERSION, SCHEMA_VERSION } = await import('../src/engine/config');
+    const local = analysis(ENGINE_VERSION, SCHEMA_VERSION, '2026-12-24') as never;
+    expect(preferRemote(local, analysis(ENGINE_VERSION, SCHEMA_VERSION, '2026-12-25') as never)).toBe(true);
+    expect(preferRemote(local, analysis('99.0.0', SCHEMA_VERSION, '2026-12-24') as never)).toBe(true);
+    expect(preferRemote(local, analysis(ENGINE_VERSION, SCHEMA_VERSION, '2026-12-20') as never)).toBe(false);
+  });
+});
+
+describe('round 3, minor sync fixes', () => {
+  it('M10: a newer analyses_v2 row beats an older migrated row in analyses_v3', async () => {
+    db.analyses_v3 = [{ engine_version: '0.10.1', schema_version: 3, as_of: '2026-12-01', updated_at: '2026-12-01', result: analysis('0.10.1', 3, '2026-12-01') }];
+    db.analyses_v2 = [{ engine_version: '0.4.0', as_of: '2026-12-20', updated_at: '2026-12-20', result: analysis('0.4.0', 1, '2026-12-20') }];
+    const { loadAnalysis } = await import('../src/app/cloud');
+    expect((await loadAnalysis())?.engineVersion).toBe('0.4.0');
+  });
+  it('M8: a missing column is an error, not a missing table', async () => {
+    const { isMissingTable } = await import('../src/app/cloud');
+    expect(isMissingTable({ code: '42703', message: 'column analyses_v3.schema_version does not exist' })).toBe(false);
+    expect(isMissingTable({ code: 'PGRST204', message: "Could not find the 'schema_version' column" })).toBe(false);
+    expect(isMissingTable({ code: 'PGRST205', message: "Could not find the table 'public.analyses_v3' in the schema cache" })).toBe(true);
+    expect(isMissingTable({ code: '42P01', message: 'relation "analyses_v3" does not exist' })).toBe(true);
+  });
+  it('M1: an analyses_v2 row newer than the analyses_v3 copy is copied over before it is removed', async () => {
+    db.analyses_v3 = [{ user_id: 'u-1', engine_version: '0.10.1', schema_version: 3, as_of: '2026-12-01', updated_at: '2026-12-01T00:00:00Z', result: analysis('0.10.1', 3, '2026-12-01') }];
+    db.analyses_v2 = [{ user_id: 'u-1', engine_version: '0.10.1', as_of: '2026-12-20', config_hash: 'b', export_id: 2, result: analysis('0.10.1', 3, '2026-12-20'), updated_at: '2026-12-20T00:00:00Z' }];
+    const { retirePreviewRows } = await import('../src/app/cloud');
+    expect(await retirePreviewRows('u-1')).toBe(1);
+    expect(db.analyses_v2).toHaveLength(0);
+    expect(db.analyses_v3.find((r) => r.engine_version === '0.10.1')!.as_of).toBe('2026-12-20');
+  });
+  it('M1: the delete matches the row it read, so a row written in between stays', async () => {
+    const { retirePreviewRows } = await import('../src/app/cloud');
+    db.analyses_v2 = [{ user_id: 'u-1', engine_version: '0.10.1', as_of: '2026-12-20', config_hash: 'b', export_id: 2, result: analysis('0.10.1', 3, '2026-12-20'), updated_at: '2026-12-20T00:00:00Z' }];
+    // another device rewrites the analyses_v2 row while the move is under way
+    const orig = db.analyses_v3;
+    let swapped = false;
+    Object.defineProperty(db, 'analyses_v3', {
+      configurable: true,
+      get: () => orig,
+      set: (v) => {
+        Object.defineProperty(db, 'analyses_v3', { configurable: true, writable: true, enumerable: true, value: v });
+        if (!swapped) {
+          swapped = true;
+          db.analyses_v2 = [{ ...db.analyses_v2[0], as_of: '2026-12-22', updated_at: '2026-12-22T00:00:00Z' }];
+        }
+      },
+    });
+    await retirePreviewRows('u-1');
+    expect(db.analyses_v2.map((r) => r.updated_at)).toEqual(['2026-12-22T00:00:00Z']);
+  });
+  it('M9: an edit made after seeing another device\'s edit wins, even against a fast clock', async () => {
+    const { mergeInputs, withRating } = await import('../src/app/inputs');
+    const start = '2026-12-01T07:00:00.000Z';
+    // the other device's clock is years ahead
+    const remote = { efforts: [{ start, effort: 3, at: '2030-01-01T00:00:00Z', v: 3 }] };
+    // this device synced (so it has seen v 3), then changed the rating
+    const local = withRating(mergeInputs({}, remote), start, 8, '2026-12-02T10:00:00Z');
+    expect(local.efforts![0].v).toBe(4);
+    expect(mergeInputs(local, remote).efforts![0].effort).toBe(8);
+    expect(mergeInputs(remote, local).efforts![0].effort).toBe(8);
   });
 });

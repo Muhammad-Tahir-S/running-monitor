@@ -18,41 +18,50 @@ export function appRating(inputs: UserInputs | undefined, startEpochS: number): 
   return inputs?.efforts?.find((e) => Math.floor(Date.parse(e.start) / 60000) === m)?.effort;
 }
 
-/** Adds or replaces the rating for one workout start, stamped with the time it was made (`at`, for syncing). */
+/** The highest version counter among the inputs (0 when none). */
+export const maxVersion = (inputs: UserInputs | null | undefined) => Math.max(0, inputs?.profile?.v ?? 0, ...(inputs?.efforts ?? []).map((e) => e.v ?? 0));
+
+/** Adds or replaces the rating for one workout start, stamped with a version one above every version this device has
+ * seen (`v`, for syncing) and the time it was made (`at`, a tie-break only). */
 export function withRating(inputs: UserInputs, start: string, effort: number, at = new Date().toISOString()): UserInputs {
   const m = Math.floor(Date.parse(start) / 60000);
   const efforts = (inputs.efforts ?? []).filter((e) => Math.floor(Date.parse(e.start) / 60000) !== m);
-  return { ...inputs, efforts: [...efforts, { start, effort, at }].sort((a, b) => a.start.localeCompare(b.start)) };
+  return { ...inputs, efforts: [...efforts, { start, effort, at, v: maxVersion(inputs) + 1 }].sort((a, b) => a.start.localeCompare(b.start)) };
 }
 
-/** Sets (or clears) the profile correction, stamped with the time it was made. A cleared profile keeps its `at`. */
+/** Sets (or clears) the profile correction, stamped like a rating. A cleared profile keeps its `v` and `at`. */
 export function withProfile(inputs: UserInputs, p: { dob?: string; sex?: 'male' | 'female' } | undefined, at = new Date().toISOString()): UserInputs {
-  return { ...inputs, profile: { ...(p?.dob ? { dob: p.dob } : {}), ...(p?.sex ? { sex: p.sex } : {}), at } };
+  return { ...inputs, profile: { ...(p?.dob ? { dob: p.dob } : {}), ...(p?.sex ? { sex: p.sex } : {}), at, v: maxVersion(inputs) + 1 } };
 }
 
 /** Whether the profile actually corrects something (a cleared profile only carries its time). */
 export const hasProfile = (inputs: UserInputs | undefined) => !!(inputs?.profile?.dob || inputs?.profile?.sex);
 
-// ---- syncing between this device and the account (review I6) ----
-// Each rating and the profile carry the time they were set (`at`). Local and remote are merged, never replaced:
-// ratings are a union keyed by workout start (to the minute), the newer `at` winning; the profile with the newer `at`
-// wins (a cleared profile keeps its `at`, so clearing also syncs). The engine ignores `at` (see stripSyncFields).
+// ---- syncing between this device and the account (review I6, round 3 M9) ----
+// Each rating and the profile carry a version counter (`v`) and the time they were set (`at`). A new edit's version
+// is one above every version the device has seen, the account's included after a sync, so an edit made after seeing
+// another device's edit always wins, whatever either device's clock says (a fast clock no longer wins every conflict).
+// Only edits made on two devices without a sync in between tie on `v`; those fall back to `at`, then to this device.
+// Local and remote are merged, never replaced: ratings are a union keyed by workout start (to the minute). A cleared
+// profile keeps its `v` and `at`, so clearing also syncs. The engine ignores `v` and `at` (engineInputs).
 
 const minuteOf = (iso: string) => Math.floor(Date.parse(iso) / 60000);
 const atOf = (x?: { at?: string }) => (x?.at ? Date.parse(x.at) || 0 : 0);
+/** > 0 when x is the newer edit: the higher version, then the later time. */
+const newer = (x?: { at?: string; v?: number }, y?: { at?: string; v?: number }) => (x?.v ?? 0) - (y?.v ?? 0) || atOf(x) - atOf(y);
 
 export function mergeInputs(local: UserInputs, remote: UserInputs | null): UserInputs {
   if (!remote) return local;
   const out: UserInputs = { ...remote, ...local };
   // profile: newer `at` wins; equal (or both undated): this device's, if it has one
   const lp = local.profile, rp = remote.profile;
-  out.profile = !lp ? rp : !rp ? lp : atOf(rp) > atOf(lp) ? rp : lp;
+  out.profile = !lp ? rp : !rp ? lp : newer(rp, lp) > 0 ? rp : lp;
   if (!out.profile) delete out.profile;
   const by = new Map<number, NonNullable<UserInputs['efforts']>[number]>();
   for (const e of remote.efforts ?? []) by.set(minuteOf(e.start), e);
   for (const e of local.efforts ?? []) {
     const k = minuteOf(e.start), r = by.get(k);
-    if (!r || atOf(e) >= atOf(r)) by.set(k, e);
+    if (!r || newer(e, r) >= 0) by.set(k, e);
   }
   const efforts = [...by.values()].sort((a, b) => a.start.localeCompare(b.start));
   if (efforts.length) out.efforts = efforts;
