@@ -3315,7 +3315,7 @@ table.data.cmp-table th:last-child .sortbtn {
   outline-offset: 2px;
 }
 .sort-ind {
-  font-size: 9px;
+  font-size: 11px;
   opacity: 0.6;
 }
 .sortbtn.on .sort-ind {
