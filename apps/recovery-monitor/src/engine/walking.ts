@@ -1,17 +1,22 @@
-// Walking heart rate as a recovery marker (round 3 R1, round 4 I4–I6, M4). Apple's daily "walking heart rate average"
-// is one aggregate per day: walks just after a session, when heart rate is still raised by it, cannot be taken out of
-// it. So the marker is computed from the watch's own heart-rate samples taken while walking:
-//  - walking minutes: the watch's step cadence in [minSpm, runCadenceSpm) over at least minCoverSec of the minute,
-//    in bouts of at least minBoutMin consecutive minutes, the first skipFirstMin of each bout left out (heart rate is
-//    still settling);
-//  - load workouts: every workout that is not a walk, hikes (loadWalkTypes) and walking workouts longer than
-//    walkLoadMinMin. Their own minutes are left out, and so is every minute within postWorkoutExcludeH hours after
-//    their end, so a value 7+ hours after a session shows whether its effect has worn off. Each walking minute keeps
-//    its hours since the end of the last load workout;
-//  - weighting: each walking minute counts once, whatever the sampling rate (the watch samples every few seconds in
-//    a workout and every few minutes outside one): a stretch of consecutive minutes of the same kind (background or
-//    walking workout) gets the median of its samples, weighted by its minutes; the day's value is the weighted median;
-//  - timing: on a day with a load workout, the minutes 7+ hours after it (the post-session reading) are the day's
+// Walking heart rate as a recovery marker (round 3 R1, round 4 I4–I6, M4, round 5 I4–I6). Apple's daily "walking heart
+// rate average" is one aggregate per day: walks just after a session, when heart rate is still raised by it, cannot be
+// taken out of it. So the marker is computed from the watch's own heart-rate samples taken while walking:
+//  - walking minutes: the watch's step cadence in [minSpm, maxSpm) over at least minCoverSec of the minute, in bouts
+//    of at least minBoutMin consecutive minutes, the first skipFirstMin of each bout left out (heart rate is still
+//    settling). The band is fixed: it does not follow the walk/run split learned from runs (round 5, I6);
+//  - load: a workout whose session reaches the mid load band by itself (its load at or above that day's P33 cut of
+//    your training days; fallbackMinLoad while there is no cut) starts the exclusion, whatever its type, so a stretch
+//    or yoga session does not (round 5, I5). Its own minutes are left out, and so is every minute within
+//    postWorkoutExcludeH hours after its end, so a value 7+ hours after a session shows whether its effect has worn
+//    off. Minutes inside any other workout that is not a measurement walk are left out too, with no window after;
+//  - like for like (round 5, I4): each minute's heart rate is moved to a reference cadence (refSpm) with your own
+//    within-walk heart-rate-per-step slope, and to the whole day's level with your own offset for its hours of the
+//    day, both learned only from earlier days (point in time), so an evening walk after a session is compared with
+//    your usual evening walks at the same cadence;
+//  - weighting: each walking minute counts once, whatever the sampling rate: a stretch of consecutive minutes of the
+//    same kind (background or walking workout) gets the median of its samples, weighted by its minutes; the day's
+//    value is the weighted median;
+//  - timing: on a day with a load session, the minutes 7+ hours after it (the post-session reading) are the day's
 //    value when there are enough of them; otherwise the day's other walking minutes.
 // With fewer than minDays such days in the export, Apple's daily value is used instead, labelled as such.
 import type { Config } from './config';
@@ -36,29 +41,47 @@ export interface WalkingHr {
   workoutMinutes: number;
   /** days whose value is the post-session reading (7+ h after a load workout that day) */
   postSessionDays: number;
+  /** the latest heart-rate-per-step slope (bpm per spm), the reference cadence, and the latest hour-of-day offsets
+   * (bpm, by the hour each block starts) */
+  cadenceSlope?: number;
+  refSpm?: number;
+  hourOffsets?: Record<string, number>;
 }
 
-/** One walking minute that counts: its time, local day, heart-rate samples, whether it is in a walking workout,
- * and the hours since the end of the last load workout (Infinity if none). */
+/** One walking minute that counts: its time, local day and hour, cadence, heart-rate samples, and whether it is in a
+ * walking workout. */
 export interface WalkingMinute {
   t: number;
   day: number;
+  hour: number;
+  spm: number;
   hr: number[];
   inWorkout: boolean;
-  hoursSince: number;
-  /** the last load workout ended on this minute's local day (7+ hours earlier) */
+  /** the last load session ended on this minute's local day (7+ hours earlier) */
   postSameDay: boolean;
 }
 
-/** Whether a workout is load for this marker (not a measurement walk). */
-export const isLoadWorkout = (w: RawWorkout, c: Config) => {
-  const k = c.walkingHr;
-  if (k.loadWalkTypes.includes(w.type)) return true;
-  if (w.type !== 'Walking') return true;
-  return (w.t2 - w.t) / 60 > k.walkLoadMinMin;
-};
+/** A walking workout that is a measurement: a walk, not a hike, not longer than walkLoadMinMin. */
+export const isMeasurementWalk = (w: RawWorkout, c: Config) => w.type === 'Walking' && !c.walkingHr.loadWalkTypes.includes(w.type) && (w.t2 - w.t) / 60 <= c.walkingHr.walkLoadMinMin;
 
-export function walkingMinutes(raw: RawData, workouts: RawWorkout[], c: Config): { minutes: WalkingMinute[]; excludedMinutes: number; insideMinutes: number } {
+/** Whether a workout starts the exclusion when nothing better is known (tests, and before sessions have loads): every
+ * workout that is not a measurement walk. analyze passes the session-load rule instead (round 5, I5). */
+export const isLoadWorkout = (w: RawWorkout, c: Config) => !isMeasurementWalk(w, c);
+
+/** The workouts that start the 7-hour exclusion (round 5, I5): every workout of a session whose own load is at least
+ * minLoadFracP33 × that day's P33 cut of your training days' load (fallbackMinLoad while there is no cut), whatever
+ * the workout type. */
+export function exclusionWorkouts(sessions: { day: number; group: string; workoutIds: number[]; load?: { load: number } }[], p33Of: (day: number) => number, c: Config): Set<number> {
+  const k = c.walkingHr, out = new Set<number>();
+  for (const s of sessions) {
+    const l = s.load?.load ?? 0;
+    const cut = p33Of(s.day);
+    if (s.group !== 'recovery' && l > 0 && l >= (Number.isFinite(cut) ? k.minLoadFracP33 * cut : k.fallbackMinLoad)) for (const id of s.workoutIds) out.add(id);
+  }
+  return out;
+}
+
+export function walkingMinutes(raw: RawData, workouts: RawWorkout[], c: Config, isLoad: (w: RawWorkout) => boolean = (w) => isLoadWorkout(w, c)): { minutes: WalkingMinute[]; excludedMinutes: number; insideMinutes: number } {
   const k = c.walkingHr;
   const st = watchSteps(raw, k.stepMaxSpanSec);
   // steps and covered seconds per minute (epoch minute)
@@ -76,12 +99,12 @@ export function walkingMinutes(raw: RawData, workouts: RawWorkout[], c: Config):
   for (const [m, cov] of cover) {
     if (cov < k.minCoverSec) continue;
     const spm = (steps.get(m)! / cov) * 60;
-    if (spm >= k.minSpm && spm < c.performance.runCadenceSpm) walking.push(m);
+    if (spm >= k.minSpm && spm < k.maxSpm) walking.push(m);
   }
   walking.sort((a, b) => a - b);
   // load workouts (sorted by start) as disjoint merged spans [start, end) and [end, end + window), and the walking
   // workouts that are measurements
-  const load = workouts.filter((w) => isLoadWorkout(w, c)).sort((a, b) => a.t - b.t);
+  const load = workouts.filter((w) => isLoad(w)).sort((a, b) => a.t - b.t);
   const merge = (xs: [number, number][]) => {
     xs.sort((a, b) => a[0] - b[0]);
     const out: [number, number][] = [];
@@ -92,9 +115,11 @@ export function walkingMinutes(raw: RawData, workouts: RawWorkout[], c: Config):
     }
     return out;
   };
-  const inside = merge(load.map((w) => [w.t, w.t2]));
+  // inside: every workout that is not a measurement walk (a load session's walking warm-up too); after: load only
+  const measure = (w: RawWorkout) => isMeasurementWalk(w, c) && !isLoad(w);
+  const inside = merge(workouts.filter((w) => !measure(w)).map((w) => [w.t, w.t2]));
   const after = merge(load.map((w) => [w.t, w.t2 + k.postWorkoutExcludeH * 3600]));
-  const walks = merge(workouts.filter((w) => !isLoadWorkout(w, c)).map((w) => [w.t, w.t2]));
+  const walks = merge(workouts.filter(measure).map((w) => [w.t, w.t2]));
   const ends = load.map((w) => ({ t: w.t2, off: w.off })).sort((a, b) => a.t - b.t);
   // a moving pointer over sorted spans (minutes are visited in order)
   const cursor = (spans: [number, number][]) => {
@@ -137,13 +162,17 @@ export function walkingMinutes(raw: RawData, workouts: RawWorkout[], c: Config):
           off = hrS.off[idx[r]];
         }
         if (!hr.length) {
-          // the minute still counts for its stretch's weight, with no samples of its own
-          off = NaN;
+          // the minute still counts for its stretch's weight, with no samples of its own; its time zone is the
+          // nearest sample's (round 5: not UTC)
+          const near = [idx[p - 1], idx[p]].filter((x) => x !== undefined).sort((x, y) => Math.abs(hrS.t[x] - t) - Math.abs(hrS.t[y] - t))[0];
+          off = near !== undefined ? hrS.off[near] : NaN;
         }
         const last = pe > 0 ? ends[pe - 1] : null;
         const o = Number.isFinite(off) ? off : (last?.off ?? 0);
         const day = localDay(t, o);
-        minutes.push({ t, day, hr, inWorkout: isWalkWorkout(t), hoursSince: last ? (t - last.t) / 3600 : Infinity, postSameDay: !!last && localDay(last.t, last.off) === day });
+        const hour = ((((t + o * 60) / 3600) % 24) + 24) % 24;
+        const spm = (steps.get(walking[q])! / cover.get(walking[q])!) * 60;
+        minutes.push({ t, day, hour, spm, hr, inWorkout: isWalkWorkout(t), postSameDay: !!last && localDay(last.t, last.off) === day });
       }
     }
     i = j;
@@ -165,13 +194,13 @@ function weightedMedian(xs: { v: number; w: number }[]): number {
 
 /** A day's value from its minutes: stretches of consecutive minutes of the same kind, each the median of its
  * samples, weighted by its minutes. NaN with fewer than minSamplesPerDay samples. */
-export function dayValue(ms: WalkingMinute[], c: Config): number {
+export function dayValue(ms: WalkingMinute[], c: Config, adj: (m: WalkingMinute) => number = () => 0): number {
   const parts: { v: number; w: number }[] = [];
   let nS = 0;
   for (let i = 0; i < ms.length; ) {
     let j = i + 1;
     while (j < ms.length && ms[j].t === ms[j - 1].t + 60 && ms[j].inWorkout === ms[i].inWorkout) j++;
-    const hr = ms.slice(i, j).flatMap((x) => x.hr);
+    const hr = ms.slice(i, j).flatMap((x) => x.hr.map((h) => h - adj(x)));
     if (hr.length) parts.push({ v: median(hr), w: j - i });
     nS += hr.length;
     i = j;
@@ -179,31 +208,93 @@ export function dayValue(ms: WalkingMinute[], c: Config): number {
   return nS >= c.walkingHr.minSamplesPerDay ? weightedMedian(parts) : NaN;
 }
 
-export function walkingHrFromSamples(raw: RawData, workouts: RawWorkout[], c: Config) {
-  const { minutes, excludedMinutes, insideMinutes } = walkingMinutes(raw, workouts, c);
+/** The hour-of-day block a minute falls in (the hour each block starts). */
+const blockOf = (hour: number, starts: number[]) => {
+  let b = starts[0];
+  for (const h of starts) if (hour >= h) b = h;
+  return hour < starts[0] ? starts[starts.length - 1] : b;
+};
+
+export function walkingHrFromSamples(raw: RawData, workouts: RawWorkout[], c: Config, isLoad?: (w: RawWorkout) => boolean) {
+  const k = c.walkingHr;
+  const { minutes, excludedMinutes, insideMinutes } = walkingMinutes(raw, workouts, c, isLoad);
   const byDay = new Map<number, WalkingMinute[]>();
   for (const m of minutes) (byDay.get(m.day) || byDay.set(m.day, []).get(m.day)!).push(m);
   const values = new Map<number, number>();
   let backgroundMinutes = 0, workoutMinutes = 0, postSessionDays = 0;
-  for (const [d, ms] of byDay) {
+  // like for like, point in time (round 5, I4): the slope and the hour offsets for a day come from earlier days only
+  let sxy = 0, sxx = 0;
+  const slopeNow = () => Math.max(k.slopeMin, Math.min(k.slopeMax, (sxy + k.slopePrior * k.slopePriorSxx) / (sxx + k.slopePriorSxx)));
+  // per block, a day's block median minus its whole-day median, in day order (days are visited in order, so a moving
+  // start pointer keeps the window)
+  const contrasts = new Map<number, { day: number; d: number }[]>(k.hourBlocks.map((b) => [b, []]));
+  const startAt = new Map<number, number>(k.hourBlocks.map((b) => [b, 0]));
+  const offsetsAt = (day: number) => {
+    const out = new Map<number, number>();
+    for (const b of k.hourBlocks) {
+      const xs = contrasts.get(b)!;
+      let p = startAt.get(b)!;
+      while (p < xs.length && xs[p].day < day - k.hourLookbackDays) p++;
+      startAt.set(b, p);
+      const w = xs.slice(p).filter((x) => x.day < day).map((x) => x.d);
+      out.set(b, w.length >= k.hourMinDays ? median(w) : 0);
+    }
+    return out;
+  };
+  let slope = slopeNow(), offsets = new Map<number, number>();
+  for (const d of [...byDay.keys()].sort((x, y) => x - y)) {
+    const ms = byDay.get(d)!;
+    slope = slopeNow();
+    offsets = offsetsAt(d);
+    const cad = (m: WalkingMinute) => slope * (m.spm - k.refSpm);
+    const adj = (m: WalkingMinute) => cad(m) + (offsets.get(blockOf(m.hour, k.hourBlocks)) ?? 0);
     const post = ms.filter((m) => m.postSameDay);
-    let use = post, v = post.length ? dayValue(post, c) : NaN;
+    let use = post, v = post.length ? dayValue(post, c, adj) : NaN;
     if (Number.isFinite(v)) postSessionDays++;
     else {
       use = ms.filter((m) => !m.postSameDay);
-      v = dayValue(use, c);
+      v = dayValue(use, c, adj);
     }
-    if (!Number.isFinite(v)) continue;
-    values.set(d, v);
-    for (const m of use) (m.inWorkout ? workoutMinutes++ : backgroundMinutes++);
+    if (Number.isFinite(v)) {
+      values.set(d, v);
+      for (const m of use) (m.inWorkout ? workoutMinutes++ : backgroundMinutes++);
+    }
+    // learn from this day for the days after it: within-bout cadence slope, and each hour block against the day
+    const withHr = ms.filter((m) => m.hr.length);
+    for (let i = 0; i < withHr.length; ) {
+      let j = i + 1;
+      while (j < withHr.length && withHr[j].t - withHr[j - 1].t <= 120 && withHr[j].inWorkout === withHr[i].inWorkout) j++;
+      const bout = withHr.slice(i, j);
+      if (bout.length >= 3) {
+        const mx = bout.reduce((a, m) => a + m.spm, 0) / bout.length;
+        const hy = bout.map((m) => median(m.hr));
+        const my = hy.reduce((a, x) => a + x, 0) / hy.length;
+        bout.forEach((m, q) => {
+          sxy += (m.spm - mx) * (hy[q] - my);
+          sxx += (m.spm - mx) ** 2;
+        });
+      }
+      i = j;
+    }
+    if (withHr.length) {
+      const atRef = withHr.map((m) => ({ b: blockOf(m.hour, k.hourBlocks), v: median(m.hr) - cad(m) }));
+      const all = median(atRef.map((x) => x.v));
+      for (const b of k.hourBlocks) {
+        const xs = atRef.filter((x) => x.b === b).map((x) => x.v);
+        if (xs.length >= k.hourMinMinutes) contrasts.get(b)!.push({ day: d, d: median(xs) - all });
+      }
+    }
   }
-  return { values, excludedMinutes, insideMinutes, backgroundMinutes, workoutMinutes, postSessionDays, minutes };
+  slope = slopeNow();
+  const last = byDay.size ? Math.max(...byDay.keys()) + 1 : 0;
+  offsets = offsetsAt(last);
+  return { values, excludedMinutes, insideMinutes, backgroundMinutes, workoutMinutes, postSessionDays, minutes, cadenceSlope: slope, refSpm: k.refSpm, hourOffsets: Object.fromEntries([...offsets].map(([b, v]) => [String(b), Math.round(v * 10) / 10])) };
 }
 
 /** The walking heart-rate marker: from the samples when the export has enough of them, else Apple's daily value. */
-export function walkingHr(raw: RawData, workouts: RawWorkout[], appleDaily: Map<number, number>, c: Config): WalkingHr {
-  const s = walkingHrFromSamples(raw, workouts, c);
-  const info = { sampleDays: s.values.size, excludedMinutes: s.excludedMinutes, insideMinutes: s.insideMinutes, backgroundMinutes: s.backgroundMinutes, workoutMinutes: s.workoutMinutes, postSessionDays: s.postSessionDays };
+export function walkingHr(raw: RawData, workouts: RawWorkout[], appleDaily: Map<number, number>, c: Config, isLoad?: (w: RawWorkout) => boolean): WalkingHr {
+  const s = walkingHrFromSamples(raw, workouts, c, isLoad);
+  const info = { sampleDays: s.values.size, excludedMinutes: s.excludedMinutes, insideMinutes: s.insideMinutes, backgroundMinutes: s.backgroundMinutes, workoutMinutes: s.workoutMinutes, postSessionDays: s.postSessionDays, cadenceSlope: s.cadenceSlope, refSpm: s.refSpm, hourOffsets: s.hourOffsets };
   if (s.values.size >= c.walkingHr.minDays) return { values: s.values, source: 'samples', ...info };
   return { values: appleDaily, source: 'apple-daily', ...info };
 }

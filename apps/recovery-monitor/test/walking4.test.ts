@@ -49,8 +49,8 @@ describe('round 4: walking heart rate', () => {
     ];
     const m = walkingMinutes(raw(walks), [wo('Running', day0 + 7 * 3600, runEnd)], c);
     const late = m.minutes.filter((x) => x.t > runEnd);
-    expect(late.every((x) => x.hoursSince >= 7 && x.postSameDay)).toBe(true);
-    expect(m.minutes.filter((x) => x.t < runEnd).every((x) => x.hoursSince === Infinity)).toBe(true);
+    expect(late.every((x) => x.t - runEnd >= 7 * 3600 && x.postSameDay)).toBe(true);
+    expect(m.minutes.filter((x) => x.t < runEnd).every((x) => !x.postSameDay)).toBe(true); // round 5: hoursSince was unused
     const r = walkingHrFromSamples(raw(walks), [wo('Running', day0 + 7 * 3600, runEnd)], c);
     expect([...r.values.values()]).toEqual([104]);
     expect(r.postSessionDays).toBe(1);

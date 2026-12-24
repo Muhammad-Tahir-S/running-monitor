@@ -359,7 +359,8 @@ export function cleanEffortSeries(
     const pe = powerEvidence(t, v, rs.t0, powerT, powerV, c, earlierR.length ? median(earlierR) : NaN);
     if (pe.ownRatio) ratios.push({ day, w: pe.wPerKmh! });
     const ev: Evidence = { ...pe, cadence: rs.cadence, hr: rs.hr, gpsKmh: rs.speedSource === 'samples' ? g : null };
-    const f = flagSamples(t, v, priorKmh, ev, c);
+    // the cadence evidence uses the walk/run split as of this run (round 5, I6)
+    const f = flagSamples(t, v, priorKmh, ev, rs.cadSplitSpm !== undefined ? { ...c, performance: { ...c.performance, runCadenceSpm: rs.cadSplitSpm } } : c);
     const reasons = zeroReasons();
     const check = new Uint8Array(rs.L);
     const effortSpeed = effortGrid(rs, t, f, reasons, p.gridGapSec, check);

@@ -26,6 +26,8 @@ export interface RunSeries {
   /** per second of effortSpeed: 0 not suspect, 1 suspect and backed by evidence, 2 suspect and unverified (artefacts.ts) */
   effortCheck?: Uint8Array;
   artefacts?: import('./artefacts').RunArtefacts;
+  /** your walk/run cadence split as of this run: learned only from runs before it (round 5, I6) */
+  cadSplitSpm?: number;
 }
 
 /** Sorted (by start time) view of a record series, for slicing by time. */
@@ -168,7 +170,7 @@ export function runningMask(rs: RunSeries, splitKmh: number, stopKmh: number, c:
   const cad = rs.cadence?.length === L ? rollingMean(rs.cadence, c.performance.cadenceSmoothSec) : null;
   for (let i = 0; i < L; i++) {
     if (!(rs.speed[i] >= stopKmh)) continue;
-    if (cad && Number.isFinite(cad[i])) out[i] = cad[i] >= c.performance.runCadenceSpm ? 1 : 0;
+    if (cad && Number.isFinite(cad[i])) out[i] = cad[i] >= (rs.cadSplitSpm ?? c.performance.runCadenceSpm) ? 1 : 0;
     else out[i] = (Number.isFinite(sm[i]) ? sm[i] : rs.speed[i]) >= splitKmh ? 1 : 0;
   }
   return out;
@@ -181,38 +183,61 @@ export function runningMask(rs: RunSeries, splitKmh: number, stopKmh: number, c:
  * running peak by cadenceSplit.belowRunPeakSpm but never above runCadenceSpm; bounded to [minSpm, maxSpm]; with too few seconds, runCadenceSpm.
  */
 export function cadenceSplit(series: Map<number, RunSeries>, c: Config): { value: number; source: 'yours' | 'default'; walkPeak: number; runPeak: number } {
+  const h = cadenceHist(c);
+  for (const [, rs] of [...series].sort((a, b) => a[0] - b[0])) h.add(rs);
+  return h.split();
+}
+
+/**
+ * The split as of each run, learned only from the runs before it (round 5, I6: point in time, as the anchors are), so
+ * a new block of runs never rewrites earlier runs' running seconds, metrics or evidence. Sets rs.cadSplitSpm and
+ * returns the split after the last run (what the Data page shows).
+ */
+export function cadenceSplitsInTime(series: Map<number, RunSeries>, c: Config): ReturnType<typeof cadenceSplit> {
+  const h = cadenceHist(c);
+  for (const [, rs] of [...series].sort((a, b) => a[1].t0 - b[1].t0 || a[0] - b[0])) {
+    rs.cadSplitSpm = h.split().value;
+    h.add(rs);
+  }
+  return h.split();
+}
+
+function cadenceHist(c: Config) {
   const k = c.performance.cadenceSplit, fb = { value: c.performance.runCadenceSpm, source: 'default' as const, walkPeak: NaN, runPeak: NaN };
   const lo = 60, hi = 240, B = Math.ceil((hi - lo) / k.binSpm);
   const hist = new Float64Array(B);
   let n = 0;
-  for (const [, rs] of [...series].sort((a, b) => a[0] - b[0])) {
-    if (rs.cadence?.length !== rs.L || rs.speed.length !== rs.L) continue;
+  const add = (rs: RunSeries) => {
+    if (rs.cadence?.length !== rs.L || rs.speed.length !== rs.L) return;
     const cad = rollingMean(rs.cadence, c.performance.cadenceSmoothSec);
     for (let i = 0; i < rs.L; i++) {
       if (!(rs.speed[i] >= c.structure.split.stopKmh) || !Number.isFinite(cad[i]) || cad[i] < lo || cad[i] >= hi) continue;
       hist[Math.floor((cad[i] - lo) / k.binSpm)]++;
       n++;
     }
-  }
-  if (n < k.minSec) return fb;
-  const sm = Float64Array.from(hist, (_, i) => (hist[i - 1] ?? 0) + hist[i] + (hist[i + 1] ?? 0));
-  const spm = (i: number) => lo + (i + 0.5) * k.binSpm;
-  const peaks: number[] = [];
-  for (let i = 0; i < B; i++) if (sm[i] > 0 && sm[i] >= (sm[i - 1] ?? 0) && sm[i] > (sm[i + 1] ?? 0) && sm[i] / (3 * n) >= k.minPeakShare) peaks.push(i);
-  if (!peaks.length) return fb;
-  const run = peaks.filter((i) => spm(i) >= k.walkPeakMaxSpm).sort((a, b) => sm[b] - sm[a] || a - b)[0];
-  if (run === undefined) return fb;
-  const walk = peaks.filter((i) => spm(i) < k.walkPeakMaxSpm && spm(run) - spm(i) >= k.minPeakGapSpm).sort((a, b) => sm[b] - sm[a] || a - b)[0];
-  let v: number;
-  // no walking peak: only ever lowered from the default (a slow runner), never raised
-  if (walk === undefined) v = Math.min(c.performance.runCadenceSpm, spm(run) - k.belowRunPeakSpm);
-  else {
-    let m = walk;
-    for (let i = walk; i <= run; i++) if (sm[i] < sm[m]) m = i;
-    v = lo + m * k.binSpm; // the valley's lower edge
-  }
-  v = Math.max(k.minSpm, Math.min(k.maxSpm, v));
-  return { value: v, source: v === c.performance.runCadenceSpm ? 'default' : 'yours', walkPeak: walk === undefined ? NaN : spm(walk), runPeak: spm(run) };
+  };
+  const split = (): ReturnType<typeof cadenceSplit> => {
+    if (n < k.minSec) return fb;
+    const sm = Float64Array.from(hist, (_, i) => (hist[i - 1] ?? 0) + hist[i] + (hist[i + 1] ?? 0));
+    const spm = (i: number) => lo + (i + 0.5) * k.binSpm;
+    const peaks: number[] = [];
+    for (let i = 0; i < B; i++) if (sm[i] > 0 && sm[i] >= (sm[i - 1] ?? 0) && sm[i] > (sm[i + 1] ?? 0) && sm[i] / (3 * n) >= k.minPeakShare) peaks.push(i);
+    if (!peaks.length) return fb;
+    const run = peaks.filter((i) => spm(i) >= k.walkPeakMaxSpm).sort((a, b) => sm[b] - sm[a] || a - b)[0];
+    if (run === undefined) return fb;
+    const walk = peaks.filter((i) => spm(i) < k.walkPeakMaxSpm && spm(run) - spm(i) >= k.minPeakGapSpm).sort((a, b) => sm[b] - sm[a] || a - b)[0];
+    let v: number;
+    // no walking peak: only ever lowered from the default (a slow runner), never raised
+    if (walk === undefined) v = Math.min(c.performance.runCadenceSpm, spm(run) - k.belowRunPeakSpm);
+    else {
+      let m = walk;
+      for (let i = walk; i <= run; i++) if (sm[i] < sm[m]) m = i;
+      v = lo + m * k.binSpm; // the valley's lower edge
+    }
+    v = Math.max(k.minSpm, Math.min(k.maxSpm, v));
+    return { value: v, source: v === c.performance.runCadenceSpm ? 'default' : 'yours', walkPeak: walk === undefined ? NaN : spm(walk), runPeak: spm(run) };
+  };
+  return { add, split };
 }
 
 /**

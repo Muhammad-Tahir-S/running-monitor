@@ -116,12 +116,32 @@ export const defaultConfig = {
     loadWalkTypes: ['Hiking'] as string[], // walking-type workouts that are load, not a measurement (round 4, I5) ...
     walkLoadMinMin: 120, // ... and walking workouts longer than 2 hours
     stepMaxSpanSec: 600, // step-count records up to 10 minutes long (the watch's own counts)
-    minSpm: 90, // walking: 90 steps per minute up to performance.runCadenceSpm ...
+    minSpm: 90, // walking: 90 steps per minute up to maxSpm, a fixed band (round 5, I6: not the split learned from runs) ...
+    maxSpm: 140,
     minCoverSec: 50, // ... over at least 50 s of the minute ...
     minBoutMin: 3, // ... in bouts of at least 3 consecutive minutes ...
     skipFirstMin: 1, // ... without their first minute (heart rate still settling)
     minSamplesPerDay: 5, // a day's value needs 5 heart-rate samples in such minutes (a minute-weighted median, round 4 I4)
     minDays: 30, // fewer days with a value in the export: Apple's daily walking heart rate instead, labelled as such
+    // which sessions start the 7-hour exclusion (round 5, I5): by the session's own load, whatever the workout type:
+    // at least minLoadFracP33 × that day's P33 cut of your training days' load (half of where the mid band starts, so
+    // an easy run counts and a short stretch or yoga does not); fallbackMinLoad while there is no cut yet
+    minLoadFracP33: 0.5,
+    fallbackMinLoad: 20,
+    // like for like (round 5, I4): heart rate moved to refSpm with your within-walk slope (bpm per spm), shrunk towards
+    // slopePrior with the weight of slopePriorSxx spm² of within-bout cadence variation and kept in [slopeMin, slopeMax] ...
+    refSpm: 110,
+    slopePrior: 0.4,
+    slopePriorSxx: 2000,
+    slopeMin: 0,
+    slopeMax: 1.2,
+    // ... and to the whole day's level with your offset for its hours of the day (blocks starting at these local
+    // hours): the median over the last hourLookbackDays of the block's median minus the day's median, from days with
+    // at least hourMinMinutes such minutes; 0 until hourMinDays such days
+    hourBlocks: [5, 11, 15, 19] as number[],
+    hourLookbackDays: 120,
+    hourMinMinutes: 5,
+    hourMinDays: 5,
   },
   nights: {
     sessionGapMin: 90,

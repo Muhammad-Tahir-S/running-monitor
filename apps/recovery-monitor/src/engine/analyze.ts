@@ -9,7 +9,7 @@ import { buildCycles, flowDays, phaseTempRef } from './cycle';
 import { capabilities } from './degrade';
 import { easyRunAnalysis } from './easyrun';
 import { EXT_BASES, MARKERS, OVERNIGHT_SOURCE_IDS, appleWalkingDef, extDef, markerById } from './markers';
-import { walkingHr } from './walking';
+import { exclusionWorkouts, walkingHr } from './walking';
 import { MarkerEvaluator, eventsByDay, excludesZeroDir, qualifyEasyRun, qualifyMarker, type Panel } from './evaluate';
 import { detectBreaks } from './breaks';
 import { dayGroups, recoveryGaps as recoveryGaps_ } from './recovery';
@@ -19,7 +19,7 @@ import { dayToIso, isoToDay, monthKey, weekStart } from './time';
 import { hashString, mean, median, quantile } from './stats';
 import { dataAvailable } from './available';
 import { analyzePerformance, loadSeries } from './performance';
-import { buildRunSeries, cadenceSplit, sorted } from './runseries';
+import { buildRunSeries, cadenceSplitsInTime, sorted } from './runseries';
 import { cleanEffortSeries } from './artefacts';
 import { bestCyclingPower, bestEfforts, buildAnchors, prevMonthEnd, slimCheckpoints, walkRunSplit } from './anchors';
 import { speedDomain } from './zones';
@@ -97,7 +97,7 @@ export function raceSessionIds(sessions: Pick<Session, 'id' | 'day' | 'group' | 
 }
 
 export function analyze(raw: RawData, config: Config = defaultConfig, planInput?: unknown, onStep?: StepReport, inputsIn?: UserInputs): Analysis {
-  let c = config;
+  const c = config;
   const inputs = engineInputs(inputsIn);
   validateConfig(c);
   // corrections from the app win over the export's profile
@@ -116,9 +116,9 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const nights = buildNights(raw, hr, c);
   const sessions = assembleSessions(raw, kept, hr, gps, c, inputs?.efforts);
   const series = buildRunSeries(raw, kept, hr, gps, c);
-  // your walk/run cadence split replaces the fixed 140 spm from here on (running seconds, walking minutes, evidence)
-  const cadSplit = cadenceSplit(series, c);
-  c = { ...c, performance: { ...c.performance, runCadenceSpm: cadSplit.value } };
+  // your walk/run cadence split replaces the fixed 140 spm for each run, learned only from the runs before it (round 5,
+  // I6: point in time); walking minutes keep their own fixed band
+  const cadSplit = cadenceSplitsInTime(series, c);
   const runDays = new Map(kept.filter((w) => w.type === 'Running').map((w) => [w.id, localDay(w.t, w.off)]));
   // speed and power for efforts, with artefacts (sensor spikes) removed (review B1, round 3 C1)
   const speedSamples = sorted(raw.records.RunningSpeed);
@@ -210,7 +210,12 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
   const ext = extNightValues(raw, extHr(raw), nights, c);
   for (const [d, vals] of ext.values) for (const [k, v] of Object.entries(vals)) put(d, k, v);
   // walking heart rate from the watch's walking minutes, outside the 7 hours after workouts (walking.ts, round 3 R1)
-  const walk = walkingHr(raw, kept, dailyValues(raw, 'WalkingHeartRateAverage'), c);
+  // a workout starts the 7-hour exclusion by its session's own load against that day's P33 cut of your training days'
+  // total load (walkingHr.minLoadFracP33), whatever its type (round 5, I5): an easy run does, yoga or a short stretch not
+  const sDays = sessions.map((s) => s.day);
+  const cutOf = new Map(sDays.length ? buildDayLoads(sessions, Math.min(...sDays), Math.max(...sDays), (s) => s.group !== 'recovery', c).map((x) => [x.day, x.cut.p33]) : []);
+  const loadWorkout = exclusionWorkouts(sessions, (d) => cutOf.get(d) ?? NaN, c);
+  const walk = walkingHr(raw, kept, dailyValues(raw, 'WalkingHeartRateAverage'), c, (w) => loadWorkout.has(w.id));
   const markerList = [...MARKERS.map((m) => (m.id === 'walking_hr' && walk.source === 'apple-daily' ? appleWalkingDef(m) : m)), ...EXT_BASES.filter((b) => [...ext.values.values()].some((v) => Number.isFinite(v[`${b}_ext`] ?? NaN))).map((b) => extDef(markerById(b), ext.source))];
   const defOf = (id: string) => markerList.find((m) => m.id === id) ?? markerById(id);
   for (const [d, v] of dailyValues(raw, 'RestingHeartRate')) put(d, 'apple_rhr', v);
@@ -605,7 +610,7 @@ export function analyze(raw: RawData, config: Config = defaultConfig, planInput?
     comparisons,
     markers: markerList,
     cadenceSplit: { value: cadSplit.value, source: cadSplit.source, walkPeak: cadSplit.walkPeak, runPeak: cadSplit.runPeak },
-    walkingHr: { source: walk.source, sampleDays: walk.sampleDays, excludedMinutes: walk.excludedMinutes, insideMinutes: walk.insideMinutes, backgroundMinutes: walk.backgroundMinutes, workoutMinutes: walk.workoutMinutes, postSessionDays: walk.postSessionDays, excludeH: c.walkingHr.postWorkoutExcludeH },
+    walkingHr: { source: walk.source, sampleDays: walk.sampleDays, excludedMinutes: walk.excludedMinutes, insideMinutes: walk.insideMinutes, backgroundMinutes: walk.backgroundMinutes, workoutMinutes: walk.workoutMinutes, postSessionDays: walk.postSessionDays, excludeH: c.walkingHr.postWorkoutExcludeH, cadenceSlope: walk.cadenceSlope, refSpm: walk.refSpm, hourOffsets: walk.hourOffsets, loadSessions: loadWorkout.size },
     extSources: ext.source ? { [ext.source]: markerList.filter((m) => m.id.endsWith('_ext')).map((m) => m.id) } : {},
     daily,
     evaluation,
