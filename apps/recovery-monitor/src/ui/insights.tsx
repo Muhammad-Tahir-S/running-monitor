@@ -88,8 +88,10 @@ export function Markers({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
             onPick={(mid) => go({ section: 'recovery', sub: 'markers', id: mid })}
           />
         </section>
-        <section className="card flush">
+        {evals.some((e) => wide || (e.tier !== 'dependable' && e.tier !== 'supporting')) && <section className="card flush">
           {TIER_ORDER.map((t) => {
+            // dependable and supporting markers are in the table above (round 5, I3: no list repeating its numbers)
+            if (!wide && (t === 'dependable' || t === 'supporting')) return null;
             const list = evals.filter((e) => e.tier === t);
             if (!list.length) return null;
             const rows = (
@@ -130,7 +132,7 @@ export function Markers({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
               </div>
             );
           })}
-        </section>
+        </section>}
       </div>
       {wide && shown && (
         <div className="pane-detail">
@@ -186,13 +188,14 @@ function KeyFindings({ a, evals, go }: { a: Analysis; evals: MarkerEval[]; go: G
         <p className="sub">{counts}</p>
       </div>
       {list.length > 0 ? (
-        <div className="table-wrap">
-          <table className="data compact">
+        <>
+          {/* fits 375 px with no scroller (round 5, I3): fixed layout, short cells, 1st / 2nd for nights or days */}
+          <table className="data compact kf-table">
             <thead>
               <tr>
                 <th>After a hard day</th>
-                <th className="num">Night 1</th>
-                <th className="num">Night 2</th>
+                <th className="num">1st</th>
+                <th className="num">2nd</th>
                 <th className="num">Back</th>
               </tr>
             </thead>
@@ -203,21 +206,31 @@ function KeyFindings({ a, evals, go }: { a: Analysis; evals: MarkerEval[]; go: G
                     <button type="button" className="rowbtn" onClick={() => go({ section: 'recovery', sub: 'markers', id: m.id })}>
                       {compactLabel(m.label)}
                     </button>
-                    {m.tier !== 'dependable' && <span className="muted foot"> · supporting</span>}
+                    {m.tier !== 'dependable' && <span className="muted foot kf-tier">supporting</span>}
                   </td>
                   <td className="num">{v(m, m.hardK1)}</td>
                   <td className="num">{v(m, m.hardK2)}</td>
-                  <td className="num">{backStat(m.timeToBaseline?.high ?? m.timeToBaseline?.hard).replace('Stays in range', 'in range')}</td>
+                  <td className="num">{backCell(m.timeToBaseline?.high ?? m.timeToBaseline?.hard)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+          <p className="foot pad">1st, 2nd: the night after ({list.some((m) => markerById(m.id).kind === 'daily') ? 'the day, for walking HR' : 'and the next'}). Tap a marker for its chart.</p>
+        </>
       ) : (
         <p className="foot pad">No marker is dependable yet. More hard sessions with watch data will help.</p>
       )}
     </section>
   );
+}
+
+/** The Back cell, short enough for a phone column: "night 3", "day 2", "in range", "> 4 nights". */
+export function backCell(s?: string): string {
+  if (!s) return '—';
+  if (s === 'never outside normal range') return 'in range';
+  const m = /^not back within (\d+) (\w+)$/.exec(s);
+  if (m) return `> ${m[1]} ${m[2]}`;
+  return s.replace(/^by /, '');
 }
 
 function backStat(s?: string) {

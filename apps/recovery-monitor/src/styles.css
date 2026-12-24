@@ -3512,3 +3512,42 @@ table.data.compact td {
 .cmp-table .plainpct {
   color: var(--text-3);
 }
+/* Markers › What responds: fits a 375 px phone with no scroller (round 5, I3) */
+table.kf-table {
+  width: 100%;
+  table-layout: fixed;
+}
+table.kf-table th:first-child {
+  width: auto;
+}
+table.data.kf-table td,
+table.data.kf-table th {
+  padding-left: 4px;
+  padding-right: 4px;
+}
+table.data.kf-table td:first-child,
+table.data.kf-table th:first-child {
+  padding-left: var(--pad);
+}
+table.data.kf-table td:last-child,
+table.data.kf-table th:last-child {
+  padding-right: var(--pad);
+}
+table.kf-table th:nth-child(2),
+table.kf-table th:nth-child(3) {
+  width: 44px;
+}
+table.kf-table th:nth-child(4) {
+  width: 66px;
+}
+table.kf-table td:first-child {
+  overflow-wrap: anywhere;
+}
+table.kf-table .rowbtn {
+  min-height: 44px;
+}
+.kf-tier {
+  display: block;
+  margin-top: -10px;
+  padding-bottom: 6px;
+}
