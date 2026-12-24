@@ -202,7 +202,8 @@ export const defaultConfig = {
     hrMax: 230,
     powerMin: 20,
     powerMax: 1000,
-    minSpeedSamples: 20, // fewer running-speed samples than this in a run: use the GPS route instead
+    minSpeedSamples: 20, // fewer running-speed samples than this in a run: use the GPS route instead ...
+    maxSpeedSampleGapSec: 10, // ... and when their median spacing is longer than this (sparse samples) and a route exists
     binSec: 15, // bin width for pace steadiness
     minHalfSec: 120, // decoupling: each half needs at least this many moving seconds ...
     halfMatch: 0.15, // ... and outputs within 15% of each other (Couzens: steady sessions only)
@@ -252,7 +253,10 @@ export const defaultConfig = {
     steadyCv: 0.1, // continuous steady: CV of 30-s mean speed at most 0.10
     steadyBinSec: 30,
     steadyBinMinSec: 10, // a 30-s bin needs this many moving seconds
-    progressivePct: 10, // continuous progressive: last third at least 10% faster (or slower) than the first
+    progressivePct: 10, // continuous progressive: last third at least 10% faster (or slower) than the first ...
+    warmupMin: 10, // ... after the first 10 minutes (at most a quarter of the run), on running seconds ...
+    monotoneTolPct: 3, // ... with the middle third between them (3% tolerance)
+    minSpeedCover: 0.5, // continuous runs with speed on fewer than half their seconds: structure unknown
     minSteadyMin: 20, // shorter continuous runs are "variable": too short to call steady
     shortMaxMin: 2, // interval rep length: short < 2 min, long > 8 min, medium between
     longMinMin: 8,
@@ -268,6 +272,7 @@ export const defaultConfig = {
       smoothBins: 3, // plan: 5; 5 bins (1.25 km/h) erased a real walking peak at 4.1 km/h next to a 5.9 km/h jog
       minPeakShare: 0.03, // share of seconds within the peak's smoothing window
       walkPeakMaxKmh: 6.5,
+      walkDominantMaxKmh: 5.5, // the tallest peak counts as walking (walking dominates) only below this; above, it is a jog
       minPeakRatio: 1.25,
       minKmh: 4,
       maxSplitKmh: 8,

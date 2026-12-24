@@ -159,3 +159,24 @@ describe('walk/run split', () => {
     expect(v.confidence).toBe('default');
   });
 });
+
+describe('B3: tighter structure detection on real-looking runs', () => {
+  it('a steady run with a slow start and two short walk breaks is steady, not variable or progressive', () => {
+    const s = detect([[300, 8.0, 125], [600, 9, 135], [60, 4.0, 120], [900, 9, 137], [60, 4.0, 122], [960, 9.1, 139]]);
+    expect(s.family).toBe('steady');
+  });
+  it('a run with a fast middle is not progressive (the trend must be monotone)', () => {
+    const s = detect([[900, 9, 135], [900, 11.5, 150], [900, 10, 140]]);
+    expect(s.family).not.toBe('progressive');
+  });
+  it('a run that really speeds up is progressive', () => {
+    const s = detect([[600, 8.5, 130], [900, 9, 135], [900, 10, 142], [900, 11, 150]]);
+    expect(s.family).toBe('progressive');
+  });
+  it('sparse speed data gives an unknown structure, not "variable"', () => {
+    const { v, h } = build([[108 * 60, 6, 140]]);
+    const sparse = v.map((x, i) => (i % 300 < 10 ? x : NaN));
+    const st = detectStructure(series(sparse, h), workout(v.length), 4.4, easyBelow(190), c);
+    expect(st.family).toBe('unknown');
+  });
+});

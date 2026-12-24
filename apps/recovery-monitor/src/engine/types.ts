@@ -145,6 +145,8 @@ export interface Session {
   /** minutes of that main workout (the averaged-heart-rate threshold rules need it long enough) */
   mainMin: number;
   mainWorkoutId?: number;
+  /** run sessions of several run workouts: each run workout's own label (structure, intensity, minutes) */
+  partLabels?: Record<number, import('./taxonomy').SessionLabel>;
   runHrMax: number;
   fastMin: number;
   best60Kmh: number;

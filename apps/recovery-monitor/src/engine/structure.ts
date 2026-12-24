@@ -124,7 +124,7 @@ export function detectStructure(s: RunSeries, w: RawWorkout, splitKmh: number, w
   const base = { cv30: NaN, trendPct: NaN, splitKmh };
   // continuous statistics on the core of the run: leading and trailing walking (warm-up, cool-down) left out
   const continuousStats = (bouts: Bout[]) => {
-    if (!hasSpeed) return { cv30: NaN, trendPct: NaN };
+    if (!hasSpeed) return { cv30: NaN, trendPct: NaN, monotone: false };
     let a = 0, b = s.L;
     const firstWork = bouts.findIndex((x) => x.kind === 'work');
     const lastWork = bouts.length - 1 - [...bouts].reverse().findIndex((x) => x.kind === 'work');
@@ -132,29 +132,39 @@ export function detectStructure(s: RunSeries, w: RawWorkout, splitKmh: number, w
       a = bouts[firstWork].a;
       b = bouts[lastWork].b;
     }
+    // running seconds only (smoothed speed at or above the split, review B3): a walk break or a stop at a crossing
+    // inside a steady run must not make it look variable or progressive
+    const sm = s.smooth.length === s.L ? s.smooth : s.speed;
+    const floor = stopAt === undefined && Number.isFinite(splitKmh) ? splitKmh : stop; // rides (power): every moving second
+    const runningAt = (i: number) => s.speed[i] >= stop && (Number.isFinite(sm[i]) ? sm[i] : s.speed[i]) >= floor;
     const bins: number[] = [];
     for (let x = a; x < b; x += k.steadyBinSec) {
       let sum = 0, n = 0;
       for (let i = x; i < Math.min(b, x + k.steadyBinSec); i++)
-        if (s.speed[i] >= stop) {
+        if (runningAt(i)) {
           sum += s.speed[i];
           n++;
         }
       if (n >= k.steadyBinMinSec) bins.push(sum / n);
     }
     const cv30 = bins.length >= 4 ? sd(bins) / mean(bins) : NaN;
-    const third = Math.floor((b - a) / 3);
+    // the trend leaves out the first warmupMin minutes (most runs start slower), and must be monotone: the middle
+    // third lies between the first and the last (a fast middle is variable, not progressive)
+    const a2 = Math.min(b, a + Math.max(0, Math.min(k.warmupMin * 60, Math.floor((b - a) / 4))));
+    const third = Math.floor((b - a2) / 3);
     const m = (x: number, y: number) => {
       let sum = 0, n = 0;
       for (let i = x; i < y; i++)
-        if (s.speed[i] >= stop) {
+        if (runningAt(i)) {
           sum += s.speed[i];
           n++;
         }
       return n ? sum / n : NaN;
     };
-    const f = m(a, a + third), l = m(b - third, b);
-    return { cv30, trendPct: f > 0 && Number.isFinite(l) ? ((l - f) / f) * 100 : NaN };
+    const f = m(a2, a2 + third), mid = m(a2 + third, b - third), l = m(b - third, b);
+    const trendPct = f > 0 && Number.isFinite(l) ? ((l - f) / f) * 100 : NaN;
+    const monotone = Number.isFinite(mid) && (trendPct >= 0 ? mid >= f * (1 - k.monotoneTolPct / 100) && mid <= l * (1 + k.monotoneTolPct / 100) : mid <= f * (1 + k.monotoneTolPct / 100) && mid >= l * (1 - k.monotoneTolPct / 100));
+    return { cv30, trendPct, monotone };
   };
 
   let bouts: Bout[] | null = null;
@@ -246,11 +256,16 @@ export function detectStructure(s: RunSeries, w: RawWorkout, splitKmh: number, w
   // continuous
   const merged = mergeBouts(speedBouts, k.minBoutSec);
   const cs = continuousStats(merged);
-  let moving = 0;
-  for (let i = 0; i < s.L; i++) if (s.smooth[i] >= stop) moving++;
+  let moving = 0, covered = 0;
+  for (let i = 0; i < s.L; i++) {
+    if (s.smooth[i] >= stop) moving++;
+    if (Number.isFinite(s.speed[i])) covered++;
+  }
   let family: StructureFamily;
-  if (moving / 60 < k.minSteadyMin) family = 'variable';
-  else if (Math.abs(cs.trendPct) > k.progressivePct) family = 'progressive';
+  // too little speed data to tell (sparse samples, no route): unknown, not "variable" (review B3)
+  if (covered < k.minSpeedCover * s.L) family = 'unknown';
+  else if (moving / 60 < k.minSteadyMin) family = 'variable';
+  else if (Math.abs(cs.trendPct) > k.progressivePct && cs.monotone) family = 'progressive';
   else if (cs.cv30 <= k.steadyCv) family = 'steady';
   else family = 'variable';
   return { family, pattern: null, workMin: NaN, recMin: NaN, reps: merged.filter((x) => x.kind === 'work').length, bouts: merged.map((x) => ({ ...x, ...boutStats(s, x.a, x.b, stop) })), cv30: cs.cv30, trendPct: cs.trendPct, source: 'speed', splitKmh };

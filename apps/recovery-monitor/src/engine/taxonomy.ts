@@ -198,11 +198,15 @@ export function labelSessions(sessions: Session[], x: LabelContext): void {
     const sameFam = recent(same.filter((p) => p.label?.family === family));
     const pool = sameFam.length >= k.typicalMinSessions ? sameFam : recent(same).length >= k.typicalMinSessions ? recent(same) : same;
     const typMin = pool.length ? median(pool.map((p) => p.groupMin)) : NaN;
+    // "long" is against your typical session of the sport, whatever its structure: against the family, a 46-minute
+    // easy run was "long" for someone who runs 40–60 minutes but whose few progressive runs were 30 minutes (review B3)
+    const sportPool = recent(same).length >= k.typicalMinSessions ? recent(same) : same;
+    const typSport = sportPool.length ? median(sportPool.map((p) => p.groupMin)) : NaN;
     let duration: DurationClass = 'normal';
     if (s.group !== 'strength') {
       const minKm = s.group === 'run' ? k.longMinKm : k.longMinKmByGroup[s.group];
       const absMin = s.group === 'run' ? k.longAbsMin : k.longAbsMinByGroup[s.group];
-      const byTime = s.group !== 'walk' && Number.isFinite(typMin) && s.groupMin >= k.longRel * typMin && s.groupMin >= k.longMinMin;
+      const byTime = s.group !== 'walk' && Number.isFinite(typSport) && s.groupMin >= k.longRel * typSport && s.groupMin >= k.longMinMin;
       const byAbs = absMin !== undefined && s.groupMin >= absMin;
       const byDist = minKm !== undefined && s.crit.longByDist;
       s.crit.longByTime = byTime;
@@ -216,6 +220,16 @@ export function labelSessions(sessions: Session[], x: LabelContext): void {
     const label: SessionLabel = { sport: s.group, family, pattern, intensity, intensityBasis: basis, domainMin: dm, duration, typMin, text: '', ...(Number.isFinite(srpe) ? { srpe } : {}) };
     label.text = labelText(label);
     s.label = label;
+    // a run session of several run workouts (a warm-up, the main set, strides): each workout also gets its own label,
+    // from its own structure, heart rate or speed and minutes, so a 21-minute easy run–walk warm-up is not shown as the
+    // session's hard intervals (review B3)
+    if (s.group === 'run') {
+      const runParts = s.workoutIds.map((id, i) => ({ id, p: s.parts[i] })).filter((o) => groupOf(o.p.type) === 'run');
+      if (runParts.length > 1) {
+        s.partLabels = {};
+        for (const o of runParts) s.partLabels[o.id] = runPartLabel(s, o.id, o.p, family === 'race' && o.id === s.mainWorkoutId ? { family, pattern } : null, typMin, typSport, A, x);
+      } else delete s.partLabels;
+    }
     // the legacy class, from the label
     if (!(s.cls === 'nodata' && (intensity === 'unknown' || intensity === 'unrated'))) {
       const hard = intensity === 'hard';
@@ -227,6 +241,54 @@ export function labelSessions(sessions: Session[], x: LabelContext): void {
     }
     done.push(s);
   }
+}
+
+/** The label of one run workout inside a multi-workout run session. */
+function runPartLabel(s: Session, id: number, p: Session['parts'][number], race: { family: SessionLabel['family']; pattern: string | null } | null, typMin: number, typSport: number, A: Anchors, x: LabelContext): SessionLabel {
+  const c = x.c, k = c.classify, t = c.taxonomy;
+  const st = x.structures.get(id) ?? null;
+  const family: SessionLabel['family'] = race?.family ?? st?.family ?? 'unknown';
+  const pattern = race ? race.pattern : st?.pattern ?? null;
+  const dm = { easy: 0, moderate: 0, hard: 0 };
+  let basis: SessionLabel['intensityBasis'] = 'none';
+  let atLt = 0, nearLt = 0, csHard = 0;
+  const ce = A.easyCeiling.run.value, lt = A.lthr.run.value;
+  if (p.dense && p.hrHist?.length > 1) {
+    basis = 'hr';
+    for (let i = 1; i < p.hrHist.length; i++) {
+      const bpm = p.hrHist[0] + i - 1, m = p.hrHist[i] / 60;
+      dm[bpm < ce ? 'easy' : bpm < lt ? 'moderate' : 'hard'] += m;
+      if (bpm >= lt) atLt += m;
+      if (bpm >= k.hardNearLtFrac * lt) nearLt += m;
+    }
+  } else {
+    const rs = x.series.get(id);
+    if (rs && rs.speed.length === rs.L && Number.isFinite(A.cs.value)) {
+      basis = 'speed';
+      for (let i = 0; i < rs.L; i++) {
+        const v = rs.speed[i];
+        if (!Number.isFinite(v) || v < c.structure.split.stopKmh) continue;
+        const d = speedDomain(v, A, c)!;
+        dm[d] += 1 / 60;
+        if (d === 'hard') csHard += 1 / 60;
+      }
+    } else if (Number.isFinite(p.hrAvg)) {
+      basis = 'hr-average';
+      dm[p.hrAvg < ce ? 'easy' : p.hrAvg < lt ? 'moderate' : 'hard'] += p.min;
+    }
+  }
+  let intensity: Intensity;
+  if (atLt >= k.hardAtLtMin || nearLt >= k.hardNearLtMin || csHard >= k.hardAtLtMin) intensity = 'hard';
+  else if (basis === 'none') intensity = 'unknown';
+  else if (dm.moderate + dm.hard >= t.moderateMin || family === 'intervals' || family === 'race') intensity = 'moderate';
+  else intensity = 'easy';
+  let duration: DurationClass = 'normal';
+  if ((Number.isFinite(typSport) && p.min >= k.longRel * typSport && p.min >= k.longMinMin) || p.min >= k.longAbsMin) duration = 'long';
+  else if (Number.isFinite(typMin) && p.min <= t.shortRel * typMin) duration = 'short';
+  const label: SessionLabel = { sport: 'run', family, pattern, intensity, intensityBasis: basis, domainMin: dm, duration, typMin: typSport, text: '' };
+  label.text = labelText(label);
+  void s;
+  return label;
 }
 
 export { familyKey };

@@ -441,7 +441,8 @@ export function analyzePerformance(
       runWalk,
       structure: st,
       splitKmh: st.splitKmh,
-      ...(s.label ? { label: s.label } : {}),
+      // the workout's own label in a multi-workout session, else the session's
+      ...(s.partLabels?.[w.id] ? { label: s.partLabels[w.id] } : s.label ? { label: s.label } : {}),
       tempC: w.tempC,
       humidity: w.humidity,
       elevM: w.elevM,

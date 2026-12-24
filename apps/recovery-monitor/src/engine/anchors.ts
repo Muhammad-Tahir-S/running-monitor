@@ -45,11 +45,21 @@ export function splitFromSpeeds(speeds: ArrayLike<number>, c: Config, window = '
     if (sm[b] > left && sm[b] >= right && (sm[b] * Math.min(k.smoothBins, nb)) / total >= k.minPeakShare) peaks.push(b);
   }
   const byHeight = (a: number, b: number) => sm[b] - sm[a] || a - b;
-  // the walking peak is the highest peak below walkPeakMaxKmh that has a running peak clearly above it (a slow
-  // jogger's running peak can itself sit below walkPeakMaxKmh, so the highest low peak alone is not enough)
-  const runAbove = (w: number) => peaks.filter((b) => b > w && centre(b) >= k.minPeakRatio * centre(w)).sort(byHeight)[0];
-  const walkPeak = peaks.filter((b) => centre(b) < k.walkPeakMaxKmh && runAbove(b) !== undefined).sort(byHeight)[0];
-  const runPeak = walkPeak === undefined ? undefined : runAbove(walkPeak);
+  // In a run, running is the dominant gait: the tallest peak is the running speed and the walking peak is the tallest
+  // one clearly below it (and below walkPeakMaxKmh). A slow jogger who also does intervals has peaks at walking, jogging
+  // and interval speed; taking the tallest low peak as "walking" there made the jog walking (split 6.9 km/h for a
+  // 5.5 km/h jogger, review B3). When walking itself dominates (1:4 run–walks), the tallest peak is the walk and the
+  // running peak is the tallest one clearly above it.
+  const tallest = [...peaks].sort(byHeight)[0];
+  let walkPeak: number | undefined, runPeak: number | undefined;
+  if (tallest !== undefined) {
+    const below = peaks.filter((b) => b < tallest && centre(b) < k.walkPeakMaxKmh && k.minPeakRatio * centre(b) <= centre(tallest)).sort(byHeight)[0];
+    if (below !== undefined) [walkPeak, runPeak] = [below, tallest];
+    else if (centre(tallest) < k.walkDominantMaxKmh) {
+      const above = peaks.filter((b) => b > tallest && centre(b) >= k.minPeakRatio * centre(tallest)).sort(byHeight)[0];
+      if (above !== undefined) [walkPeak, runPeak] = [tallest, above];
+    }
+  }
   const conf = total >= k.highSec ? 'high' : 'medium';
   if (walkPeak !== undefined && runPeak !== undefined) {
     let lo = walkPeak;

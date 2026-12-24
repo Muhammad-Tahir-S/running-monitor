@@ -68,16 +68,16 @@ describe('comparison levels', () => {
   });
 });
 
-describe('duration against the same kind of session', async () => {
-  it('calls a long steady run long even when run–walks are usually longer', async () => {
+describe('duration against your usual runs (round 2: the sport, not the structure family)', async () => {
+  it('does not call a 50-minute steady run long when your run–walks are routinely 60 minutes', async () => {
     const a = await run({ speed: true, structures: ['steady', 'rw9:1'], easyLongDays: [150, 152, 157, 159], me, days: 170 });
-    const long = all(a).filter((s) => s.label?.family === 'steady' && s.groupMin >= 49 && s.groupMin < 51);
-    expect(long.length).toBeGreaterThan(0);
-    for (const s of long) {
-      expect(s.label!.duration).toBe('long');
-      // the same run against all runs (steady and the 60-minute run–walks) would not be long
-      expect(s.groupMin).toBeLessThan(c.classify.longRel * 60);
-    }
+    const fifty = all(a).filter((s) => s.label?.family === 'steady' && s.groupMin >= 49 && s.groupMin < 51);
+    expect(fifty.length).toBeGreaterThan(0);
+    for (const s of fifty) expect(s.label!.duration).not.toBe('long');
+  });
+  it('still calls a run of 75 minutes or more long', async () => {
+    const a = await run({ speed: true, structures: ['steady', 'rw9:1'], me, days: 120 });
+    for (const s of all(a).filter((x) => x.group === 'run' && x.label && x.groupMin >= c.classify.longAbsMin)) expect(s.label!.duration).toBe('long');
   });
 });
 

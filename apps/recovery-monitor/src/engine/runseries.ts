@@ -103,10 +103,16 @@ export function buildRunSeries(raw: RawData, workouts: RawWorkout[], hr: HrSampl
   for (const w of workouts) {
     if (w.type !== 'Running') continue;
     const t0 = w.t, t1 = w.t2, L = Math.max(0, Math.floor(t1 - t0));
-    const nSamples = lowerBound(sp.t, t1) - lowerBound(sp.t, t0);
+    const i0 = lowerBound(sp.t, t0), i1 = lowerBound(sp.t, t1);
+    const nSamples = i1 - i0;
+    // the watch's samples only when they are dense: some workouts carry one sample every ~5 minutes, which on the
+    // 1-second grid left a 108-minute run with 4 "moving" minutes (review B3); those use the GPS route instead
+    const gaps: number[] = [];
+    for (let i = i0 + 1; i < i1; i++) gaps.push(sp.t[i] - sp.t[i - 1]);
+    const dense = gaps.length > 0 && median(gaps) <= p.maxSpeedSampleGapSec;
     let speed: Float64Array = new Float64Array(0);
     let speedSource: RunSeries['speedSource'] = 'none';
-    if (nSamples >= p.minSpeedSamples) {
+    if (nSamples >= p.minSpeedSamples && (dense || !gps.has(w.id))) {
       speed = grid(sp.t, sp.v, t0, t1, okSpeed, p.gridGapSec);
       speedSource = 'samples';
     } else if (gps.has(w.id)) {
