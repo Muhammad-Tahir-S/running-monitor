@@ -29,11 +29,9 @@ function Row({ label, v, show, extra }: { label: string; v: PersonalValue<unknow
   return (
     <div className="srow">
       <span className="srow-main">
-        <span className="rowline">
-          <span>
-            {label}: <b>{show}</b>
-          </span>
-          {/* where it came from, behind a tip (round 5: value · confidence on the row) */}
+        {/* the value never breaks inside, and the tip follows it in the same line flow (round 6) */}
+        <span className="prow">
+          {label}: <b className="nowrap">{show}</b>
           {v.detail && (
             <InfoTip title={label}>
               {v.detail}
@@ -53,6 +51,13 @@ function Row({ label, v, show, extra }: { label: string; v: PersonalValue<unknow
   );
 }
 
+/** "Easy pace, run–walk 4:1 · run bouts" from 'run-walk 4:1:run' (round 6: the pattern's own colon is not the bout). */
+export function easyLabel(k: string): string {
+  const m = /^(.*):(run|walk)$/.exec(k);
+  const fam = m ? m[1] : k;
+  return `Easy pace, ${familyName(fam).toLowerCase()}${m ? ` · ${m[2]} bouts` : ''}`;
+}
+
 const bpm = (v: PersonalValue) => (Number.isFinite(v.value) ? `${Math.round(v.value)} bpm` : '—');
 
 export function ProfileCard({ a, today, correct = <CorrectProfile /> }: { a: Analysis; today: string; correct?: ReactNode }) {
@@ -62,7 +67,7 @@ export function ProfileCard({ a, today, correct = <CorrectProfile /> }: { a: Ana
   return (
     <>
       <section className="card flush">
-        <Row label="Age" v={A.age} show={Number.isFinite(A.age.value) ? `${A.age.value}` : '—'} extra={correct} />
+        <Row label="Age" v={A.age} show={Number.isFinite(A.age.value) ? `${A.age.value}` : '—'} />
         <Row label="Sex" v={A.sex} show={A.sex.value === 'unknown' ? 'not set' : A.sex.value} extra={correct} />
         <Row label="Max heart rate" v={A.hrMax} show={bpm(A.hrMax)} />
         <Row label="Resting heart rate" v={A.hrRest} show={bpm(A.hrRest)} />
@@ -72,10 +77,9 @@ export function ProfileCard({ a, today, correct = <CorrectProfile /> }: { a: Ana
         <Row label="Critical speed" v={A.cs} show={Number.isFinite(A.cs.value) ? `${paceOf(A.cs.value)} (${fixed(A.cs.value, 1)} km/h)` : '—'} />
         <Row label="Threshold power (cycling)" v={A.ftp} show={Number.isFinite(A.ftp.value) ? `${Math.round(A.ftp.value)} W` : '—'} />
         {easy.map(([k, v]) => {
-          const [fam, part] = k.split(':');
-          return <Row key={k} label={`Easy ${part ? `${part} ` : ''}pace, ${familyName(fam).toLowerCase()}`} v={v} show={`${paceOf(v.value)} (${fixed(v.value, 1)} km/h)`} />;
+          return <Row key={k} label={easyLabel(k)} v={v} show={`${paceOf(v.value)} (${fixed(v.value, 1)} km/h)`} />;
         })}
-        <Row label="Walk/run split" v={A.walkRunSplit} show={`${fixed(A.walkRunSplit.value, 1)} km/h`} />
+        <Row label="Walk/run speed" v={A.walkRunSplit} show={`${fixed(A.walkRunSplit.value, 1)} km/h`} />
       </section>
       {a.anchors.changes.length > 0 && (
         <section className="card">
@@ -108,7 +112,7 @@ export function CorrectProfile() {
     return (
       <span className="foot">
         <button className="textbtn" onClick={() => setOpen(true)}>
-          Not right? Correct it
+          Correct age or sex
         </button>
         {hasProfile(api.inputs) && ' · corrected here, applies at the next update'}
       </span>

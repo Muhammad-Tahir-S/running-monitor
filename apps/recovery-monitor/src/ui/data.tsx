@@ -44,7 +44,8 @@ export function YourData(props: {
   const au = a.audit as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
   const totals = Object.entries(au.recordTotals as Record<string, number>).sort((x, y) => y[1] - x[1]);
   const asOf = a.generatedFor.asOf;
-  const notes = a.conclusions.filter((c) => c.id === 'hr-mode' || c.id === 'dupes');
+  // round 6 nit: the "Workout HR" row already says when per-second heart rate starts
+  const notes = a.conclusions.filter((c) => c.id === 'dupes');
   return (
     <div className="stack settings">
       <section className="card flush">
@@ -181,20 +182,24 @@ export function YourData(props: {
           <dd>{au.homeTimezone}</dd>
           <dt>Workouts</dt>
           <dd>
-            {au.workouts.total} · {au.workouts.duplicatesRemoved} duplicates removed · {au.routes.parsed} routes
+            {[String(au.workouts.total), au.workouts.duplicatesRemoved > 0 && `${au.workouts.duplicatesRemoved} duplicates removed`, au.routes.parsed > 0 && `${au.routes.parsed} routes`].filter(Boolean).join(' · ')}
           </dd>
           <dt>Workout HR</dt>
           <dd>per second from {fmtMonth(au.denseHrSince + '-01', true)}</dd>
-          <dt>Left out</dt>
-          <dd>
-            {plural(au.sessions.beforeSpan, 'session')} before the first night · {plural(au.excludedDays, 'day')} (travel {au.travelDays.length}, illness {au.illnessNights.length})
-          </dd>
+          {(au.sessions.beforeSpan > 0 || au.excludedDays > 0) && (
+            <>
+              <dt>Left out</dt>
+              <dd>
+                {/* round 6 nit: zeros hidden */}
+                {[au.sessions.beforeSpan > 0 && `${plural(au.sessions.beforeSpan, 'session')} before the first night`, au.excludedDays > 0 && `${plural(au.excludedDays, 'day')} (${[au.travelDays.length && `travel ${au.travelDays.length}`, au.illnessNights.length && `illness ${au.illnessNights.length}`].filter(Boolean).join(', ')})`].filter(Boolean).join(' · ').replace(' ()', '')}
+              </dd>
+            </>
+          )}
           {a.walkingHr && (
             <>
               <dt>Walking HR</dt>
               <dd>
                 {a.walkingHr.source === 'samples' ? 'your walking minutes' : "Apple's daily average"} · {plural(a.walkingHr.sampleDays, 'day')}
-                {a.walkingHr.source === 'samples' && a.walkingHr.cadenceSlope !== undefined && ` · at ${a.walkingHr.refSpm} spm`}
                 <InfoTip title="Walking HR">
                   {a.walkingHr.backgroundMinutes !== undefined && `${a.walkingHr.backgroundMinutes} min outside workouts and ${a.walkingHr.workoutMinutes} in walks used; `}
                   {`${a.walkingHr.excludedMinutes} min within ${a.walkingHr.excludeH} h after a session left out`}
@@ -206,9 +211,10 @@ export function YourData(props: {
           )}
           {a.cadenceSplit && (
             <>
-              <dt>Walk/run split</dt>
+              <dt>Walk/run cadence</dt>
               <dd>
                 {Math.round(a.cadenceSplit.value)} spm {a.cadenceSplit.source === 'yours' ? '(yours)' : '(default)'}
+                <InfoTip title="Walk/run cadence">Each run uses the split learned from the runs before it; the first runs use their own cadence.</InfoTip>
               </dd>
             </>
           )}

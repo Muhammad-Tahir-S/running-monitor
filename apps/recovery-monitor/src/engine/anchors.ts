@@ -487,7 +487,8 @@ export function buildAnchors(inp: AnchorInputs, finalStructures: (at: (day: numb
       }
       if (xs.length < k.easyMinSessions) continue;
       const v = median(xs.map((u) => u.kmh));
-      const [fam, part] = key.includes(':') ? key.split(':') : [key, ''];
+      const mm = /^(.*):(run|walk)$/.exec(key);
+      const [fam, part] = mm ? [mm[1], mm[2]] : [key, ''];
       A.easySpeed[key] = pv(v, 'easy-runs', `median of ${xs.length} ${fam} runs${part ? ` (${part} bouts)` : ''} below your easy ceiling`, winText(days, E), xs.length, xs.length >= 2 * k.easyMinSessions && days === k.easyDays ? 'high' : 'medium');
     }
   });

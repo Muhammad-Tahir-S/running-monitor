@@ -227,8 +227,8 @@ function KeyFindings({ a, evals, go }: { a: Analysis; evals: MarkerEval[]; go: G
                   <td>
                     <button type="button" className="rowbtn" onClick={() => go({ section: 'recovery', sub: 'markers', id: m.id })}>
                       {compactLabel(m.label)}
+                      {m.tier !== 'dependable' && <span className="muted foot kf-tier">supporting</span>}
                     </button>
-                    {m.tier !== 'dependable' && <span className="muted foot kf-tier">supporting</span>}
                   </td>
                   <td className="num">{v(m, m.hardK1)}</td>
                   <td className="num">{v(m, m.hardK2)}</td>
@@ -237,7 +237,7 @@ function KeyFindings({ a, evals, go }: { a: Analysis; evals: MarkerEval[]; go: G
               ))}
             </tbody>
           </table>
-          <p className="foot pad">1st, 2nd: the night after ({list.some((m) => markerById(m.id).kind === 'daily') ? 'the day, for walking HR' : 'and the next'}). Tap a marker for its chart.</p>
+          <p className="foot pad">1st, 2nd: nights 1 and 2 after{list.some((m) => markerById(m.id).kind === 'daily') ? ' (walking HR: days 0 and 1)' : ''}. Tap a marker for its chart.</p>
         </>
       ) : (
         <p className="foot pad">No marker is dependable yet. More hard sessions with watch data will help.</p>

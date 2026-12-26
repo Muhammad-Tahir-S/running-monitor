@@ -704,11 +704,12 @@ main {
   display: grid;
   grid-auto-columns: 1fr;
   grid-auto-flow: column;
-  height: 44px; /* touch target (round 5) */
+  min-height: 45px; /* the buttons are 44 px; the 1 px rule sits below them (round 6) */
   border-bottom: 1px solid var(--rule);
 }
 .seg button {
   position: relative;
+  min-height: 44px;
   border: 0;
   background: none;
   font: 500 14px/20px var(--font);
@@ -2550,8 +2551,10 @@ pre.code {
   list-style: none;
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  /* a 44 px target around a 28 px footprint (round 6): the box is 44 px, the 8 px around the icon overlap the line */
+  width: 44px;
+  height: 44px;
+  margin: -8px;
   border-radius: 50%;
   color: var(--text-2);
   cursor: pointer;
@@ -2559,16 +2562,12 @@ pre.code {
 .infotip > summary::-webkit-details-marker {
   display: none;
 }
-.infotip > summary::after {
-  content: '';
-  position: absolute;
-  inset: -8px;
-}
+
 .infotip-body {
   position: absolute;
   z-index: 40;
   left: -8px;
-  top: 32px;
+  top: 32px; /* below the 28 px footprint */
   width: min(300px, 80vw);
   display: grid;
   gap: 6px;
@@ -2789,8 +2788,10 @@ pre.code {
   display: none;
 }
 .statgrid .infotip > summary {
-  width: 18px;
-  height: 18px;
+  /* an 18 px footprint, a 44 px target (round 6) */
+  width: 44px;
+  height: 44px;
+  margin: -13px;
   vertical-align: -3px;
 }
 
@@ -3351,7 +3352,7 @@ table.data tr.on td {
   gap: 8px;
   min-width: 0;
   max-width: 100%;
-  min-height: 40px;
+  min-height: 44px; /* touch target (round 6) */
   padding: 0 10px 0 12px;
   border: 1px solid var(--line-2);
   border-radius: var(--r-ctl);
@@ -3545,7 +3546,12 @@ table.data.kf-table th:last-child {
 }
 table.kf-table th:nth-child(2),
 table.kf-table th:nth-child(3) {
-  width: 46px;
+  width: 54px;
+}
+/* round 6 nit: 8 px or more between number columns, so "+0.76 +0.06" does not read as a sum */
+table.data.kf-table td:nth-child(n + 2),
+table.data.kf-table th:nth-child(n + 2) {
+  padding-left: 8px;
 }
 table.kf-table th:nth-child(4) {
   width: 76px;
@@ -3560,10 +3566,16 @@ table.kf-table td:first-child {
 table.kf-table .rowbtn {
   min-height: 44px;
 }
+/* "supporting" is the second line inside the marker's 44 px button (round 6: no negative margin over the target) */
+table.kf-table .rowbtn {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+}
 .kf-tier {
   display: block;
-  margin-top: -10px;
-  padding-bottom: 6px;
+  font-weight: 400;
+  line-height: 1.2;
 }
 /* Records: a faster window with unverified seconds, under its distance's confirmed record (round 5, I7) */
 table.data tr.unconf-row td {
@@ -3609,4 +3621,15 @@ dl.kvl dd .infotip {
 ul.list.supports {
   list-style: none;
   padding-left: 0;
+}
+
+/* Profile rows (round 6): the value never breaks inside; the tip follows it in the line */
+.prow {
+  line-height: 22px;
+}
+.prow .infotip {
+  margin-left: 6px;
+}
+.nowrap {
+  white-space: nowrap;
 }
