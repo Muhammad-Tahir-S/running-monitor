@@ -31,13 +31,16 @@ function Row({ label, v, show, extra }: { label: string; v: PersonalValue<unknow
       <span className="srow-main">
         {/* the value never breaks inside, and the tip follows it in the same line flow (round 6) */}
         <span className="prow">
-          {label}: <b className="nowrap">{show}</b>
-          {v.detail && (
-            <InfoTip title={label}>
-              {v.detail}
-              {v.window && v.window !== 'profile' ? ` (${v.window})` : ''}
-            </InfoTip>
-          )}
+          {label}:{' '}
+          <span className="nowrap">
+            <b>{show}</b>
+            {v.detail && (
+              <InfoTip title={label}>
+                {v.detail}
+                {v.window && v.window !== 'profile' ? ` (${v.window})` : ''}
+              </InfoTip>
+            )}
+          </span>
         </span>
         {(v.flags ?? []).map((f) => (
           <span key={f} className="foot warn-text">

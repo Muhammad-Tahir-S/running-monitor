@@ -52,7 +52,7 @@ describe('round 6 nits', async () => {
     expect(html.match(/class="corr"/g)?.length).toBe(1);
     expect(text(html)).toMatch(/Walk\/run speed/);
     expect(text(html)).not.toMatch(/Easy 1 pace/);
-    expect(html).toMatch(/<b class="nowrap">/);
+    expect(html).toMatch(/<span class="nowrap"><b>[^<]+<\/b><details class="infotip/); // the tip never wraps away from its value
     expect(easyLabel('run-walk 4:1:run')).toBe('Easy pace, run–walk 4:1 · run bouts');
     expect(easyLabel('run-walk 4:1:walk')).toBe('Easy pace, run–walk 4:1 · walk bouts');
     expect(easyLabel('steady')).toBe('Easy pace, steady');
@@ -63,6 +63,16 @@ describe('round 6 nits', async () => {
     expect(rule('.seg button')).toMatch(/min-height: 44px/);
     expect(rule('.sel-trigger')).toMatch(/min-height: 44px/);
     expect(rule('.infotip > summary')).toMatch(/width: 44px;\s*height: 44px/);
+    // found in the round 6 visual check: the freshness pill, small buttons, Why, Dismiss, filter chips, the Method index
+    expect(rule('.fresh')).toMatch(/height: 44px/);
+    expect(rule('.btn.small')).toMatch(/min-height: 44px/);
+    expect(rule('.gaprows .disc > summary')).toMatch(/min-height: 44px/);
+    expect(rule('.callout .textbtn')).toMatch(/min-height: 44px/);
+    expect(rule('.toc a')).toMatch(/height: 44px/);
+    expect(rule('.textbtn')).toMatch(/min-width: 44px/);
+    // segments never narrower than their label (the automatic minimum is kept), and at least 44 px wide
+    expect(rule('.seg')).toMatch(/grid-auto-columns: minmax\(max-content, 1fr\)/);
+    expect(rule('.seg button')).toMatch(/min-width: 44px/);
   });
   it('a card title and its tip stay on one line ("Every metric")', () => {
     const css = readFileSync(resolve(__dirname, '../src/styles.css'), 'utf8');
