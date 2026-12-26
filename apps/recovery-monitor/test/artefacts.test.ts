@@ -80,11 +80,11 @@ function powerOf(runs: RunSeries[]): { t: Float64Array; v: Float64Array } {
   for (const r of [...runs].sort((a, b) => a.t0 - b.t0)) for (let i = 0; i < r.L; i++) if (Number.isFinite(r.power[i])) (t.push(r.t0 + i), v.push(r.power[i]));
   return { t: Float64Array.from(t), v: Float64Array.from(v) };
 }
-const clean = (runs: RunSeries[], days: number[]) => {
+const clean = (runs: RunSeries[], days: number[], gps: Map<number, unknown> = new Map()) => {
   const series = new Map(runs.map((r) => [r.workoutId, r]));
   const rd = new Map(runs.map((r, i) => [r.workoutId, days[i]]));
   const pw = powerOf(runs);
-  return cleanEffortSeries(series, rd, new Float64Array(0), new Float64Array(0), new Map(), c, pw.t, pw.v);
+  return cleanEffortSeries(series, rd, new Float64Array(0), new Float64Array(0), gps as never, c, pw.t, pw.v);
 };
 const easy = () => Array.from({ length: 2400 }, (_, i) => 9.5 + 0.5 * Math.sin(i / 60));
 const reps = (kmh: number, sec: number, n: number, recKmh = 9, recSec = 120) => {
@@ -268,9 +268,42 @@ describe('round 5 I7: a faster unverified effort is never hidden for good', () =
     const n = c.performance.artefact.repeatRuns;
     const burst = () => [...easy().slice(0, 600), ...Array(60).fill(28), ...easy().slice(0, 600)];
     const runs = Array.from({ length: n + 2 }, (_, i) => mkRun(i + 1, i * 86400, i < n ? burst() : burst()));
-    clean(runs, runs.map((_, i) => 100 + i));
+    // round 6, M4: each burst on a different route (1 km apart)
+    clean(runs, runs.map((_, i) => 100 + i), routes(runs, (i) => 0.01 * i));
     expect(runs[n - 1].artefacts!.priorKmh).toBeLessThan(28); // only n − 1 runs before it
     expect(runs[n].artefacts!.priorKmh).toBeGreaterThan(28); // n runs reached it: confirmed by repetition
     expect(runs[n].artefacts!.unverifiedSec).toBe(0);
+  });
+});
+
+/** A straight route per run (north from latitude 51 + offset(i), 2.8 m/s), as a GPS map for cleanEffortSeries. */
+function routes(runs: RunSeries[], offset: (i: number) => number) {
+  return new Map(
+    runs.map((r, i) => {
+      const t = Float64Array.from({ length: r.L }, (_, s) => r.t0 + s);
+      const lat = Float64Array.from({ length: r.L }, (_, s) => 51 + offset(i) + (s * 2.8) / 111320);
+      return [r.workoutId, { workoutId: r.workoutId, t0: r.t0, speed: new Float64Array(0), distKm: 0, route: { t, lat, lon: new Float64Array(r.L).fill(0) } }] as const;
+    }),
+  );
+}
+
+describe('round 6 M4: repetition confirms a speed only when the runs agree and were in different places', () => {
+  const n = c.performance.artefact.repeatRuns;
+  const burst = (kmh: number) => [...easy().slice(0, 600), ...Array(60).fill(kmh), ...easy().slice(0, 600)];
+  it('a spike that recurs at the same spot of the same route does not raise the prior', () => {
+    const runs = Array.from({ length: n + 2 }, (_, i) => mkRun(i + 1, i * 86400, burst(28)));
+    clean(runs, runs.map((_, i) => 100 + i), routes(runs, () => 0));
+    expect(runs[n].artefacts!.priorKmh).toBeLessThan(28);
+    expect(runs[n + 1].artefacts!.unverifiedSec).toBeGreaterThan(0);
+  });
+  it('runs without a route cannot confirm one another', () => {
+    const runs = Array.from({ length: n + 2 }, (_, i) => mkRun(i + 1, i * 86400, burst(28)));
+    clean(runs, runs.map((_, i) => 100 + i));
+    expect(runs[n].artefacts!.priorKmh).toBeLessThan(28);
+  });
+  it('speeds that do not agree (35, 30, 28 km/h) do not confirm the lowest of them', () => {
+    const runs = [35, 30, 28, 9.5, 9.5].map((v, i) => mkRun(i + 1, i * 86400, v > 10 ? burst(v) : easy()));
+    clean(runs, runs.map((_, i) => 100 + i), routes(runs, (i) => 0.01 * i));
+    expect(runs[n].artefacts!.priorKmh).toBeLessThan(28);
   });
 });

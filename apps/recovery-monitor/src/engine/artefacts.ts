@@ -26,6 +26,7 @@ import type { Config } from './config';
 import type { RunSeries } from './runseries';
 import { bestWindowAt } from './runseries';
 import { lowerBound, type RunGps } from './sessions';
+import { haversine } from './parse/gpx';
 import { median } from './stats';
 
 export type ArtefactReason = 'gps' | 'power' | 'cadence' | 'hr' | 'uncorroborated' | 'powerSpike';
@@ -326,6 +327,30 @@ export function fastestWindow(speed: Float64Array, meters: number, floorKmh: num
   return best;
 }
 
+/** Where a run was at epoch second t: the nearest route point within 30 s, else null (round 6, M4). */
+export function whereAt(g: RunGps | undefined, t: number): [number, number] | null {
+  const r = g?.route;
+  if (!r || !r.t.length) return null;
+  const i = lowerBound(r.t, t);
+  const j = [i - 1, i].filter((x) => x >= 0 && x < r.t.length).sort((a, b) => Math.abs(r.t[a] - t) - Math.abs(r.t[b] - t))[0];
+  return j !== undefined && Math.abs(r.t[j] - t) <= 30 && Number.isFinite(r.lat[j]) && Number.isFinite(r.lon[j]) ? [r.lat[j], r.lon[j]] : null;
+}
+
+/**
+ * The speed confirmed by repetition (round 5, I7; round 6, M4): the highest set of `n` runs (one per day) whose bursts
+ * have a position, are pairwise at least `apartM` apart, and agree (the set's lowest ≥ `agree` × its highest); the
+ * set's lowest speed, else NaN. Exported for tests.
+ */
+export function repeatedSpeed(xs: { kmh: number; at: [number, number] | null }[], n: number, agree: number, apartM: number): number {
+  const s = xs.filter((x) => x.at).sort((a, b) => b.kmh - a.kmh);
+  for (let i = 0; i + n <= s.length; i++) {
+    const pick = [s[i]];
+    for (let j = i + 1; j < s.length && pick.length < n; j++) if (pick.every((p) => haversine(p.at![0], p.at![1], s[j].at![0], s[j].at![1]) >= apartM)) pick.push(s[j]);
+    if (pick.length === n && pick[n - 1].kmh >= agree * pick[0].kmh) return pick[n - 1].kmh;
+  }
+  return NaN;
+}
+
 /**
  * Cleans every run's speed and power for efforts, in date order, so each run's soft prior comes only from runs before
  * it (and from what was kept in them, so it rises when you get faster). Sets `rs.effortSpeed`, `rs.effortPower`,
@@ -344,7 +369,7 @@ export function cleanEffortSeries(
   const k = c.performance.artefact, p = c.performance;
   const ids = [...series.keys()].filter((id) => series.get(id)!.speed.length === series.get(id)!.L).sort((x, y) => runDays.get(x)! - runDays.get(y)! || series.get(x)!.t0 - series.get(y)!.t0 || x - y);
   const bests: { day: number; kmh: number }[] = []; // best kept priorWindowSec speed of earlier runs
-  const unverifiedBests: { day: number; kmh: number }[] = []; // best priorWindowSec speed holding unverified seconds
+  const unverifiedBests: { day: number; kmh: number; at: [number, number] | null }[] = []; // best priorWindowSec speed holding unverified seconds, and where
   const ratios: { day: number; w: number }[] = []; // watts per km/h of earlier runs
   const sum: ArtefactSummary = { runs: 0, seconds: 0, reasons: zeroReasons(), corroboratedSec: 0, unverifiedSec: 0 };
   const rank = (xs: number[], r: number) => [...xs].sort((a, b) => b - a)[Math.min(r, xs.length) - 1];
@@ -355,9 +380,11 @@ export function cleanEffortSeries(
     // round 5, I7: unverified bursts never raise the prior one by one, but a speed reached in repeatRuns separate
     // earlier runs (on different days, within repeatDays) counts as confirmed by repetition: the repeatRuns-th best of
     // those runs' unverified 10-s speeds joins the earlier bests, once for each of those runs
-    const perDay = new Map<number, number>();
-    for (const e of unverifiedBests) if (e.day < day && e.day >= day - k.repeatDays) perDay.set(e.day, Math.max(perDay.get(e.day) ?? 0, e.kmh));
-    const repeated = perDay.size >= k.repeatRuns ? rank([...perDay.values()], k.repeatRuns) : NaN;
+    // round 6, M4: those runs' speeds must agree (the lowest ≥ repeatAgree × the highest) and their bursts must be at
+    // least repeatMinApartM apart, so a spike that recurs at one spot of one route does not confirm itself
+    const perDay = new Map<number, { kmh: number; at: [number, number] | null }>();
+    for (const e of unverifiedBests) if (e.day < day && e.day >= day - k.repeatDays && !(e.kmh <= (perDay.get(e.day)?.kmh ?? -Infinity))) perDay.set(e.day, e);
+    const repeated = repeatedSpeed([...perDay.values()], k.repeatRuns, k.repeatAgree, k.repeatMinApartM);
     const pool = [...earlier.map((e) => e.kmh), ...(Number.isFinite(repeated) ? Array<number>(k.repeatRuns).fill(repeated) : [])];
     const personal = new Set(earlier.map((e) => e.day)).size >= k.priorMinRuns ? k.priorMult * rank(pool, k.priorRank) : NaN;
     const priorKmh = Math.min(p.maxKmh, Math.max(k.priorFloorKmh, Number.isFinite(personal) ? personal : -Infinity));
@@ -399,8 +426,8 @@ export function cleanEffortSeries(
     // (verified seconds only: an unconfirmed burst must not raise the next runs' prior; round 4, M7)
     const best = bestWindowAt(Float64Array.from(effortSpeed, (x, i) => (check[i] === CHECK_UNVERIFIED ? NaN : x)), k.priorWindowSec, false).value;
     if (Number.isFinite(best)) bests.push({ day, kmh: best });
-    const bestAny = bestWindowAt(effortSpeed, k.priorWindowSec, false).value;
-    if (Number.isFinite(bestAny) && !(bestAny <= best)) unverifiedBests.push({ day, kmh: bestAny });
+    const bw = bestWindowAt(effortSpeed, k.priorWindowSec, false), bestAny = bw.value;
+    if (Number.isFinite(bestAny) && !(bestAny <= best)) unverifiedBests.push({ day, kmh: bestAny, at: whereAt(gps.get(id), rs.t0 + bw.start + k.priorWindowSec / 2) });
   }
   return sum;
 }

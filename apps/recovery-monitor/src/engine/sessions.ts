@@ -53,6 +53,8 @@ export interface RunGps {
   t0: number;
   speed: Float64Array; // smoothed m/s per second
   distKm: number;
+  /** the route's own points (epoch s, degrees), for where something happened (round 6, M4) */
+  route?: { t: Float64Array; lat: Float64Array; lon: Float64Array };
 }
 
 function smooth5(v: Float64Array): Float64Array {
@@ -76,7 +78,7 @@ export function runGps(raw: RawData, workouts: RawWorkout[]): Map<number, RunGps
     const r = raw.routes[w.route];
     if (!r || r.t.length < 10) continue;
     const ps = perSecondSpeed(r);
-    out.set(w.id, { workoutId: w.id, t0: ps.t0, speed: smooth5(ps.v), distKm: ps.distM / 1000 });
+    out.set(w.id, { workoutId: w.id, t0: ps.t0, speed: smooth5(ps.v), distKm: ps.distM / 1000, route: { t: r.t, lat: r.lat, lon: r.lon } });
   }
   return out;
 }

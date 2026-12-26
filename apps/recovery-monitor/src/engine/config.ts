@@ -303,6 +303,11 @@ export const defaultConfig = {
       // towards the prior (the repeatRuns-th best of them): repeated, consistent efforts are not glitches
       repeatRuns: 3,
       repeatDays: 180,
+      // ... only when they agree (the lowest at least repeatAgree × the highest of them) and happened at least
+      // repeatMinApartM apart (GPS position of each burst), so a glitch that recurs at one spot of one route does not
+      // count; runs without a route cannot confirm one another (round 6, M4)
+      repeatAgree: 0.9,
+      repeatMinApartM: 200,
       contextSec: 30, // a burst: at least 1.5 × and 6 km/h above the median speed within ±30 s
       burstRatio: 1.5,
       burstMinDiffKmh: 6,
