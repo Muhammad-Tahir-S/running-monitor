@@ -64,4 +64,10 @@ describe('round 6 nits', async () => {
     expect(rule('.sel-trigger')).toMatch(/min-height: 44px/);
     expect(rule('.infotip > summary')).toMatch(/width: 44px;\s*height: 44px/);
   });
+  it('a card title and its tip stay on one line ("Every metric")', () => {
+    const css = readFileSync(resolve(__dirname, '../src/styles.css'), 'utf8');
+    const i = css.indexOf('.card-head.rowline {');
+    expect(i).toBeGreaterThan(css.indexOf('.card-head {'));
+    expect(css.slice(i, css.indexOf('}', i))).toMatch(/display: flex/);
+  });
 });

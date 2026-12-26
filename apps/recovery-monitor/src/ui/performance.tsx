@@ -536,7 +536,7 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
           <div className="card-head pad rowline">
             <h3>Every metric</h3>
             <InfoTip title="Better than">
-              The share of runs like it that this run beats: faster, more efficient, steadier. Heart rate, cadence and stride have no better or worse here (the others ran at other paces), so they show the share they are higher than (↑) and sort last.
+              The share of runs like it that this run beats: faster, more efficient, steadier. Heart rate, cadence and stride have no better or worse here (the others ran at other paces), so they show the share they are higher than, and sort last.
             </InfoTip>
           </div>
           <div className="table-wrap">

@@ -437,6 +437,11 @@ main {
 .card-head.pad {
   padding: 16px 16px 4px;
 }
+/* a title with its tip on one line (round 6: "Every metric" put the tip under the title) */
+.card-head.rowline {
+  display: flex;
+  align-items: center;
+}
 .card-head h3 {
   font: 600 15px/20px var(--font);
   letter-spacing: -0.005em;
