@@ -44,6 +44,9 @@ export function upgradeAnalysis(a: Analysis): UpgradedAnalysis {
   // differently, so the analysis keeps the legacy banner until the export is analysed again
   // schema 5 → 6 (engine 0.13): no change of shape; recovery days, walking heart rate and effort evidence were
   // computed differently, so the analysis keeps the legacy banner until the export is analysed again
+  // schema 7 → 8 (engine 0.15): no change of shape (the new recovery source 'pre-break' and 'blend' only appear in
+  // new analyses); walking heart rate and the recovery margin were computed differently, so the analysis keeps the
+  // legacy banner until the export is analysed again
   // engine < 0.8: no session load; the screens fall back to TRIMP
   if (out.sessions?.some((x) => !x.load)) out.sessions = out.sessions.map((x) => (x.load ? x : ({ ...x, load: { trimp: x.trimp, srpe: NaN, effortUsed: NaN, effortAssumed: false, factor: { value: NaN, source: 'none', detail: '', window: '', n: 0, confidence: 'default' }, load: x.trimp, basis: 'trimp' } } as typeof x)));
   return out;

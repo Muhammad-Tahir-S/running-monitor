@@ -12,7 +12,8 @@
 //  - like for like (round 5, I4): each minute's heart rate is moved to a reference cadence (refSpm) with your own
 //    within-walk heart-rate-per-step slope, and to the whole day's level with your own offset for its hours of the
 //    day, both learned only from earlier days (point in time), so an evening walk after a session is compared with
-//    your usual evening walks at the same cadence;
+//    your usual evening walks at the same cadence; the hour offsets come only from days clear of load (no session that
+//    day or in the hourCleanH hours before; round 6, C1), so a post-session rise is never learned as an hour's level;
 //  - weighting: each walking minute counts once, whatever the sampling rate: a stretch of consecutive minutes of the
 //    same kind (background or walking workout) gets the median of its samples, weighted by its minutes; the day's
 //    value is the weighted median;
@@ -59,6 +60,8 @@ export interface WalkingMinute {
   inWorkout: boolean;
   /** the last load session ended on this minute's local day (7+ hours earlier) */
   postSameDay: boolean;
+  /** hours since the last load session ended (Infinity when none has) */
+  sinceLoadH: number;
 }
 
 /** A walking workout that is a measurement: a walk, not a hike, not longer than walkLoadMinMin. */
@@ -81,7 +84,7 @@ export function exclusionWorkouts(sessions: { day: number; group: string; workou
   return out;
 }
 
-export function walkingMinutes(raw: RawData, workouts: RawWorkout[], c: Config, isLoad: (w: RawWorkout) => boolean = (w) => isLoadWorkout(w, c)): { minutes: WalkingMinute[]; excludedMinutes: number; insideMinutes: number } {
+export function walkingMinutes(raw: RawData, workouts: RawWorkout[], c: Config, isLoad: (w: RawWorkout) => boolean = (w) => isLoadWorkout(w, c)): { minutes: WalkingMinute[]; excludedMinutes: number; insideMinutes: number; loadDays: Set<number> } {
   const k = c.walkingHr;
   const st = watchSteps(raw, k.stepMaxSpanSec);
   // steps and covered seconds per minute (epoch minute)
@@ -174,12 +177,18 @@ export function walkingMinutes(raw: RawData, workouts: RawWorkout[], c: Config, 
         const day = localDay(t, o);
         const hour = ((((t + o * 60) / 3600) % 24) + 24) % 24;
         const spm = (steps.get(walking[q])! / cover.get(walking[q])!) * 60;
-        minutes.push({ t, day, hour, spm, hr, inWorkout: isWalkWorkout(t), postSameDay: !!last && localDay(last.t, last.off) === day });
+        minutes.push({ t, day, hour, spm, hr, inWorkout: isWalkWorkout(t), postSameDay: !!last && localDay(last.t, last.off) === day, sinceLoadH: last ? (t - last.t) / 3600 : Infinity });
       }
     }
     i = j;
   }
-  return { minutes, excludedMinutes, insideMinutes };
+  // the local days on which a load session started or ended
+  const loadDays = new Set<number>();
+  for (const w of load) {
+    loadDays.add(localDay(w.t, w.off));
+    loadDays.add(localDay(w.t2, w.off));
+  }
+  return { minutes, excludedMinutes, insideMinutes, loadDays };
 }
 
 /** Weighted median: the smallest value whose cumulative weight reaches half the total. */
@@ -219,7 +228,7 @@ const blockOf = (hour: number, starts: number[]) => {
 
 export function walkingHrFromSamples(raw: RawData, workouts: RawWorkout[], c: Config, isLoad?: (w: RawWorkout) => boolean) {
   const k = c.walkingHr;
-  const { minutes, excludedMinutes, insideMinutes } = walkingMinutes(raw, workouts, c, isLoad);
+  const { minutes, excludedMinutes, insideMinutes, loadDays } = walkingMinutes(raw, workouts, c, isLoad);
   const byDay = new Map<number, WalkingMinute[]>();
   for (const m of minutes) (byDay.get(m.day) || byDay.set(m.day, []).get(m.day)!).push(m);
   const values = new Map<number, number>();
@@ -278,7 +287,11 @@ export function walkingHrFromSamples(raw: RawData, workouts: RawWorkout[], c: Co
       }
       i = j;
     }
-    if (withHr.length) {
+    // the hour offsets are learned only from days clear of load (round 6, C1): no load session on the day and none
+    // ended within hourCleanH hours before any of its minutes. Otherwise a routine (a run every morning, a walk every
+    // evening) makes the post-session rise look like "your evening level", and subtracting it cancels the signal
+    const clean = !loadDays.has(d) && ms.every((m) => m.sinceLoadH >= k.hourCleanH);
+    if (clean && withHr.length) {
       const atRef = withHr.map((m) => ({ b: blockOf(m.hour, k.hourBlocks), v: median(m.hr) - cad(m) }));
       const all = median(atRef.map((x) => x.v));
       for (const b of k.hourBlocks) {

@@ -2,8 +2,8 @@
 // config hash written into the analysis, so results stay traceable.
 import { hashString } from './stats';
 
-export const ENGINE_VERSION = '0.14.0';
-export const SCHEMA_VERSION = 7; // 7: round 5 (recovery days from a distributed-lag regression, source 'at least', walking HR at a reference cadence);  6: round 4 (recovery days need every later morning back, walking HR per minute with per-sample timing, power/cadence evidence); 5: round 3
+export const ENGINE_VERSION = '0.15.0';
+export const SCHEMA_VERSION = 8; // 8: round 6 (walking-HR hour offsets from load-free days, recovery margin from the regression's residual SD, source 'pre-break', label 'blend');  7: round 5 (recovery days from a distributed-lag regression, source 'at least', walking HR at a reference cadence);  6: round 4 (recovery days need every later morning back, walking HR per minute with per-sample timing, power/cadence evidence); 5: round 3
 
 export const defaultConfig = {
   sessions: {
@@ -142,6 +142,9 @@ export const defaultConfig = {
     hourLookbackDays: 120,
     hourMinMinutes: 5,
     hourMinDays: 5,
+    // ... from days clear of load only (round 6, C1): no load session that day, and none ended within hourCleanH
+    // hours before any of the day's walking minutes
+    hourCleanH: 48,
   },
   nights: {
     sessionGapMin: 90,
