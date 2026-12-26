@@ -196,17 +196,25 @@ export function cadenceSplit(series: Map<number, RunSeries>, c: Config): { value
 export function cadenceSplitsInTime(series: Map<number, RunSeries>, c: Config): ReturnType<typeof cadenceSplit> {
   const h = cadenceHist(c);
   for (const [, rs] of [...series].sort((a, b) => a[1].t0 - b[1].t0 || a[0] - b[0])) {
-    rs.cadSplitSpm = h.split().value;
+    // round 6, M5: until the earlier runs hold cadenceSplit.minSec, the run's own cadence joins them (it is known when
+    // the run happens, so this is still point in time): a run–walker's first runs are split at their own valley, not
+    // at the 140 spm default
+    if (h.enough()) rs.cadSplitSpm = h.split().value;
+    else {
+      const t = h.copy();
+      t.add(rs);
+      rs.cadSplitSpm = t.split().value;
+    }
     h.add(rs);
   }
   return h.split();
 }
 
-function cadenceHist(c: Config) {
+function cadenceHist(c: Config, from?: { hist: Float64Array; n: number }) {
   const k = c.performance.cadenceSplit, fb = { value: c.performance.runCadenceSpm, source: 'default' as const, walkPeak: NaN, runPeak: NaN };
   const lo = 60, hi = 240, B = Math.ceil((hi - lo) / k.binSpm);
-  const hist = new Float64Array(B);
-  let n = 0;
+  const hist = from ? Float64Array.from(from.hist) : new Float64Array(B);
+  let n = from?.n ?? 0;
   const add = (rs: RunSeries) => {
     if (rs.cadence?.length !== rs.L || rs.speed.length !== rs.L) return;
     const cad = rollingMean(rs.cadence, c.performance.cadenceSmoothSec);
@@ -237,7 +245,7 @@ function cadenceHist(c: Config) {
     v = Math.max(k.minSpm, Math.min(k.maxSpm, v));
     return { value: v, source: v === c.performance.runCadenceSpm ? 'default' : 'yours', walkPeak: walk === undefined ? NaN : spm(walk), runPeak: spm(run) };
   };
-  return { add, split };
+  return { add, split, enough: () => n >= k.minSec, copy: () => cadenceHist(c, { hist, n }) };
 }
 
 /**

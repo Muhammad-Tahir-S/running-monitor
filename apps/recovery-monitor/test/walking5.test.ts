@@ -105,6 +105,8 @@ describe('round 5: the walk/run split is point in time', () => {
     expect([...early.values()].map((r) => r.cadSplitSpm)).toEqual(before);
     expect([...early.values()].map((r) => runningMask(r, 7, 1, c).reduce((a, x) => a + x, 0))).toEqual(masks);
     expect(final.value).not.toBe(before[before.length - 1]); // the split did move for later runs
-    expect(all.get(0)!.cadSplitSpm).toBe(c.performance.runCadenceSpm); // the first run has nothing before it
+    // round 6, M5: the first run has nothing before it, so its own cadence decides (not the 140 default)
+    expect(all.get(0)!.cadSplitSpm).toBeLessThan(166);
+    expect(all.get(0)!.cadSplitSpm).toBeGreaterThan(128);
   });
 });

@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultConfig as c } from '../src/engine/config';
 import { walkingHrFromSamples } from '../src/engine/walking';
+import { cadenceSplitsInTime, runningMask, type RunSeries } from '../src/engine/runseries';
 
 type Walk = { start: number; min: number; spm: () => number; hr: () => number };
 function raw(walks: Walk[]) {
@@ -56,5 +57,25 @@ describe('round 6 C1: hour offsets come only from days clear of load', () => {
     const { r, diff } = routine({ train: (d) => [0, 1].includes(d % 7), morMin: 30, eveMin: 30, rise: 6, eveLevel: 5 });
     expect(r.hourOffsets?.['19']).toBeGreaterThan(1.5); // learned from clean days (block minus whole-day median)
     expect(diff).toBeGreaterThanOrEqual(0.8 * 6);
+  });
+});
+
+describe('round 6 M5: the walk/run split of the first runs', () => {
+  // a run–walker: 8 min running at 134 spm and 10 km/h, 2 min walking at 100 spm and 5.5 km/h
+  const rw = (id: number, t0: number): RunSeries => {
+    const L = 1800;
+    const walk = (i: number) => i % 600 >= 480;
+    const cadence = Float64Array.from({ length: L }, (_, i) => (walk(i) ? 100 : 134));
+    const speed = Float64Array.from({ length: L }, (_, i) => (walk(i) ? 5.5 : 10));
+    return { workoutId: id, t0, L, speed, speedSource: 'samples', hr: new Float64Array(L).fill(NaN), hrDense: false, power: new Float64Array(L).fill(NaN), cadence, smooth: speed } as RunSeries;
+  };
+  it('the first run of a run–walker at 134 spm counts its running as running (its own cadence, not the 140 default)', () => {
+    const s = new Map([[1, rw(1, day0)], [2, rw(2, day0 + 86400)]]);
+    cadenceSplitsInTime(s, c);
+    const first = s.get(1)!;
+    expect(first.cadSplitSpm).toBeLessThanOrEqual(134);
+    expect(first.cadSplitSpm).toBeGreaterThan(100);
+    const runningSec = runningMask(first, 7, 1, c).reduce((a, x) => a + x, 0);
+    expect(runningSec).toBeGreaterThan(0.6 * 1800); // ~80% of the run is running
   });
 });
