@@ -45,3 +45,49 @@ describe('round 6 I1: the recovery margin and the production path', () => {
     expect(yours).toBeGreaterThan(50); // the test is not passing by never measuring
   }, 300000);
 });
+
+import { defaultConfig } from '../src/engine/config';
+import { recoveryGaps } from '../src/engine/recovery';
+import { eventEvaluator } from './recsim';
+
+const cN = { ...defaultConfig, recovery: { ...defaultConfig.recovery, marginFrom: 'noise' as const } };
+const noise = (i: number, k: number) => {
+  const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
+  return 2 * (x - Math.floor(x)) - 1;
+};
+function gap(events: number[], dev: (k: number, i: number) => number, breakDay = -Infinity) {
+  const ev = eventEvaluator(events, (_id, k, i) => dev(k, i));
+  const days = events.map((d) => ({ day: d, load: 100, countedLoad: 100, band: 'high', pct: 0.8, cut: { p33: 1, p67: 2, p90: 3, n: 50 } }));
+  return recoveryGaps(ev as never, [{ id: 'night_hr', tier: 'dependable', swc: 1.3, halfLifeUsed: 1e9 }] as never, (id) => ({ id, label: 'Sleeping HR', kind: 'nightly', dir: 1 }) as never, days as never, new Map(events.map((d) => [d, { group: 'run', share: 1 }])), new Set(['run']), 'run', breakDay, 2000, cN).find((x) => x.key === 'high·run')!;
+}
+
+describe('round 6 M1, M3: labels that say how much of the result is yours', () => {
+  it('M1: a measured 0 from 12 events is a blend that stays at the default, not "your data" 1 day', () => {
+    const g = gap(Array.from({ length: 12 }, (_, i) => 1000 + 7 * i), (k, i) => 0.1 * noise(i, k));
+    expect(g.measured).toBe(true);
+    expect(g.nEff).toBeLessThan(defaultConfig.recovery.yoursMinNEff);
+    expect(g.source).toBe('blend');
+    expect(g.easyDays).toBe(defaultConfig.recovery.defaultEasyDays.high);
+  });
+  it('M1: from an effective n of 30 the data outweighs the prior: "your data", and a measured 0 may shorten', () => {
+    const g = gap(Array.from({ length: 45 }, (_, i) => 1000 + 7 * i), (k, i) => 0.1 * noise(i, k));
+    expect(g.measured).toBe(true);
+    expect(g.nEff).toBeGreaterThanOrEqual(defaultConfig.recovery.yoursMinNEff);
+    expect(g.source).toBe('your data');
+    expect(g.easyDays).toBe(1);
+  });
+  it('M1: a blend still lengthens recovery when the mornings say so', () => {
+    const g = gap(Array.from({ length: 12 }, (_, i) => 1000 + 7 * i), (k, i) => (k <= 3 ? 4 : 0) + 0.1 * noise(i, k));
+    expect(g.source).toBe('blend');
+    expect(g.easyDays).toBe(3);
+  });
+  it('M3: the estimate from before a break is labelled pre-break, not research default', () => {
+    const pre = Array.from({ length: 30 }, (_, i) => 1000 + 7 * i);
+    const post = [1300, 1307, 1314];
+    const g = gap([...pre, ...post], (k, i) => (k <= 3 ? 4 : 0) + 0.1 * noise(i, k), 1290);
+    expect(g.prior).toBe('pre-break');
+    expect(g.source).toBe('pre-break');
+    expect(g.easyDays).toBe(3);
+    expect(g.detail).toMatch(/pre-break estimate 3/);
+  });
+});

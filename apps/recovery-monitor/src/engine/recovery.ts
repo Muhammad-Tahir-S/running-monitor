@@ -27,9 +27,11 @@ export interface RecoveryGap {
   nEff: number;
   nEvents: number;
   prior: 'research' | 'pre-break';
-  /** your data: measured (shrunk towards the prior); at least: the mornings shown raised, longer than the default but
-   * never shown back; research default: the default (or the pre-break estimate). 'blend' only in older analyses. */
-  source: 'your data' | 'at least' | 'blend' | 'research default';
+  /** your data: measured from an effective n of yoursMinNEff (where the data outweighs the prior), shrunk towards the
+   * prior; blend: measured from fewer, never below the prior (round 6, M1); at least: the mornings shown raised,
+   * longer than the prior but never shown back; research default: the default; pre-break: the estimate from before
+   * the latest break (round 6, M3) */
+  source: 'your data' | 'at least' | 'blend' | 'research default' | 'pre-break';
   detail: string;
   cls?: string; // legacy alias for older screens and saved plans
 }
@@ -374,33 +376,42 @@ export function recoveryGaps(
       // a pooled column is shared with other days: never a personal estimate for this row
       const est: Est = fitCol === col ? estimateRow(col, fitsPost, c) : { ...estimateRow('__none__', fitsPost, c), personal: markers.length ? 0 : null };
       const fallback = `${priorKind === 'pre-break' ? 'pre-break estimate' : 'default'} ${prior}`;
+      const priorSource: RecoveryGap['source'] = priorKind === 'pre-break' ? 'pre-break' : 'research default';
       let res: { easyDays: number; source: RecoveryGap['source'] };
       let detail: string;
       const nYours = all.filter((d) => d >= breakDay).length;
       if (est.personal === null) {
-        res = { easyDays: prior, source: 'research default' };
+        res = { easyDays: prior, source: priorSource };
         detail = `No dependable marker: ${fallback}${g === 'strength' ? ' (48 h spacing)' : ''}`;
       } else if (fitCol !== col) {
-        res = { easyDays: prior, source: 'research default' };
+        res = { easyDays: prior, source: priorSource };
         detail = `${plural(nYours, 'day')} of this kind, too few to separate: ${fallback}`;
       } else if (!est.measured) {
         // not shown back on every later morning: the default stands, or the last raised morning when that is longer
         // (a lower bound, named as such). Never fewer days on missing evidence (round 5, I1).
         const b = est.blocking;
-        const why = b && est.why ? `${label(b.marker)}: ${est.why}` : (b ? `${label(b.marker)} ${morningName(b.marker, b.k)} ${b.state === 'raised' ? 'still raised' : b.state === 'too-few' ? 'has too few days' : 'not shown back'}` : 'no evidence');
+        const why = b && est.why ? `${label(b.marker)}: ${est.why}` : (b ? `${label(b.marker)} ${b.state === 'raised' ? 'still raised' : b.state === 'too-few' ? 'too few days' : 'unclear'} on ${morningName(b.marker, b.k)}` : 'no evidence');
         if (est.personal > prior) {
           res = { easyDays: cap(est.personal), source: 'at least' };
           detail = `Raised for ${mornings(est.personal)}; ${why}: at least ${res.easyDays}`;
         } else {
-          res = { easyDays: prior, source: 'research default' };
+          res = { easyDays: prior, source: priorSource };
           detail = `${est.personal ? `Raised for ${mornings(est.personal)}; ` : ''}${why}: ${fallback}`;
         }
       } else {
         // measured: shrunk towards the prior, but never below the mornings shown raised. A measured 0 (every morning
         // back on every marker) shrinks towards the prior and is floored at minEasyDays.
-        const shrunk = recoveryDays(est.nEff, est.personal, def0, prior, c);
-        res = { easyDays: cap(Math.max(est.personal, shrunk.easyDays)), source: 'your data' };
-        detail = `${est.personal ? `Raised for ${mornings(est.personal)}, then back` : 'Back from the first morning'} to morning ${kMax} on every marker (weakest: effective ${est.nEff.toFixed(0)} days), weighed against the ${fallback}`;
+        // Below an effective n of yoursMinNEff the prior (weight shrinkPriorN) is not outweighed: a blend that can
+        // lengthen recovery but never cut below the prior (round 6, M1)
+        const head = `${est.personal ? `Raised for ${mornings(est.personal)}, then back` : 'Back from the first morning'} to morning ${kMax} on every marker (weakest: effective ${est.nEff.toFixed(0)} days)`;
+        if (est.nEff >= c.recovery.yoursMinNEff) {
+          const shrunk = recoveryDays(est.nEff, est.personal, def0, prior, c);
+          res = { easyDays: cap(Math.max(est.personal, shrunk.easyDays)), source: 'your data' };
+          detail = `${head}, weighed against the ${fallback}`;
+        } else {
+          res = { easyDays: cap(Math.max(est.personal, prior)), source: 'blend' };
+          detail = `${head}, fewer than ${c.recovery.yoursMinNEff}: not below the ${fallback}`;
+        }
       }
       out.push({ key: col, band, group: g, easyDays: res.easyDays, personal: est.personal, measured: est.measured, mornings: est.mornings, defaultDays: def0, nEff: est.measured ? est.nEff : est.bestNEff, nEvents: nYours, prior: priorKind, source: res.source, detail, ...(g === primaryGroup ? { cls: LEGACY_CLS[band] } : {}) });
     }

@@ -642,7 +642,7 @@ export function Recovery({ a }: { a: Analysis }) {
             const bandWord = band === 'very-high' ? 'very high' : band;
             const title = g.key ? `After a ${bandWord}-load ${(GROUP_NAME[g.group] ?? g.group).toLowerCase()} day` : `After ${CLASS_NAME[g.cls ?? '']?.toLowerCase() ?? g.cls}`;
             // honest labels (round 5): your data only when measured; otherwise the default or the raised span
-            const chip = g.source === 'your data' ? `your data · ${g.nEvents}` : g.source === 'at least' ? `at least ${g.easyDays} · raised` : g.source === 'blend' ? `blend · ${g.nEvents} of yours` : 'default';
+            const chip = g.source === 'your data' ? `your data · ${g.nEvents}` : g.source === 'at least' ? 'at least' : g.source === 'blend' ? `blend · ${g.nEvents} of yours` : g.source === 'pre-break' ? 'pre-break' : 'default';
             return (
               <li key={g.key ?? g.cls}>
                 <div className="gap-main">
@@ -661,7 +661,7 @@ export function Recovery({ a }: { a: Analysis }) {
                   </div>
                   <span className={g.source === 'your data' ? 'src good-text' : 'src muted'}>
                     <Chip tone={g.source === 'your data' ? 'good' : g.source === 'blend' || g.source === 'at least' ? 'neutral' : 'pending'}>{chip}</Chip>
-                    {g.prior === 'pre-break' && <span className="foot"> · pre-break prior</span>}
+                    {g.prior === 'pre-break' && g.source !== 'pre-break' && <span className="foot"> · pre-break prior</span>}
                   </span>
                 </div>
                 <Disclosure summary="Why">

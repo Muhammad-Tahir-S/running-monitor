@@ -217,7 +217,8 @@ export const defaultConfig = {
     strengthEasyDays: { mid: 1, high: 2, 'very-high': 2 } as Record<string, number>, // the 48 h spacing rule
     maxEasyDays: 4,
     minEasyDays: 1,
-    yoursMinNEff: 30, // "your data" from an effective n of 30; "blend" from 8
+    yoursMinNEff: 30, // a measured result is "your data" from an effective n of 30 (3 × the prior's weight
+    // shrinkPriorN, so the data outweighs it); from responseMinEffN to 30 it is a "blend" that is never below the prior
     // a morning is raised when its mean deviation is beyond the SWC and its two-sided ciLevel CI excludes zero; back
     // when its one-sided backLevel upper bound is below the SWC (an equivalence bound on the bad side only: below the
     // baseline is not "raised"). Both use Student-t quantiles with df = effective n − 1 and the small-sample variance

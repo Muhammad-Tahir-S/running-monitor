@@ -71,7 +71,7 @@ describe('round 4: recovery days', () => {
     expect(g.personal).toBe(c.evaluation.kMax);
     expect(g.easyDays).toBe(Math.min(c.recovery.maxEasyDays, c.evaluation.kMax));
     expect(g.detail).not.toMatch(/^Back/);
-    expect(g.detail).toMatch(new RegExp(`night_hr morning ${c.evaluation.kMax} still raised`)); // round 5: names the marker
+    expect(g.detail).toMatch(new RegExp(`night_hr still raised on morning ${c.evaluation.kMax}`)); // round 5: names the marker
   });
   it('I1: raised 3 mornings and back on the 4th never gives fewer than 3 days (more evidence, never fewer days)', () => {
     const b = run([{ id: 'night_hr', swc: 1.3, dev: (k, i) => (k <= 3 ? 4 : 0) + 0.5 * noise(i, k) }], 8, 'mid');

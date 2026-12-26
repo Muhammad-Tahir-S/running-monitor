@@ -81,6 +81,6 @@ describe('round 5: recovery days from a distributed-lag regression', () => {
     const labels: Record<string, string> = { night_hr: 'Sleeping HR', night_resp: 'Breathing rate' };
     const g = recoveryGaps(ev as never, [{ id: 'night_hr', tier: 'dependable', swc: 1.3, halfLifeUsed: 1e9 }, { id: 'night_resp', tier: 'dependable', swc: 0.3, halfLifeUsed: 1e9 }] as never, (id) => ({ id, label: labels[id], kind: 'nightly', dir: 1 }) as never, days as never, new Map(events.map((d) => [d, { group: 'run', share: 1 }])), new Set(['run']), 'run', -Infinity, 2000, c).find((x) => x.key === 'high·run')!;
     expect(g.measured).toBe(false);
-    expect(g.detail).toMatch(/Breathing rate morning 3/);
+    expect(g.detail).toMatch(/Breathing rate \w+ on morning 3/);
   });
 });
