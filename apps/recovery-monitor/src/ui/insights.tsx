@@ -143,6 +143,11 @@ export function Markers({ a, id, go }: { a: Analysis; id?: string; go: Go }) {
   );
 }
 
+/** A marker's plain level today: normal within amberZ; beyond it "raised" / "lowered" (a warning) only in the marker's
+ * bad direction; the other direction, and any direction for a marker with none (dir 0, round 6 M8), is a neutral
+ * "higher" / "lower". Exported for tests. */
+export const readingLevel = (z: number, dir: number, amberZ: number) => (!Number.isFinite(z) ? 'no data' : Math.abs(z) < amberZ ? 'normal' : dir !== 0 && (z > 0) === (dir > 0) ? (z > 0 ? 'raised' : 'lowered') : z > 0 ? 'higher' : 'lower');
+
 /** The numbers behind today's status (moved from the Today page, round 4): each dependable marker's 3-night z and the
  * decision's reasons, verbatim. */
 function TodayNumbers({ a }: { a: Analysis }) {
@@ -152,7 +157,7 @@ function TodayNumbers({ a }: { a: Analysis }) {
   const amberZ = (a.config as { status?: { amberZ?: number } }).status?.amberZ ?? 1.2;
   if (!rec.reasons.length && !used.length) return null;
   // plain levels (round 5): normal / raised / lowered, with the z-score only in the tooltip
-  const level = (z: number, dir: number) => (!Number.isFinite(z) ? 'no data' : Math.abs(z) < amberZ ? 'normal' : (z > 0) === (dir >= 0) ? (z > 0 ? 'raised' : 'lowered') : z > 0 ? 'higher' : 'lower');
+  const level = (z: number, dir: number) => readingLevel(z, dir, amberZ);
   const conf = rec.confidence?.replace(/ \(.*\)\.?$/, '.').replace(/^Your markers follow your training load/, 'Follows your training load');
   return (
     <section className="card">
@@ -168,7 +173,7 @@ function TodayNumbers({ a }: { a: Analysis }) {
         <div className="kv-grid">
           {used.map((u) => {
             const d = markerById(u.marker);
-            const l = level(u.z, d?.dir ?? 1);
+            const l = level(u.z, d?.dir ?? 0);
             return (
               <div key={u.marker} title={`z ${signed(u.z, 1)} against your normal range`}>
                 <span>{compactLabel(d?.label ?? u.marker)}</span>

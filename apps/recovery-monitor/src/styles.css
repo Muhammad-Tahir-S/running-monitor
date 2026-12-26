@@ -3516,6 +3516,12 @@ table.data.compact td {
 .cmp-table .plainpct {
   color: var(--text-3);
 }
+/* round 6, M6: "higher than" in words, small, above the number (no arrow that reads as a change) */
+.cmp-table .plainpct small {
+  display: block;
+  font-size: 11px;
+  line-height: 1.1;
+}
 /* Markers › What responds: fits a 375 px phone with no scroller (round 5, I3) */
 table.kf-table {
   width: 100%;

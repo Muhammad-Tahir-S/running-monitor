@@ -88,3 +88,15 @@ describe('round 6 I3: radio groups', () => {
     expect(src).toMatch(/label="Effort, 1 to 10"\s+commit="explicit"/);
   });
 });
+
+describe('round 6 M8: Today\'s reading', async () => {
+  const { readingLevel } = await import('../src/ui/insights');
+  it('a marker with no bad direction is "higher" / "lower" (neutral), never "raised"', () => {
+    expect(readingLevel(2, 0, 1.2)).toBe('higher');
+    expect(readingLevel(-2, 0, 1.2)).toBe('lower');
+    expect(readingLevel(2, 1, 1.2)).toBe('raised');
+    expect(readingLevel(-2, -1, 1.2)).toBe('lowered');
+    expect(readingLevel(-2, 1, 1.2)).toBe('lower');
+    expect(readingLevel(0.5, 0, 1.2)).toBe('normal');
+  });
+});

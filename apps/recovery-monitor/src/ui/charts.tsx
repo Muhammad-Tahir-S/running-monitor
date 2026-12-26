@@ -329,7 +329,15 @@ export function TimeChart(props: {
         No data in this range yet.
       </div>
     );
-  const yt = uniqueTicks(y0, y1, props.yTicks ?? 4, props.yFmt);
+  let yt = uniqueTicks(y0, y1, props.yTicks ?? 4, props.yFmt);
+  // round 6, M7: at least two labels, so the axis has a scale: when the values sit within one label (pace within a
+  // second), the domain widens around its middle until two different labels fit
+  for (let i = 0; yt.length < 2 && i < 10; i++) {
+    const m = (y0 + y1) / 2, h = y1 - y0 || 1;
+    y0 = m - h;
+    y1 = m + h;
+    yt = uniqueTicks(y0, y1, props.yTicks ?? 4, props.yFmt);
+  }
   const xt = thinTicks((props.xTicks ?? niceTicks(x0, x1, W < 420 ? 3 : 5)).filter((x) => x >= x0 && x <= x1), sx, 44);
   /** The solid line, and a dashed connector across each gap (a missing value, or more than maxGap between points), so
    * a break is shown on purpose rather than as a line that simply stops. */

@@ -56,6 +56,12 @@ describe('round 5: pace ticks and tick text', async () => {
       expect(new Set(t.map(pace)).size, `${lo}-${hi}`).toBe(t.length);
     }
   });
+  it('round 6 M7: pace values within one second still get at least two y labels', () => {
+    const narrow = [1, 2, 3, 4].map((x, i) => ({ x, y: 341.1 + 0.1 * i }));
+    const html = renderToString(<TimeChart series={[{ name: 'Pace', points: narrow, style: 'dots' }]} unit="pace" yFmt={pace} invert xTickFmt={String} xTipFmt={String} ariaLabel="x" />);
+    const ylabels = (html.match(/<text[^>]*text-anchor="end"[^>]*>[^<]*<\/text>/g) ?? []).map((t) => t.replace(/<[^>]+>/g, ''));
+    expect(new Set(ylabels).size).toBeGreaterThanOrEqual(2);
+  });
   it('tick text is hidden from the slider’s accessible content', () => {
     const html = renderToString(<TimeChart series={[{ name: 'Runs like it', points: pts, style: 'dots' }]} unit="u" xTickFmt={String} xTipFmt={String} ariaLabel="x" />);
     const ticks = html.match(/<text[^>]*class="tick"[^>]*>/g) ?? [];

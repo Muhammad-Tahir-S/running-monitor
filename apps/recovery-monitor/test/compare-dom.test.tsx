@@ -38,10 +38,20 @@ describe('Compare: sortable metric table', async () => {
     // round 5, I2: every value in the column is "better than" (one direction), sorted; heart rate ("↑ higher than",
     // no better or worse) after them all
     const cells = [...table.querySelectorAll('tbody tr td:last-child')].map((t) => t.textContent!);
-    const better = cells.filter((t) => !t.startsWith('↑') && t !== '—').map(parseFloat);
+    // round 6, M6: no arrow that reads as a change; the plain cells say "higher than"
+    expect(cells.some((t) => t.includes('↑'))).toBe(false);
+    const plain = (t: string) => t.startsWith('higher than');
+    const better = cells.filter((t) => !plain(t) && t !== '—').map(parseFloat);
     expect(better).toEqual([...better].sort((x, y) => y - x));
-    const firstPlain = cells.findIndex((t) => t.startsWith('↑'));
-    if (firstPlain >= 0) expect(cells.slice(firstPlain).every((t) => t.startsWith('↑') || t === '—')).toBe(true);
+    const firstPlain = cells.findIndex(plain);
+    if (firstPlain >= 0) expect(cells.slice(firstPlain).every((t) => plain(t) || t === '—')).toBe(true);
+    // round 6, M6: a number column sorts the other way on the second click (worst first), and off on the third
+    await act(async () => btn(3).click());
+    expect(ths[3].getAttribute('aria-sort')).toBe('ascending');
+    const asc = [...table.querySelectorAll('tbody tr td:last-child')].map((t) => t.textContent!).filter((t) => !plain(t) && t !== '—').map(parseFloat);
+    expect(asc).toEqual([...asc].sort((x, y) => x - y));
+    await act(async () => btn(3).click());
+    expect(ths[3].getAttribute('aria-sort')).toBe('none');
     expect(btn(3).tagName).toBe('BUTTON'); // a native button: Enter and Space work from the keyboard
     await act(async () => root.unmount());
   });
@@ -58,8 +68,8 @@ describe('Compare: sortable metric table', async () => {
       const cell = tr.querySelectorAll('td')[3].textContent!;
       const head = fig.querySelector('span')!.textContent!;
       if (cell === '—') continue;
-      expect(fig.querySelector('b')!.textContent).toBe(cell.replace('↑', ''));
-      expect(head).toMatch(cell.startsWith('↑') ? /Higher than/ : /Better than|Faster than/);
+      expect(fig.querySelector('b')!.textContent).toBe(cell.replace('higher than ', ''));
+      expect(head).toMatch(cell.startsWith('higher than') ? /Higher than/ : /Better than|Faster than/);
     }
     expect(rowOf('Pace')).toBeDefined();
     // the readout and the key use the same words

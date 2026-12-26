@@ -441,7 +441,15 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
     const on = sort?.key === key;
     return (
       <th className={num ? 'num' : ''} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : 'none'}>
-        <button type="button" className={`sortbtn${on ? ' on' : ''}`} onClick={() => setSort(on && sort!.dir === -1 ? null : { key, dir: on ? -1 : key === 'metric' ? 1 : -1 })}>
+        <button
+          type="button"
+          className={`sortbtn${on ? ' on' : ''}`}
+          onClick={() => {
+            // round 6, M6: first direction (names A–Z, numbers high to low), then the other, then unsorted
+            const first = key === 'metric' ? 1 : -1;
+            setSort(!on ? { key, dir: first } : sort!.dir === first ? { key, dir: -first as 1 | -1 } : null);
+          }}
+        >
           {text}
           <span className="sort-ind" aria-hidden="true">{on ? (sort!.dir === 1 ? '▲' : '▼') : '↕'}</span>
         </button>
@@ -555,8 +563,8 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
                       <td className="num">{x.n ? f(x.peerMedian) : '—'}</td>
                       <td className="num">
                         {!x.n ? '—' : x.betterThanPct !== null ? pct(x.betterThanPct) : (
-                          <span className="plainpct" title={`Higher than ${pct(x.higherThanPct)}: no better or worse`} aria-label={`higher than ${pct(x.higherThanPct)}`}>
-                            ↑{pct(x.higherThanPct)}
+                          <span className="plainpct" title="No better or worse for this metric">
+                            <small>higher than</small> {pct(x.higherThanPct)}
                           </span>
                         )}
                       </td>
@@ -566,7 +574,6 @@ export function CompareRuns({ a, id, go }: { a: Analysis; id?: string; go: Go })
               </tbody>
             </table>
           </div>
-          {rows.some((x) => x.n && x.betterThanPct === null) && <p className="foot pad">↑ higher than (no better or worse for that metric)</p>}
         </section>
       )}
     </div>
