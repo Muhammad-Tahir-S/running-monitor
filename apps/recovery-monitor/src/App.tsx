@@ -463,7 +463,7 @@ export default function App() {
         </header>
         {subs.length > 0 && !detailOnPhone && (
           <div className="segbar">
-            <Segmented label={`${sec.label} views`} value={sub} onChange={(v) => go({ section: sec.id, sub: v })} items={subs.map((x) => ({ id: x.id, label: x.label }))} />
+            <Segmented kind="tabs" controls="main" label={`${sec.label} views`} value={sub} onChange={(v) => go({ section: sec.id, sub: v })} items={subs.map((x) => ({ id: x.id, label: x.label }))} />
           </div>
         )}
         <main id="main">

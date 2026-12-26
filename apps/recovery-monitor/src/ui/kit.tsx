@@ -185,26 +185,42 @@ export function Chip({ tone, icon, children }: { tone: Tone; icon?: IconName; ch
   );
 }
 
-/** Segmented control: a filter, so radio-group semantics (round 5), with arrow-key support and a roving tab stop. */
-export function Segmented<T extends string>({ items, value, onChange, label }: { items: { id: T; label: ReactNode }[]; value: T; onChange: (v: T) => void; label: string }) {
+/**
+ * Segmented control (round 6, I2, I3).
+ *  - kind 'radio' (default): a value choice such as a filter, radio-group semantics; arrows move and select, as the
+ *    radio pattern expects. With `commit="explicit"` arrows only move focus and Enter, Space or a tap selects (for a
+ *    choice that saves at once, such as an effort rating).
+ *  - kind 'tabs': section views, a tablist (aria-selected, aria-controls); arrows move focus, Enter or Space opens.
+ * Arrow keys in both directions (left/up, right/down), Home and End. One tab stop: the selected item, or the first
+ * when nothing is selected.
+ */
+export function Segmented<T extends string>({ items, value, onChange, label, kind = 'radio', commit, controls }: { items: { id: T; label: ReactNode }[]; value: T; onChange: (v: T) => void; label: string; kind?: 'radio' | 'tabs'; commit?: 'move' | 'explicit'; controls?: string }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const sel = items.findIndex((it) => it.id === value);
+  const [focus, setFocus] = useState<number | null>(null);
+  const stop = focus ?? (sel >= 0 ? sel : 0);
+  const explicit = (commit ?? (kind === 'tabs' ? 'explicit' : 'move')) === 'explicit';
+  const tabs = kind === 'tabs';
   return (
-    <div className="seg" role="radiogroup" aria-label={label}>
+    <div className="seg" role={tabs ? 'tablist' : 'radiogroup'} aria-label={label} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setFocus(null)}>
       {items.map((it, i) => (
         <button
           key={it.id}
           ref={(el) => (refs.current[i] = el)}
           type="button"
-          role="radio"
-          aria-checked={it.id === value}
-          tabIndex={it.id === value ? 0 : -1}
+          role={tabs ? 'tab' : 'radio'}
+          {...(tabs ? { 'aria-selected': it.id === value, 'aria-controls': controls } : { 'aria-checked': it.id === value })}
+          tabIndex={i === stop ? 0 : -1}
           className={it.id === value ? 'on' : ''}
           onClick={() => onChange(it.id)}
+          onFocus={() => setFocus(i)}
           onKeyDown={(e) => {
-            if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+            const n = items.length;
+            const j = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (i + 1) % n : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (i + n - 1) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
+            if (j < 0) return;
             e.preventDefault();
-            const j = (i + (e.key === 'ArrowRight' ? 1 : items.length - 1)) % items.length;
-            onChange(items[j].id);
+            if (!explicit) onChange(items[j].id);
+            setFocus(j);
             refs.current[j]?.focus();
           }}
         >

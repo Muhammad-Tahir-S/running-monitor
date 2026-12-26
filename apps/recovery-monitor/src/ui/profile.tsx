@@ -170,6 +170,7 @@ export function RateSession({ start }: { start: number }) {
     <span className="rate-form">
       <Segmented
         label="Effort, 1 to 10"
+        commit="explicit"
         value={String(saved ?? '')}
         onChange={async (v) => {
           await api.rate(new Date(start * 1000).toISOString(), Number(v));
