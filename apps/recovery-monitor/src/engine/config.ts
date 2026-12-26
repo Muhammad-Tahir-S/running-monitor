@@ -225,11 +225,19 @@ export const defaultConfig = {
     // raised one, up to kMax (round 4, C1, C2, I2).
     ciLevel: 0.95,
     backLevel: 0.95,
-    swcMult: 1, // × each marker's SWC (0.5 × the SD of its clean-night deviations)
+    // the margin ("smallest worthwhile change") for raised and back (round 6, I1): marginSdFrac × the weighted residual
+    // SD of the marker's own distributed-lag regression (the modelled responses taken out, so more training cannot
+    // widen it), × swcMult; the marker's noise SWC (0.5 × the SD of its clean-night deviations) only if the fit fails
+    marginSdFrac: 0.5,
+    marginFrom: 'residual' as 'residual' | 'noise', // 'noise': the noise SWC as given (tests with stand-in evaluators)
+    swcMult: 1,
     // the responses come from one distributed-lag regression per marker over all days (round 5, C1): Newey–West
     // errors with this lag, the HC1 small-sample factor and Student-t bounds; band·activity columns with fewer than
     // responseMinEffN days are pooled into their band's "other" column
     hacLag: 3,
+    // backfitting (round 6, I1): the fitted responses are taken off the raw values, the baseline rebuilt from the rest
+    // and the model fitted again, this many times (0: deviations from the rolling baseline as they are)
+    backfitIters: 3,
   },
   status: {
     windowNights: 3,

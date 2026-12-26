@@ -3,7 +3,10 @@
 import { describe, expect, it } from 'vitest';
 import { parseExport } from '../src/engine/parse/zip';
 import { analyze } from '../src/engine/analyze';
-import { defaultConfig as c } from '../src/engine/config';
+import { defaultConfig } from '../src/engine/config';
+// these tests give each marker's margin directly (stand-in evaluators with noise-free days), so the margin is the
+// given SWC, not the regression's residual SD (round 6, I1; recovery6.test.ts covers that)
+const c = { ...defaultConfig, recovery: { ...defaultConfig.recovery, marginFrom: 'noise' as const } };
 import { morningState, recoveryGaps } from '../src/engine/recovery';
 import type { DayLoad } from '../src/engine/load';
 import { synthExport } from './synth';

@@ -1,7 +1,10 @@
 // Round 5 review (C1, I1, minor): recovery days from a distributed-lag regression over all days, so people who train
 // on most days get personal estimates; honest labels; the raised span is a floor in every branch.
 import { describe, expect, it } from 'vitest';
-import { defaultConfig as c } from '../src/engine/config';
+import { defaultConfig } from '../src/engine/config';
+// these tests give each marker's margin directly (stand-in evaluators with noise-free days), so the margin is the
+// given SWC, not the regression's residual SD (round 6, I1; recovery6.test.ts covers that)
+const c = { ...defaultConfig, recovery: { ...defaultConfig.recovery, marginFrom: 'noise' as const } };
 import { recoveryGaps } from '../src/engine/recovery';
 import { eventEvaluator, REVIEW_TRUTH, SCHEDULES, simulate, trueDays } from './recsim';
 

@@ -1,7 +1,10 @@
 // Round 4 review (C1, C2, I1, I2, I3, M1): a measured return to range needs every later morning shown back; a marker
 // still raised at kMax is not measured; never fewer easy days than the mornings shown raised; t-based bounds.
 import { describe, expect, it } from 'vitest';
-import { defaultConfig as c } from '../src/engine/config';
+import { defaultConfig } from '../src/engine/config';
+// these tests give each marker's margin directly (stand-in evaluators with noise-free days), so the margin is the
+// given SWC, not the regression's residual SD (round 6, I1; recovery6.test.ts covers that)
+const c = { ...defaultConfig, recovery: { ...defaultConfig.recovery, marginFrom: 'noise' as const } };
 import { morningState, recoveryGaps } from '../src/engine/recovery';
 import { tInv } from '../src/engine/stats';
 import type { DayLoad } from '../src/engine/load';

@@ -96,13 +96,16 @@ const tQuantiles = (df: number, c: Config) => {
 
 /** What the recovery fit needs from the evaluator: each day's deviation from its own baseline (devDay), and the days
  * whose values are left out. */
-export type RecoveryEvaluator = Pick<MarkerEvaluator, 'devDay'> & { ctx: { excluded: Set<number>; firstDay?: number } };
+export type RecoveryEvaluator = Pick<MarkerEvaluator, 'devDay'> & Partial<Pick<MarkerEvaluator, 'value'>> & { ctx: { excluded: Set<number>; firstDay?: number } };
 
 /** The fitted responses of one marker: per column (band·activity) and morning k, the coefficient and its bound. */
 interface DlFit {
   ok: boolean;
   why?: string;
   coef: Map<string, Morning>; // `${col}|${k}`
+  /** the margin the mornings were judged against: marginSdFrac × the regression's weighted residual SD × swcMult
+   * (round 6, I1), or the marker's noise SWC when the fit failed */
+  swc: number;
 }
 
 /**
@@ -119,17 +122,21 @@ interface DlFit {
  * cannot separate the columns (a perfectly repeating week), rare columns are pooled first; if it still cannot, the fit
  * gives up and every row keeps its default.
  */
-export function fitRecovery(ev: RecoveryEvaluator, def: MarkerDef, swc: number, colOf: (d: number) => string | null, rare: (col: string) => string, from: number, to: number, weight: (t: number) => number, c: Config): DlFit {
+export function fitRecovery(ev: RecoveryEvaluator, def: MarkerDef, noiseSwc: number, colOf: (d: number) => string | null, rare: (col: string) => string, from: number, to: number, weight: (t: number) => number, c: Config): DlFit {
   const kMax = c.evaluation.kMax;
   const lags = def.kind === 'daily' ? Array.from({ length: kMax + 1 }, (_, j) => j) : Array.from({ length: kMax }, (_, j) => j + 1);
-  const rows: { t: number; y: number; w: number }[] = [];
-  for (let t = from; t <= to; t++) {
-    if (ev.ctx.excluded.has(t)) continue;
-    const v = ev.devDay(t, def);
-    const w = weight(t);
-    if (Number.isFinite(v) && w > 0) rows.push({ t, y: v * def.dir, w });
-  }
-  const empty: DlFit = { ok: false, why: 'too few days', coef: new Map() };
+  const buildRows = (dev: (t: number) => number) => {
+    const out: { t: number; y: number; w: number }[] = [];
+    for (let t = from; t <= to; t++) {
+      if (ev.ctx.excluded.has(t)) continue;
+      const v = dev(t);
+      const w = weight(t);
+      if (Number.isFinite(v) && w > 0) out.push({ t, y: v * def.dir, w });
+    }
+    return out;
+  };
+  let rows = buildRows((t) => ev.devDay(t, def));
+  const empty: DlFit = { ok: false, why: 'too few days', coef: new Map(), swc: noiseSwc };
   if (rows.length < 20) return empty;
   // the columns each row's lagged days fall into; rare columns pooled (attempt 1: per band; attempt 2: one pool)
   const attempt = (pool: (col: string) => string) => {
@@ -164,17 +171,80 @@ export function fitRecovery(ev: RecoveryEvaluator, def: MarkerDef, swc: number, 
     const keep = used.map((u, j) => (u ? j : -1)).filter((j) => j >= 0);
     const Xk = a.X.map((x) => keep.map((j) => x[j]));
     const fit = wls(Xk, rows.map((r) => r.y), rows.map((r) => r.w), c.recovery.hacLag);
-    return { a, keep, fit };
+    return { a, keep, fit, pool };
   };
-  let res = tryFit(rare);
-  if (!res.fit.ok) res = tryFit((col) => (rare(col) === col ? col : 'other'));
-  if (!res.fit.ok) return { ok: false, why: 'your training days repeat too regularly to separate one from the next', coef: new Map() };
+  const fitAll = () => {
+    let res = tryFit(rare);
+    if (!res.fit.ok) res = tryFit((col) => (rare(col) === col ? col : 'other'));
+    return res;
+  };
+  let res = fitAll();
+  if (!res.fit.ok) return { ok: false, why: 'your training days repeat too regularly to separate one from the next', coef: new Map(), swc: noiseSwc };
+  // backfitting (round 6, I1): the rolling baseline still carries the responses it cannot leave out (nights 3+ after a
+  // high day, every night after a mid day), which pulls the later mornings' responses towards zero when you train on
+  // most days. So the fitted responses are taken off the raw values, the baseline is rebuilt from what is left (the
+  // same 10-day exponentially weighted mean, now over every day) and the model is fitted again, backfitIters times
+  if (ev.value) {
+    const rc = c.recency;
+    for (let it = 0; it < c.recovery.backfitIters; it++) {
+      const { a, keep, fit, pool } = res;
+      const beta = new Map(keep.map((j, i) => [j, fit.beta[i]]));
+      const fitted = new Map<number, number>();
+      // the modelled response on every day that can enter a baseline or a row (in raw units: × dir)
+      for (let t = from - rc.baselineLookbackDays; t <= to; t++) {
+        let f = 0;
+        for (const j of lags) {
+          const k = colOf(t - j);
+          if (k === null) continue;
+          const ix = a.idx.get(`${pool(k)}|${j}`);
+          if (ix !== undefined) f += beta.get(ix) ?? 0;
+        }
+        fitted.set(t, f * def.dir);
+      }
+      const adj = (t: number) => {
+        const v = ev.value!(t, def.id);
+        return Number.isFinite(v) ? v - (fitted.get(t) ?? 0) : NaN;
+      };
+      const base = (t: number) => {
+        let sv = 0, swt = 0, n = 0;
+        for (let d = t - rc.baselineLookbackDays; d < t; d++) {
+          const v = adj(d);
+          if (!Number.isFinite(v)) continue;
+          const w = 0.5 ** ((t - d) / rc.baselineHalfLifeDays);
+          sv += w * v;
+          swt += w;
+          n++;
+        }
+        return n >= rc.baselineMinNights ? sv / swt : NaN;
+      };
+      const next = buildRows((t) => {
+        const v = ev.value!(t, def.id), b = base(t);
+        return Number.isFinite(v) && Number.isFinite(b) ? v - b : NaN;
+      });
+      if (next.length < 20) break;
+      const prevRows = rows;
+      rows = next;
+      const r2 = fitAll();
+      if (!r2.fit.ok) {
+        rows = prevRows;
+        break;
+      }
+      res = r2;
+    }
+  }
   const { a, keep, fit } = res;
   const W = rows.map((r) => r.w);
   const nEffRows = kishN(W);
   const p = keep.length;
   if (!(nEffRows > p + 1)) return empty;
   const hc1 = nEffRows / (nEffRows - p);
+  // the margin (round 6, I1): from the regression's own residuals, which have the modelled responses taken out, so
+  // training more often cannot widen it (the noise SWC comes from "clean" nights that still carry mid-load responses).
+  // Weighted residual variance Σ w e² / Σ w (the residuals are on the √w-scaled rows), with the small-sample factor
+  const sw = W.reduce((x, y) => x + y, 0);
+  const rss = fit.resid.reduce((x, e) => x + e * e, 0);
+  const residSd = Math.sqrt((rss / sw) * hc1);
+  const swc = c.recovery.marginFrom === 'residual' && Number.isFinite(residSd) && residSd > 0 ? c.recovery.marginSdFrac * residSd * c.recovery.swcMult : noiseSwc;
   const pos = new Map(keep.map((j, i) => [j, i]));
   const coef = new Map<string, Morning>();
   for (const name of a.names)
@@ -191,7 +261,7 @@ export function fitRecovery(ev: RecoveryEvaluator, def: MarkerDef, swc: number, 
       const q = tQuantiles(df, c).tc;
       coef.set(`${name}|${j}`, { marker: def.id, k: j, mean: est, lo: est - q * se, hi: est + q * se, nEff, n, swc, se, df, state: morningState(est, se, nEff, swc, c, df) });
     }
-  return { ok: true, coef };
+  return { ok: true, coef, swc };
 }
 
 interface Est {
@@ -276,9 +346,11 @@ export function recoveryGaps(
   }
   const rare = (col: string) => ((counts.get(col) ?? 0) < r.responseMinEffN ? `${col.split('·')[0]}·other` : col);
   const firstDay = Number.isFinite(ev.ctx.firstDay) ? ev.ctx.firstDay! : Math.min(...days.map((d) => d.day), asOf);
+  // the noise SWC is only the fallback when a fit fails; the margin is each fit's own (round 6, I1)
   const swcOf = (m: MarkerEval) => m.swc * c.recovery.swcMult;
-  const fitsPost = markers.map(({ def, e }) => ({ def, swc: swcOf(e), fit: fitRecovery(ev, def, swcOf(e), colOf, rare, Math.max(firstDay, Number.isFinite(breakDay) ? breakDay : firstDay), asOf, (t) => 0.5 ** ((asOf - t) / H(e)), c) }));
-  const fitsPre = Number.isFinite(breakDay) && breakDay > firstDay ? markers.map(({ def, e }) => ({ def, swc: swcOf(e), fit: fitRecovery(ev, def, swcOf(e), colOf, rare, firstDay, breakDay - 1, (t) => 0.5 ** ((breakDay - t) / H(e)), c) })) : [];
+  const withSwc = (def: MarkerDef, fit: DlFit) => ({ def, fit, swc: fit.swc });
+  const fitsPost = markers.map(({ def, e }) => withSwc(def, fitRecovery(ev, def, swcOf(e), colOf, rare, Math.max(firstDay, Number.isFinite(breakDay) ? breakDay : firstDay), asOf, (t) => 0.5 ** ((asOf - t) / H(e)), c)));
+  const fitsPre = Number.isFinite(breakDay) && breakDay > firstDay ? markers.map(({ def, e }) => withSwc(def, fitRecovery(ev, def, swcOf(e), colOf, rare, firstDay, breakDay - 1, (t) => 0.5 ** ((breakDay - t) / H(e)), c))) : [];
   const cap = (x: number) => Math.min(c.recovery.maxEasyDays, Math.max(c.recovery.minEasyDays, x));
   const label = (id: string) => defs(id)?.label ?? id;
   const morningName = (id: string, k: number) => `${defs(id)?.kind === 'daily' ? 'day' : 'morning'} ${k}`;
